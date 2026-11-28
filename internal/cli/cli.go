@@ -20,6 +20,7 @@ import (
 	"realmctl/internal/install"
 	"realmctl/internal/model"
 	"realmctl/internal/ops"
+	"realmctl/internal/panel"
 	"realmctl/internal/paths"
 	"realmctl/internal/store"
 )
@@ -55,6 +56,8 @@ func (a *app) run(args []string) error {
 		return nil
 	case "serve":
 		return a.serve(args[1:])
+	case "panel":
+		return a.panel(args[1:])
 	case "status":
 		return a.status()
 	case "sync":
@@ -77,7 +80,7 @@ func (a *app) run(args []string) error {
 func (a *app) serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	listen := fs.String("listen", "", "面板监听地址")
+	listen := fs.String("listen", "", "以后面板使用的监听地址")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("realmctl serve [--listen 0.0.0.0:8686]")
 	}
@@ -87,13 +90,19 @@ func (a *app) serve(args []string) error {
 	return daemon.Serve(a.dataDir, *listen)
 }
 
-func (a *app) token() error {
-	st, err := a.read()
-	if err != nil {
-		return err
+func (a *app) panel(args []string) error {
+	fs := flag.NewFlagSet("panel", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	listen := fs.String("listen", "", "面板监听地址")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("realmctl panel [--listen 0.0.0.0:8686]")
 	}
-	fmt.Println(st.Settings.Token)
-	return nil
+	return panel.Run(a.dataDir, *listen)
+}
+
+func (a *app) token() error {
+	fmt.Fprintln(os.Stderr, "面板密码只在执行 realmctl panel 时打印一次。关掉面板后那次密码就失效。")
+	return fmt.Errorf("没有可重复查看的面板密码")
 }
 
 func (a *app) status() error {
@@ -508,13 +517,12 @@ func (a *app) read() (model.State, error) {
 }
 
 func (a *app) online() bool {
-	st, err := a.read()
-	if err != nil {
+	if _, err := a.read(); err != nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, localBase(st.Settings.APIListen)+"/api/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+daemon.ControlListen+"/api/health", nil)
 	if err != nil {
 		return false
 	}
@@ -541,7 +549,7 @@ func (a *app) call(method, path string, body any, dest any) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, localBase(st.Settings.APIListen)+path, buf)
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+daemon.ControlListen+path, buf)
 	if err != nil {
 		return err
 	}
@@ -569,17 +577,6 @@ func (a *app) call(method, path string, body any, dest any) error {
 		return json.Unmarshal(raw, dest)
 	}
 	return nil
-}
-
-func localBase(listen string) string {
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil {
-		return "http://" + listen
-	}
-	if host == "0.0.0.0" || host == "::" || host == "" {
-		host = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(host, port)
 }
 
 func ruleBody(rule model.Rule) ops.RuleIn {
@@ -644,10 +641,10 @@ func extractGlobal(args []string) (data string, jsonOut bool, rest []string) {
 }
 
 const usage = `用法
-  realmctl serve [--listen 0.0.0.0:8686]
+  realmctl serve
+  realmctl panel [--listen 0.0.0.0:8686]
   realmctl status
   realmctl sync
-  realmctl password
   realmctl rule list
   realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443 [--name 名称] [--tcp=false] [--udp=false] [--remark 备注]
   realmctl rule rm 规则ID

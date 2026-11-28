@@ -52,13 +52,11 @@ func Serve(dataDir, listenOverride string) error {
 		return err
 	}
 	eng := engine.New(dataDir, filepath.Dir(exe), st, resolve.Lookup, supervise.New())
-	snap := st.Snapshot()
-	fmt.Printf("realmctl 正在监听 http://%s\n", snap.Settings.APIListen)
-	fmt.Printf("数据目录 %s\n", dataDir)
+	fmt.Printf("转发服务已启动，数据目录 %s\n", dataDir)
+	fmt.Println("面板不会自动打开。要用时执行 realmctl panel，用完按 Ctrl+C 关掉。")
 	if fresh {
-		fmt.Printf("新密码已写入 %s\n", st.Path())
+		fmt.Printf("本机控制接口的令牌已写入 %s\n", st.Path())
 	}
-	fmt.Println("查看密码：realmctl password")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -82,17 +80,17 @@ func Serve(dataDir, listenOverride string) error {
 	}()
 
 	srv := &http.Server{
-		Addr:              snap.Settings.APIListen,
+		Addr:              ControlListen,
 		Handler:           api.New(eng).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	ln, err := net.Listen("tcp", snap.Settings.APIListen)
+	ln, err := net.Listen("tcp", ControlListen)
 	if err != nil {
 		eng.StopRealm()
-		return fmt.Errorf("监听 %s：%w", snap.Settings.APIListen, err)
+		return fmt.Errorf("监听 %s：%w", ControlListen, err)
 	}
 	errCh := make(chan error, 1)
 	go func() {

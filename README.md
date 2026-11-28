@@ -57,19 +57,20 @@ sudo ./realmctl serve
 另一个终端：
 
 ```
-sudo ./realmctl password
 sudo ./realmctl allow add domain home.example.com
 sudo ./realmctl allow add ip 203.0.113.10
 sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.8:8443
 ```
 
-面板默认听在 `0.0.0.0:8686`，浏览器打开 `http://服务器IP:8686`。页面和接口都要密码。密码在服务器上执行：
+转发服务用 `realmctl serve` 一直跑。面板要另外手动打开，用完关掉：
 
 ```
-sudo ./realmctl password
+sudo ./realmctl panel
 ```
 
-要改成只听本机：`sudo ./realmctl serve --listen 127.0.0.1:8686`。
+终端会打印这次的地址和密码。按 Ctrl+C 后面板端口关闭，这次的密码失效。下次再开又是一个新密码。
+
+要只在本机开面板：`sudo ./realmctl panel --listen 127.0.0.1:8686`。
 
 开机自启只写一条 systemd 服务，指向当前这个文件，不搬动程序：
 
@@ -110,10 +111,11 @@ Debian、Ubuntu、CentOS 8 及以后的 Rocky / Alma 走 nftables。更老的、
 ## 命令
 
 ```
-realmctl serve [--listen 0.0.0.0:8686]
+realmctl serve
+realmctl panel [--listen 0.0.0.0:8686]
 realmctl status
 realmctl sync
-realmctl password
+realmctl panel
 realmctl rule list
 realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443
 realmctl rule rm 规则ID
