@@ -1,0 +1,671 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"realmctl/internal/daemon"
+	"realmctl/internal/install"
+	"realmctl/internal/model"
+	"realmctl/internal/ops"
+	"realmctl/internal/paths"
+	"realmctl/internal/store"
+)
+
+func Run(args []string) int {
+	dataFlag, jsonOut, rest := extractGlobal(args)
+	if len(rest) == 0 {
+		fmt.Fprint(os.Stderr, usage)
+		return 2
+	}
+	dataDir, err := paths.ResolveDataDir(dataFlag)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	a := &app{dataDir: dataDir, json: jsonOut}
+	if err := a.run(rest); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+type app struct {
+	dataDir string
+	json    bool
+}
+
+func (a *app) run(args []string) error {
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(os.Stdout, usage)
+		return nil
+	case "serve":
+		return a.serve(args[1:])
+	case "status":
+		return a.status()
+	case "sync":
+		return a.sync()
+	case "token", "password":
+		return a.token()
+	case "rule":
+		return a.rule(args[1:])
+	case "allow":
+		return a.allow(args[1:])
+	case "realm":
+		return a.realm(args[1:])
+	case "service":
+		return a.service(args[1:])
+	default:
+		return fmt.Errorf("没有这个命令。\n%s", usage)
+	}
+}
+
+func (a *app) serve(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	listen := fs.String("listen", "", "面板监听地址")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("realmctl serve [--listen 0.0.0.0:8686]")
+	}
+	if err := os.MkdirAll(a.dataDir, 0o700); err != nil {
+		return err
+	}
+	return daemon.Serve(a.dataDir, *listen)
+}
+
+func (a *app) token() error {
+	st, err := a.read()
+	if err != nil {
+		return err
+	}
+	fmt.Println(st.Settings.Token)
+	return nil
+}
+
+func (a *app) status() error {
+	if a.online() {
+		var out map[string]any
+		if err := a.call(http.MethodGet, "/api/overview", nil, &out); err != nil {
+			return err
+		}
+		if a.json {
+			return printJSON(out)
+		}
+		fmt.Printf("面板 http://%s\n", out["listen"])
+		fmt.Printf("数据 %s\n", out["data_dir"])
+		running, _ := out["realm_running"].(bool)
+		if running {
+			fmt.Printf("realm 在转发，pid %v\n", out["realm_pid"])
+		} else {
+			fmt.Println("realm 没在转发")
+		}
+		fmt.Printf("防火墙 %v\n", out["firewall_backend"])
+		if msg, _ := out["realm_error"].(string); msg != "" {
+			fmt.Println(msg)
+		}
+		if msg, _ := out["firewall_error"].(string); msg != "" {
+			fmt.Println(msg)
+		}
+		if warns, ok := out["warnings"].([]any); ok {
+			for _, w := range warns {
+				fmt.Println(w)
+			}
+		}
+		return nil
+	}
+	st, err := a.read()
+	if err != nil {
+		return fmt.Errorf("守护进程没在跑，也还没有数据。先执行 realmctl serve")
+	}
+	if a.json {
+		return printJSON(st)
+	}
+	fmt.Println("守护进程没在跑")
+	fmt.Printf("转发 %d 条，白名单 %d 条\n", len(st.Rules), len(st.Allows))
+	fmt.Printf("数据 %s\n", a.dataDir)
+	return nil
+}
+
+func (a *app) sync() error {
+	if !a.online() {
+		return fmt.Errorf("守护进程没在跑。先执行 realmctl serve")
+	}
+	var out map[string]any
+	if err := a.call(http.MethodPost, "/api/sync", map[string]any{}, &out); err != nil {
+		return err
+	}
+	if a.json {
+		return printJSON(out)
+	}
+	fmt.Println("已同步")
+	if msg, _ := out["firewall_error"].(string); msg != "" {
+		fmt.Println(msg)
+	}
+	if msg, _ := out["realm_error"].(string); msg != "" {
+		fmt.Println(msg)
+	}
+	return nil
+}
+
+func (a *app) rule(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("用法：realmctl rule list|add|rm|enable|disable")
+	}
+	switch args[0] {
+	case "list", "ls":
+		return a.ruleList()
+	case "add":
+		return a.ruleAdd(args[1:])
+	case "rm", "delete":
+		if len(args) < 2 {
+			return fmt.Errorf("用法：realmctl rule rm 规则ID")
+		}
+		return a.mutate(http.MethodDelete, "/api/rules/"+args[1], nil, func(st *model.State) error {
+			return ops.DeleteRule(st, args[1])
+		})
+	case "enable":
+		return a.setRule(args, true)
+	case "disable":
+		return a.setRule(args, false)
+	default:
+		return fmt.Errorf("没有这个规则子命令")
+	}
+}
+
+func (a *app) setRule(args []string, enabled bool) error {
+	if len(args) < 2 {
+		return fmt.Errorf("用法：realmctl rule enable|disable 规则ID")
+	}
+	id := args[1]
+	if a.online() {
+		st, err := a.read()
+		if err != nil {
+			return err
+		}
+		var cur model.Rule
+		found := false
+		for _, rule := range st.Rules {
+			if rule.ID == id {
+				cur = rule
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("没有这条转发")
+		}
+		in := ruleBody(cur)
+		in.Enabled = &enabled
+		return a.call(http.MethodPut, "/api/rules/"+id, in, nil)
+	}
+	_, err := a.update(func(st *model.State) error {
+		_, err := ops.SetRuleEnabled(st, id, enabled)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println("已保存。守护进程没在跑，执行 realmctl serve 后才会生效。")
+	return nil
+}
+
+func (a *app) ruleList() error {
+	var rules []model.Rule
+	if a.online() {
+		var out struct {
+			Rules []model.Rule `json:"rules"`
+		}
+		if err := a.call(http.MethodGet, "/api/rules", nil, &out); err != nil {
+			return err
+		}
+		rules = out.Rules
+	} else {
+		st, err := a.read()
+		if err != nil {
+			return err
+		}
+		rules = st.Rules
+	}
+	if a.json {
+		return printJSON(rules)
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\t名称\t监听\t下一跳\t协议\t启用")
+	for _, rule := range rules {
+		on := "否"
+		if rule.Enabled {
+			on = "是"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			rule.ID, rule.Name,
+			net.JoinHostPort(rule.ListenAddr, strconv.Itoa(rule.ListenPort)),
+			net.JoinHostPort(rule.RemoteHost, strconv.Itoa(rule.RemotePort)),
+			protoText(rule.TCP, rule.UDP), on)
+	}
+	return w.Flush()
+}
+
+func (a *app) ruleAdd(args []string) error {
+	fs := flag.NewFlagSet("rule add", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	listen := fs.String("listen", "", "")
+	remote := fs.String("remote", "", "")
+	name := fs.String("name", "", "")
+	remark := fs.String("remark", "", "")
+	tcp := fs.Bool("tcp", true, "")
+	udp := fs.Bool("udp", true, "")
+	if err := fs.Parse(args); err != nil || *listen == "" || *remote == "" {
+		return fmt.Errorf("用法：realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443 [--name 名称] [--tcp=false] [--udp=false] [--remark 备注]")
+	}
+	host, port, err := ops.ParseListen(*listen)
+	if err != nil {
+		return err
+	}
+	rhost, rport, err := ops.ParseRemote(*remote)
+	if err != nil {
+		return err
+	}
+	enabled := true
+	in := ops.RuleIn{
+		Name: *name, Enabled: &enabled, ListenAddr: host, ListenPort: port,
+		RemoteHost: rhost, RemotePort: rport, TCP: tcp, UDP: udp, Remark: *remark,
+	}
+	var created model.Rule
+	if err := a.mutateJSON(http.MethodPost, "/api/rules", in, &created, func(st *model.State) error {
+		rule, err := ops.AddRule(st, in)
+		created = rule
+		return err
+	}); err != nil {
+		return err
+	}
+	if a.json {
+		return printJSON(created)
+	}
+	if created.ID != "" {
+		fmt.Println(created.ID)
+	}
+	return nil
+}
+
+func (a *app) allow(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("用法：realmctl allow list|add|rm|enable|disable")
+	}
+	switch args[0] {
+	case "list", "ls":
+		return a.allowList()
+	case "add":
+		return a.allowAdd(args[1:])
+	case "rm", "delete":
+		if len(args) < 2 {
+			return fmt.Errorf("用法：realmctl allow rm ID")
+		}
+		return a.mutate(http.MethodDelete, "/api/allows/"+args[1], nil, func(st *model.State) error {
+			return ops.DeleteAllow(st, args[1])
+		})
+	case "enable":
+		return a.setAllow(args, true)
+	case "disable":
+		return a.setAllow(args, false)
+	default:
+		return fmt.Errorf("没有这个白名单子命令")
+	}
+}
+
+func (a *app) allowAdd(args []string) error {
+	remark, pos := takeRemark(args)
+	if len(pos) < 2 {
+		return fmt.Errorf("用法：realmctl allow add ip|cidr|domain|port 值 [--remark 备注]")
+	}
+	enabled := true
+	in := ops.AllowIn{Kind: pos[0], Value: pos[1], Enabled: &enabled, Remark: remark}
+	var created model.Allow
+	if err := a.mutateJSON(http.MethodPost, "/api/allows", in, &created, func(st *model.State) error {
+		item, err := ops.AddAllow(st, in)
+		created = item
+		return err
+	}); err != nil {
+		return err
+	}
+	if a.json {
+		return printJSON(created)
+	}
+	if created.ID != "" {
+		fmt.Println(created.ID)
+	}
+	return nil
+}
+
+func (a *app) allowList() error {
+	var items []model.Allow
+	if a.online() {
+		var out struct {
+			Allows []model.Allow `json:"allows"`
+		}
+		if err := a.call(http.MethodGet, "/api/allows", nil, &out); err != nil {
+			return err
+		}
+		items = out.Allows
+	} else {
+		st, err := a.read()
+		if err != nil {
+			return err
+		}
+		items = st.Allows
+	}
+	if a.json {
+		return printJSON(items)
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\t类型\t值\t解析\t启用")
+	for _, item := range items {
+		on := "否"
+		if item.Enabled {
+			on = "是"
+		}
+		resolved := strings.Join(item.Resolved, ",")
+		if item.ResolveError != "" {
+			resolved = item.ResolveError
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", item.ID, item.Kind, item.Value, resolved, on)
+	}
+	return w.Flush()
+}
+
+func (a *app) setAllow(args []string, enabled bool) error {
+	if len(args) < 2 {
+		return fmt.Errorf("用法：realmctl allow enable|disable ID")
+	}
+	id := args[1]
+	if a.online() {
+		st, err := a.read()
+		if err != nil {
+			return err
+		}
+		var cur model.Allow
+		found := false
+		for _, item := range st.Allows {
+			if item.ID == id {
+				cur = item
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("没有这条白名单")
+		}
+		in := ops.AllowIn{Kind: cur.Kind, Value: cur.Value, Remark: cur.Remark, Enabled: &enabled}
+		return a.call(http.MethodPut, "/api/allows/"+id, in, nil)
+	}
+	if _, err := a.update(func(st *model.State) error {
+		_, err := ops.SetAllowEnabled(st, id, enabled)
+		return err
+	}); err != nil {
+		return err
+	}
+	fmt.Println("已保存。守护进程没在跑，执行 realmctl serve 后才会生效。")
+	return nil
+}
+
+func (a *app) realm(args []string) error {
+	if len(args) == 0 || args[0] != "install" {
+		return fmt.Errorf("用法：realmctl realm install")
+	}
+	exe, err := paths.ExePath()
+	if err != nil {
+		return err
+	}
+	dest, err := install.DownloadRealm(context.Background(), filepath.Dir(exe))
+	if err != nil {
+		return err
+	}
+	fmt.Println("已放入", dest)
+	return nil
+}
+
+func (a *app) service(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("用法：realmctl service install|uninstall")
+	}
+	exe, err := paths.ExePath()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "install":
+		if err := install.InstallService(exe, a.dataDir); err != nil {
+			return err
+		}
+		fmt.Println("已写入并启动 systemd 服务 realmctl")
+		return nil
+	case "uninstall":
+		if err := install.UninstallService(); err != nil {
+			return err
+		}
+		fmt.Println("已停用 systemd 服务。数据还在", a.dataDir)
+		return nil
+	default:
+		return fmt.Errorf("用法：realmctl service install|uninstall")
+	}
+}
+
+func (a *app) mutate(method, path string, body any, direct func(*model.State) error) error {
+	return a.mutateJSON(method, path, body, nil, direct)
+}
+
+func (a *app) mutateJSON(method, path string, body any, dest any, direct func(*model.State) error) error {
+	if a.online() {
+		return a.call(method, path, body, dest)
+	}
+	if _, err := a.update(direct); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "已保存。守护进程没在跑，执行 realmctl serve 后才会生效。")
+	return nil
+}
+
+func (a *app) update(fn func(*model.State) error) (*store.Store, error) {
+	st, err := store.Open(a.dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.Update(fn); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+func (a *app) read() (model.State, error) {
+	raw, err := os.ReadFile(filepath.Join(a.dataDir, "state.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			st, openErr := store.Open(a.dataDir)
+			if openErr != nil {
+				return model.State{}, openErr
+			}
+			return st.Snapshot(), nil
+		}
+		return model.State{}, err
+	}
+	var st model.State
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return model.State{}, err
+	}
+	model.Normalize(&st)
+	return st, nil
+}
+
+func (a *app) online() bool {
+	st, err := a.read()
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, localBase(st.Settings.APIListen)+"/api/health", nil)
+	if err != nil {
+		return false
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	return res.StatusCode == http.StatusOK
+}
+
+func (a *app) call(method, path string, body any, dest any) error {
+	st, err := a.read()
+	if err != nil {
+		return err
+	}
+	var buf io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		buf = bytes.NewReader(raw)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, localBase(st.Settings.APIListen)+path, buf)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+st.Settings.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("连不上面板：%w", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode >= 300 {
+		var er struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &er)
+		if er.Error == "" {
+			er.Error = strings.TrimSpace(string(raw))
+		}
+		return fmt.Errorf("%s", er.Error)
+	}
+	if dest != nil && len(raw) > 0 {
+		return json.Unmarshal(raw, dest)
+	}
+	return nil
+}
+
+func localBase(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "http://" + listen
+	}
+	if host == "0.0.0.0" || host == "::" || host == "" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+func ruleBody(rule model.Rule) ops.RuleIn {
+	enabled := rule.Enabled
+	tcp := rule.TCP
+	udp := rule.UDP
+	return ops.RuleIn{
+		Name: rule.Name, Enabled: &enabled, ListenAddr: rule.ListenAddr, ListenPort: rule.ListenPort,
+		RemoteHost: rule.RemoteHost, RemotePort: rule.RemotePort, TCP: &tcp, UDP: &udp, Remark: rule.Remark,
+	}
+}
+
+func protoText(tcp, udp bool) string {
+	switch {
+	case tcp && udp:
+		return "tcp+udp"
+	case tcp:
+		return "tcp"
+	case udp:
+		return "udp"
+	default:
+		return ""
+	}
+}
+
+func takeRemark(args []string) (string, []string) {
+	var remark string
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--remark" && i+1 < len(args) {
+			remark = args[i+1]
+			i++
+			continue
+		}
+		pos = append(pos, args[i])
+	}
+	return remark, pos
+}
+
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
+func extractGlobal(args []string) (data string, jsonOut bool, rest []string) {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--json":
+			jsonOut = true
+		case "--data":
+			if i+1 < len(args) {
+				i++
+				data = args[i]
+			}
+		default:
+			rest = append(rest, args[i])
+		}
+	}
+	return data, jsonOut, rest
+}
+
+const usage = `用法
+  realmctl serve [--listen 0.0.0.0:8686]
+  realmctl status
+  realmctl sync
+  realmctl password
+  realmctl rule list
+  realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443 [--name 名称] [--tcp=false] [--udp=false] [--remark 备注]
+  realmctl rule rm 规则ID
+  realmctl rule enable 规则ID
+  realmctl rule disable 规则ID
+  realmctl allow list
+  realmctl allow add ip 203.0.113.8 [--remark 备注]
+  realmctl allow add cidr 203.0.113.0/24
+  realmctl allow add domain home.example.com
+  realmctl allow add port 443
+  realmctl allow add port 20000-20010
+  realmctl allow rm ID
+  realmctl allow enable ID
+  realmctl allow disable ID
+  realmctl realm install
+  realmctl service install
+  realmctl service uninstall
+
+数据目录默认在可执行文件旁边的 data/。可用 --data 或环境变量 REALMCTL_DATA 改。
+改防火墙、监听 1024 以下的端口时用 root 运行。程序本身留在下载目录，不必装进系统目录。
+`

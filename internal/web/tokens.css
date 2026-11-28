@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light;
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
+  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --color-error: oklch(72% 0.15 27); --color-success: oklch(76% 0.13 150);
+  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+  --color-paper: oklch(97.2% 0.004 260); --color-paper-2: oklch(99.2% 0.002 260); --color-paper-3: oklch(95% 0.006 260);
+  --color-ink: oklch(24% 0.02 260); --color-ink-2: oklch(32% 0.018 260); --color-muted: oklch(46% 0.02 260);
+  --color-rule: oklch(90% 0.008 260); --color-rule-2: oklch(82% 0.012 260);
+  --color-accent: oklch(48% 0.17 255); --color-accent-ink: oklch(99% 0.004 255); --color-accent-soft: oklch(94% 0.03 255); --color-focus: oklch(48% 0.17 255);
+  --color-cool: oklch(46% 0.14 255); --color-cool-soft: oklch(94% 0.03 255);
+  --color-ok: oklch(46% 0.12 155); --color-ok-soft: oklch(95% 0.03 155); --color-bad: oklch(50% 0.17 25); --color-bad-soft: oklch(96% 0.02 25);
+  --font-display: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif; --font-body: var(--font-display);
+  --font-outlier: ui-monospace, "SF Mono", Menlo, "Sarasa Mono SC", monospace;
+  --radius-card: 12px; --radius-pill: 10px; --rule-hair: 1px;
+  --shadow-card: none;
+  --tracking-display: -0.022em; --display-weight: 600;
+  --glass: color-mix(in oklab, var(--color-paper-2) 22%, transparent);
+  --glass-strong: color-mix(in oklab, var(--color-paper-2) 42%, transparent);
+  --glass-sheen: oklch(99% 0.004 260 / 0.28);
+  --glass-highlight: oklch(99% 0.004 260 / 0.8);
+  --glass-edge: oklch(99% 0.004 260 / 0.42);
+  --glass-edge-dim: oklch(30% 0.02 260 / 0.28);
+  --glass-shade: oklch(24% 0.03 260 / 0.22);
+  --glass-blur: 40px;
+  --radius-glass: 28px;
+  --radius-capsule: 999px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-paper: oklch(16% 0.008 260); --color-paper-2: oklch(22% 0.008 260); --color-paper-3: oklch(13% 0.006 260);
+    --color-ink: oklch(96% 0.006 260); --color-ink-2: oklch(88% 0.008 260); --color-muted: oklch(74% 0.012 260);
+    --color-rule: oklch(32% 0.01 260); --color-rule-2: oklch(42% 0.012 260);
+    --color-accent: oklch(50% 0.16 255); --color-accent-ink: oklch(99% 0.004 255); --color-accent-soft: oklch(32% 0.06 255); --color-focus: oklch(62% 0.14 255);
+    --color-cool: oklch(92% 0.04 250); --color-cool-soft: oklch(30% 0.05 250);
+    --color-ok: oklch(78% 0.14 155); --color-ok-soft: oklch(28% 0.04 155); --color-bad: oklch(74% 0.15 25); --color-bad-soft: oklch(28% 0.04 25);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper: oklch(16% 0.008 260); --color-paper-2: oklch(22% 0.008 260); --color-paper-3: oklch(13% 0.006 260);
+  --color-ink: oklch(96% 0.006 260); --color-ink-2: oklch(88% 0.008 260); --color-muted: oklch(74% 0.012 260);
+  --color-rule: oklch(32% 0.01 260); --color-rule-2: oklch(42% 0.012 260);
+  --color-accent: oklch(50% 0.16 255); --color-accent-ink: oklch(99% 0.004 255); --color-accent-soft: oklch(32% 0.06 255); --color-focus: oklch(62% 0.14 255);
+  --color-cool: oklch(92% 0.04 250); --color-cool-soft: oklch(30% 0.05 250);
+  --color-ok: oklch(78% 0.14 155); --color-ok-soft: oklch(28% 0.04 155); --color-bad: oklch(74% 0.15 25); --color-bad-soft: oklch(28% 0.04 25);
+}

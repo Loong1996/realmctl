@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="管理这台机器上的 realm 转发、来源白名单和防火墙。">
+<title>realmctl</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<noscript><p>打开 JavaScript 后才能使用这个面板。</p></noscript>
+<div id="app"></div>
+<script>
+const app = document.getElementById("app");
+let token = localStorage.getItem("realmctl.token") || "";
+
+function applyTheme(mode) {
+  const choice = mode || localStorage.getItem("realmctl.theme") || "system";
+  if (choice === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", choice);
+}
+applyTheme();
+
+function h(tag, attrs, kids) {
+  const n = document.createElement(tag);
+  attrs = attrs || {};
+  Object.keys(attrs).forEach((k) => {
+    const v = attrs[k];
+    if (v == null || v === false) return;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  });
+  (kids || []).forEach((kid) => {
+    if (kid == null || kid === false) return;
+    n.append(kid instanceof Node ? kid : document.createTextNode(kid));
+  });
+  return n;
+}
+
+function field(label, input) {
+  return h("label", { class: "field" }, [label, input]);
+}
+
+function route() {
+  const hash = location.hash.replace(/^#/, "");
+  return hash || "/";
+}
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json"
+    },
+    body: body == null ? undefined : JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    token = "";
+    localStorage.removeItem("realmctl.token");
+    throw new Error(data.error || "密码不对");
+  }
+  if (!res.ok) throw new Error(data.error || ("请求失败 " + res.status));
+  return data;
+}
+
+function hp(host, port) {
+  const shown = host.indexOf(":") >= 0 ? "[" + host + "]" : host;
+  return shown + ":\u200b" + port;
+}
+
+function when(s) {
+  if (!s) return "还没有";
+  return s.replace("T", " ").replace("Z", " UTC");
+}
+
+function kindName(kind) {
+  return { ip: "来源 IP", cidr: "来源网段", domain: "来源域名", port: "端口" }[kind] || kind;
+}
+
+function draw() {
+  if (!token) {
+    app.replaceChildren(loginView());
+    return;
+  }
+  app.replaceChildren(loadingView());
+  show().catch((err) => {
+    if (!token) {
+      app.replaceChildren(loginView());
+      return;
+    }
+    app.replaceChildren(h("div", { class: "app" }, [frame("realm 没在转发", true), h("div", { class: "workspace" }, [h("p", { class: "fault", role: "alert" }, [err.message])])]));
+  });
+}
+
+function themeSwitch() {
+  const mode = localStorage.getItem("realmctl.theme") || "system";
+  return h("div", { class: "theme", role: "group", "aria-label": "外观" }, [
+    ["system", "系统"],
+    ["light", "浅色"],
+    ["dark", "深色"]
+  ].map(([id, name]) => h("button", {
+    type: "button",
+    class: mode === id ? "on" : "",
+    onclick: () => {
+      localStorage.setItem("realmctl.theme", id);
+      applyTheme(id);
+      document.querySelectorAll(".theme button").forEach((button) => {
+        button.classList.toggle("on", button.textContent === name);
+      });
+    }
+  }, [name])));
+}
+
+function frame(statusText, off) {
+  const links = [["/", "总览"], ["/rules", "转发"], ["/allow", "白名单"], ["/log", "记录"], ["/settings", "设置"]];
+  return h("aside", { class: "side" }, [
+    h("a", { class: "word", href: "#/" }, ["realmctl"]),
+    h("nav", {}, links.map(([href, name]) => h("a", { href: "#" + href, class: route() === href ? "on" : "" }, [name]))),
+    h("div", { class: "side-foot" }, [
+      h("p", { class: off ? "run off" : "run" }, [statusText]),
+      themeSwitch(),
+      h("button", { class: "btn", type: "button", onclick: () => {
+        token = "";
+        localStorage.removeItem("realmctl.token");
+        draw();
+      }}, ["退出"])
+    ])
+  ]);
+}
+
+function loadingView() {
+  return h("div", { class: "app" }, [
+    frame("正在读取", true),
+    h("div", { class: "workspace" }, [
+      h("p", { class: "visually-hidden" }, ["正在读取"]),
+      h("div", { class: "hops" }, [
+        h("div", { class: "hop" }, [h("span", { class: "skel" }, [h("span")]), h("span", { class: "via" }, ["到"]), h("span", { class: "skel" }, [h("span")])])
+      ])
+    ])
+  ]);
+}
+
+function loginView() {
+  const err = h("p", { class: "fault", role: "alert" });
+  const input = h("input", { type: "password", autocomplete: "current-password", required: "true" });
+  const form = h("form", { class: "panel login", onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    token = input.value.trim();
+    const button = ev.submitter;
+    if (button) button.disabled = true;
+    try {
+      await api("POST", "/api/login", { token });
+      localStorage.setItem("realmctl.token", token);
+      location.hash = "#/";
+      draw();
+    } catch (e) {
+      token = "";
+      err.textContent = e.message;
+      if (button) button.disabled = false;
+    }
+  }}, [
+    h("h1", {}, ["realmctl"]),
+    h("p", { class: "lead" }, [
+      "前置机和中转机上的端口转发。打开面板后要输入密码。密码在服务器上执行 ",
+      h("span", { class: "measured" }, ["realmctl password"]),
+      " 查看。"
+    ]),
+    field("密码", input),
+    err,
+    h("button", { class: "btn btn--primary", type: "submit" }, ["进入"]),
+    themeSwitch()
+  ]);
+  return h("main", { class: "login-screen" }, [form]);
+}
+
+async function show() {
+  const overview = await api("GET", "/api/overview");
+  const page = route();
+  let body;
+  if (page === "/rules") body = await rulesView();
+  else if (page === "/allow") body = await allowView();
+  else if (page === "/log") body = await logView();
+  else if (page === "/settings") body = await settingsView();
+  else body = overviewView(overview);
+  app.replaceChildren(shell(overview, body));
+}
+
+function shell(overview, body) {
+  const warns = h("div", {});
+  (overview.warnings || []).forEach((w) => warns.append(h("p", { class: "warn" }, [w])));
+  return h("div", { class: "app" }, [
+    frame(overview.realm_running ? "realm 在转发" : "realm 没在转发", !overview.realm_running),
+    h("div", { class: "workspace" }, [warns, body])
+  ]);
+}
+
+function overviewView(ov) {
+  const hops = h("div", { class: "hops" });
+  const paths = ov.paths || [];
+  if (!paths.length) {
+    hops.append(h("p", { class: "lead" }, ["还没有启用的转发。到「转发」里写监听端口和下一跳。落地机的代理不在这里配置。"]));
+  }
+  paths.forEach((p) => {
+    hops.append(h("div", { class: "hop" }, [
+      h("span", { class: "addr" }, [p.listen]),
+      h("span", { class: "via" }, ["到"]),
+      h("span", { class: "addr" }, [p.remote]),
+      h("span", { class: "meta" }, [p.proto || ""])
+    ]));
+  });
+  const summary = h("p", { class: "lead" }, [
+    "启用 " + ov.rule_enabled + " 条转发，放行 " + ov.source_count + " 个来源地址，" +
+    ov.domain_count + " 个来源域名，" + ov.port_count + " 个端口。上次解析 " + when(ov.last_resolve) + "。"
+  ]);
+  const pre = h("pre", { class: "well" }, ["打开后加载"]);
+  const details = h("details", {}, [h("summary", {}, ["realm 配置和防火墙脚本"]), pre]);
+  details.addEventListener("toggle", async () => {
+    if (!details.open) return;
+    pre.textContent = "加载中";
+    try {
+      const data = await api("GET", "/api/preview");
+      const script = data.backend === "iptables" ? data.iptables : data.nft;
+      pre.textContent = "防火墙 " + data.backend + "\n\n" + data.toml + "\n" + script;
+    } catch (e) {
+      pre.textContent = e.message;
+    }
+  });
+  return h("section", {}, [h("h2", {}, ["转发路径"]), summary, hops, details]);
+}
+
+function formError() {
+  return h("p", { class: "fault wide", role: "alert" });
+}
+
+function actions(onToggle, toggleLabel, onDelete) {
+  return h("div", { class: "row-actions" }, [
+    h("button", { class: "btn", type: "button", onclick: onToggle }, [toggleLabel]),
+    h("button", { class: "btn", type: "button", onclick: onDelete }, ["删除"])
+  ]);
+}
+
+async function rulesView() {
+  const data = await api("GET", "/api/rules");
+  const err = formError();
+  const name = h("input", { type: "text", maxlength: "64" });
+  const listen = h("input", { type: "text", value: "0.0.0.0", required: "true" });
+  const port = h("input", { type: "number", min: "1", max: "65535", required: "true" });
+  const remote = h("input", { type: "text", required: "true" });
+  const rport = h("input", { type: "number", min: "1", max: "65535", required: "true" });
+  const tcp = h("input", { type: "checkbox" });
+  const udp = h("input", { type: "checkbox" });
+  tcp.checked = true;
+  udp.checked = true;
+  const remark = h("input", { type: "text", maxlength: "200" });
+  const form = h("form", { class: "form", onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    const button = ev.submitter;
+    if (button) button.disabled = true;
+    try {
+      await api("POST", "/api/rules", {
+        name: name.value.trim(),
+        listen_addr: listen.value.trim(),
+        listen_port: Number(port.value),
+        remote_host: remote.value.trim(),
+        remote_port: Number(rport.value),
+        tcp: tcp.checked,
+        udp: udp.checked,
+        remark: remark.value.trim(),
+        enabled: true
+      });
+      draw();
+    } catch (e) {
+      err.textContent = e.message;
+      if (button) button.disabled = false;
+    }
+  }}, [
+    field("名称", name),
+    field("监听地址", listen),
+    field("监听端口", port),
+    field("下一跳主机", remote),
+    field("下一跳端口", rport),
+    h("div", { class: "checks" }, [
+      h("label", {}, [tcp, "TCP"]),
+      h("label", {}, [udp, "UDP"])
+    ]),
+    field("备注", remark),
+    err,
+    h("div", {}, [h("button", { class: "btn btn--primary", type: "submit" }, ["添加转发"])])
+  ]);
+  const rules = data.rules || [];
+  let table = h("p", {}, ["还没有转发。先在上面写监听端口和下一跳。"]);
+  if (rules.length) {
+    const rows = rules.map((rule) => h("tr", {}, [
+      h("td", {}, [rule.name]),
+      h("td", { class: "measured" }, [hp(rule.listen_addr, rule.listen_port)]),
+      h("td", { class: "measured" }, [hp(rule.remote_host, rule.remote_port)]),
+      h("td", {}, [[rule.tcp ? "tcp" : "", rule.udp ? "udp" : ""].filter(Boolean).join("、")]),
+      h("td", {}, [rule.enabled ? "启用" : "停用"]),
+      h("td", {}, [actions(async () => {
+        try {
+          await api("PUT", "/api/rules/" + rule.id, {
+            name: rule.name,
+            listen_addr: rule.listen_addr,
+            listen_port: rule.listen_port,
+            remote_host: rule.remote_host,
+            remote_port: rule.remote_port,
+            tcp: rule.tcp,
+            udp: rule.udp,
+            remark: rule.remark,
+            enabled: !rule.enabled
+          });
+          draw();
+        } catch (e) { err.textContent = e.message; }
+      }, rule.enabled ? "停用" : "启用", async () => {
+        if (!confirm("删除这条转发？")) return;
+        try {
+          await api("DELETE", "/api/rules/" + rule.id);
+          draw();
+        } catch (e) { err.textContent = e.message; }
+      })])
+    ]));
+    table = h("div", { class: "sheet" }, [
+      h("table", {}, [
+        h("thead", {}, [h("tr", {}, ["名称", "监听", "下一跳", "协议", "状态", ""].map((x) => x ? h("th", {}, [x]) : h("th", { class: "visually-hidden" }, ["操作"])))]),
+        h("tbody", {}, rows)
+      ])
+    ]);
+  }
+  return h("section", {}, [
+    h("h2", {}, ["转发"]),
+    h("p", {}, ["监听端口必须先出现在端口白名单里。一个端口只保留一条转发。"]),
+    form,
+    table
+  ]);
+}
+
+async function allowView() {
+  const data = await api("GET", "/api/allows");
+  const err = formError();
+  const kind = h("select", {}, [
+    h("option", { value: "ip" }, ["来源 IP"]),
+    h("option", { value: "cidr" }, ["来源网段"]),
+    h("option", { value: "domain" }, ["来源域名"]),
+    h("option", { value: "port" }, ["端口"])
+  ]);
+  const value = h("input", { type: "text", required: "true" });
+  const remark = h("input", { type: "text", maxlength: "200" });
+  const form = h("form", { class: "form", onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    const button = ev.submitter;
+    if (button) button.disabled = true;
+    try {
+      await api("POST", "/api/allows", {
+        kind: kind.value,
+        value: value.value.trim(),
+        remark: remark.value.trim(),
+        enabled: true
+      });
+      draw();
+    } catch (e) {
+      err.textContent = e.message;
+      if (button) button.disabled = false;
+    }
+  }}, [
+    field("类型", kind),
+    field("值", value),
+    field("备注", remark),
+    err,
+    h("div", {}, [h("button", { class: "btn btn--primary", type: "submit" }, ["加入白名单"])])
+  ]);
+  const items = data.allows || [];
+  let table = h("p", {}, ["还没有白名单。先写来源地址、来源域名或端口。"]);
+  if (items.length) {
+    const rows = items.map((item) => {
+      let resolved = (item.resolved || []).join(", ");
+      if (item.resolve_error) resolved = item.resolve_error;
+      return h("tr", {}, [
+        h("td", {}, [kindName(item.kind)]),
+        h("td", {}, [item.value + (item.remark ? "（" + item.remark + "）" : "")]),
+        h("td", { class: "measured" }, [resolved]),
+        h("td", {}, [item.enabled ? "启用" : "停用"]),
+        h("td", {}, [actions(async () => {
+          try {
+            await api("PUT", "/api/allows/" + item.id, {
+              kind: item.kind,
+              value: item.value,
+              remark: item.remark,
+              enabled: !item.enabled
+            });
+            draw();
+          } catch (e) { err.textContent = e.message; }
+        }, item.enabled ? "停用" : "启用", async () => {
+          if (!confirm("删除这条白名单？")) return;
+          try {
+            await api("DELETE", "/api/allows/" + item.id);
+            draw();
+          } catch (e) { err.textContent = e.message; }
+        })])
+      ]);
+    });
+    table = h("div", { class: "sheet" }, [
+      h("table", {}, [
+        h("thead", {}, [h("tr", {}, ["类型", "值", "当前地址", "状态", ""].map((x) => x ? h("th", {}, [x]) : h("th", { class: "visually-hidden" }, ["操作"])))]),
+        h("tbody", {}, rows)
+      ])
+    ]);
+  }
+  return h("section", {}, [
+    h("h2", {}, ["白名单"]),
+    h("p", {}, ["来源域名会按间隔解析成 IP，只放行这些地址连进来。转发端口上来源不在名单里的连接会被丢掉。"]),
+    form,
+    table
+  ]);
+}
+
+async function logView() {
+  const data = await api("GET", "/api/events");
+  const list = h("div", {});
+  const events = data.events || [];
+  if (!events.length) list.append(h("p", {}, ["还没有记录。"]));
+  events.forEach((ev) => {
+    list.append(h("p", { class: "event" }, [
+      h("span", { class: "when" }, [when(ev.time)]),
+      h("span", {}, [ev.msg])
+    ]));
+  });
+  return h("section", {}, [h("h2", {}, ["记录"]), list]);
+}
+
+async function settingsView() {
+  const cfg = await api("GET", "/api/settings");
+  const err = formError();
+  const ok = h("p", { class: "ok" });
+  const role = h("select", {}, [
+    h("option", { value: "front" }, ["前置机"]),
+    h("option", { value: "transit" }, ["中转机"])
+  ]);
+  role.value = cfg.role;
+  const listen = h("input", { type: "text", value: cfg.api_listen });
+  const tok = h("input", { type: "text", placeholder: "留空则不更换" });
+  const realm = h("input", { type: "text", value: cfg.realm_bin || "", placeholder: "留空则用程序目录里的 realm" });
+  const interval = h("input", { type: "number", min: "15", value: String(cfg.dns_interval_sec) });
+  const dns = h("input", { type: "text", value: (cfg.nameservers || []).join(", ") });
+  const fw = h("select", {}, ["auto", "nft", "iptables", "off"].map((v) => h("option", { value: v }, [v])));
+  fw.value = cfg.firewall;
+  const level = h("select", {}, ["warn", "info", "debug", "error", "off"].map((v) => h("option", { value: v }, [v])));
+  level.value = cfg.log_level;
+  const tcp = h("input", { type: "number", min: "1", value: String(cfg.tcp_timeout) });
+  const udp = h("input", { type: "number", min: "1", value: String(cfg.udp_timeout) });
+  const form = h("form", { class: "form", onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    ok.textContent = "";
+    const button = ev.submitter;
+    if (button) button.disabled = true;
+    const body = {
+      role: role.value,
+      api_listen: listen.value.trim(),
+      realm_bin: realm.value.trim(),
+      dns_interval_sec: Number(interval.value),
+      nameservers: dns.value.split(/[\s,]+/).filter(Boolean),
+      firewall: fw.value,
+      log_level: level.value,
+      tcp_timeout: Number(tcp.value),
+      udp_timeout: Number(udp.value)
+    };
+    if (tok.value.trim()) body.token = tok.value.trim();
+    try {
+      const res = await api("PUT", "/api/settings", body);
+      if (body.token) {
+        token = body.token;
+        localStorage.setItem("realmctl.token", token);
+      }
+      ok.textContent = res.restart_listen ? "已保存。面板地址要重启 realmctl 后才换。" : "已保存。";
+    } catch (e) { err.textContent = e.message; }
+    if (button) button.disabled = false;
+  }}, [
+    field("这台机器", role),
+    field("面板地址", listen),
+    field("新密码", tok),
+    field("realm 路径", realm),
+    field("域名解析间隔（秒）", interval),
+    field("DNS", dns),
+    field("防火墙", fw),
+    field("realm 日志", level),
+    field("TCP 超时（秒）", tcp),
+    field("UDP 超时（秒）", udp),
+    err,
+    ok,
+    h("div", {}, [h("button", { class: "btn btn--primary", type: "submit" }, ["保存设置"])])
+  ]);
+  return h("section", {}, [
+    h("h2", {}, ["设置"]),
+    h("p", {}, ["面板默认对所有网卡开放，访问时要输入密码。换地址或改密码后，执行 systemctl restart realmctl 才会换监听端口。密码改完当前页面会继续用新密码。"]),
+    form
+  ]);
+}
+
+window.addEventListener("hashchange", draw);
+draw();
+</script>
+</body>
+</html>

@@ -1,0 +1,177 @@
+package model
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+)
+
+const Version = 1
+
+type State struct {
+	Version     int      `json:"version"`
+	Settings    Settings `json:"settings"`
+	Rules       []Rule   `json:"rules"`
+	Allows      []Allow  `json:"allows"`
+	Events      []Event  `json:"events"`
+	LastResolve string   `json:"last_resolve"`
+}
+
+type Settings struct {
+	Role           string   `json:"role"`
+	APIListen      string   `json:"api_listen"`
+	Token          string   `json:"token"`
+	RealmBin       string   `json:"realm_bin"`
+	LogLevel       string   `json:"log_level"`
+	DNSIntervalSec int      `json:"dns_interval_sec"`
+	Nameservers    []string `json:"nameservers"`
+	Firewall       string   `json:"firewall"`
+	TCPTimeout     int      `json:"tcp_timeout"`
+	UDPTimeout     int      `json:"udp_timeout"`
+}
+
+type Rule struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Enabled    bool   `json:"enabled"`
+	ListenAddr string `json:"listen_addr"`
+	ListenPort int    `json:"listen_port"`
+	RemoteHost string `json:"remote_host"`
+	RemotePort int    `json:"remote_port"`
+	TCP        bool   `json:"tcp"`
+	UDP        bool   `json:"udp"`
+	Remark     string `json:"remark"`
+	Created    string `json:"created"`
+}
+
+type Allow struct {
+	ID           string   `json:"id"`
+	Kind         string   `json:"kind"`
+	Value        string   `json:"value"`
+	Enabled      bool     `json:"enabled"`
+	Remark       string   `json:"remark"`
+	Resolved     []string `json:"resolved"`
+	ResolvedAt   string   `json:"resolved_at"`
+	ResolveError string   `json:"resolve_error"`
+	Created      string   `json:"created"`
+}
+
+type Event struct {
+	Time  string `json:"time"`
+	Level string `json:"level"`
+	Msg   string `json:"msg"`
+}
+
+func DefaultSettings() Settings {
+	return Settings{
+		Role:           "transit",
+		APIListen:      "0.0.0.0:8686",
+		LogLevel:       "warn",
+		DNSIntervalSec: 60,
+		Nameservers:    []string{"1.1.1.1", "8.8.8.8"},
+		Firewall:       "auto",
+		TCPTimeout:     300,
+		UDPTimeout:     60,
+	}
+}
+
+func NewState() State {
+	st := State{
+		Version:  Version,
+		Settings: DefaultSettings(),
+		Rules:    []Rule{},
+		Allows:   []Allow{},
+		Events:   []Event{},
+	}
+	st.Settings.Token = NewToken()
+	return st
+}
+
+func NewToken() string {
+	buf := make([]byte, 18)
+	if _, err := rand.Read(buf); err != nil {
+		return hex.EncodeToString([]byte(time.Now().UTC().Format(time.RFC3339Nano)))
+	}
+	return hex.EncodeToString(buf)
+}
+
+func NewID() string {
+	var buf [4]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return hex.EncodeToString([]byte(time.Now().UTC().Format(time.RFC3339Nano)))[:8]
+	}
+	return hex.EncodeToString(buf[:])
+}
+
+func Stamp(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
+}
+
+func AddEvent(st *State, level, msg string) {
+	st.Events = append(st.Events, Event{Time: Stamp(time.Now()), Level: level, Msg: msg})
+	if len(st.Events) > 300 {
+		st.Events = append([]Event(nil), st.Events[len(st.Events)-300:]...)
+	}
+}
+
+func Normalize(st *State) {
+	if st.Version == 0 {
+		st.Version = Version
+	}
+	def := DefaultSettings()
+	if st.Settings.Role != "front" && st.Settings.Role != "transit" {
+		st.Settings.Role = def.Role
+	}
+	if st.Settings.APIListen == "" {
+		st.Settings.APIListen = def.APIListen
+	}
+	if st.Settings.Token == "" {
+		st.Settings.Token = NewToken()
+	}
+	if st.Settings.LogLevel == "" {
+		st.Settings.LogLevel = def.LogLevel
+	}
+	if st.Settings.DNSIntervalSec == 0 {
+		st.Settings.DNSIntervalSec = def.DNSIntervalSec
+	}
+	if len(st.Settings.Nameservers) == 0 {
+		st.Settings.Nameservers = append([]string(nil), def.Nameservers...)
+	}
+	if st.Settings.Firewall == "" {
+		st.Settings.Firewall = def.Firewall
+	}
+	if st.Settings.TCPTimeout == 0 {
+		st.Settings.TCPTimeout = def.TCPTimeout
+	}
+	if st.Settings.UDPTimeout == 0 {
+		st.Settings.UDPTimeout = def.UDPTimeout
+	}
+	if st.Rules == nil {
+		st.Rules = []Rule{}
+	}
+	if st.Allows == nil {
+		st.Allows = []Allow{}
+	}
+	if st.Events == nil {
+		st.Events = []Event{}
+	}
+	for i := range st.Allows {
+		if st.Allows[i].Resolved == nil {
+			st.Allows[i].Resolved = []string{}
+		}
+	}
+}
+
+func Clone(st State) State {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return st
+	}
+	var out State
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return st
+	}
+	Normalize(&out)
+	return out
+}
