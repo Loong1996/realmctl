@@ -137,14 +137,6 @@ func DeleteAllow(st *model.State, id string) error {
 	if idx < 0 {
 		return fmt.Errorf("没有这条白名单")
 	}
-	item := st.Allows[idx]
-	if item.Kind == "port" {
-		for _, rule := range st.Rules {
-			if portCovers(item.Value, rule.ListenPort) && !portAllowedExcept(st, rule.ListenPort, id) {
-				return fmt.Errorf("端口 %d 仍被转发占用，先删转发再删白名单", rule.ListenPort)
-			}
-		}
-	}
 	st.Allows = append(st.Allows[:idx], st.Allows[idx+1:]...)
 	return nil
 }
@@ -155,13 +147,6 @@ func SetAllowEnabled(st *model.State, id string, enabled bool) (model.Allow, err
 		return model.Allow{}, fmt.Errorf("没有这条白名单")
 	}
 	cur := st.Allows[idx]
-	if cur.Kind == "port" && !enabled {
-		for _, rule := range st.Rules {
-			if portCovers(cur.Value, rule.ListenPort) && !portAllowedExcept(st, rule.ListenPort, id) {
-				return model.Allow{}, fmt.Errorf("端口 %d 仍被转发占用", rule.ListenPort)
-			}
-		}
-	}
 	in := AllowIn{Kind: cur.Kind, Value: cur.Value, Remark: cur.Remark, Enabled: boolPtr(enabled)}
 	return UpdateAllow(st, id, in)
 }
@@ -255,9 +240,6 @@ func normalizeRule(st *model.State, in RuleIn, ignoreID string) (model.Rule, err
 	if err == nil && apiPort == in.ListenPort {
 		return model.Rule{}, fmt.Errorf("监听端口 %d 和面板端口相同", in.ListenPort)
 	}
-	if !portAllowed(st, in.ListenPort) {
-		return model.Rule{}, fmt.Errorf("端口 %d 不在白名单里，先允许这个端口", in.ListenPort)
-	}
 	for _, rule := range st.Rules {
 		if rule.ID == ignoreID {
 			continue
@@ -324,10 +306,8 @@ func normalizeAllow(st *model.State, in AllowIn, ignoreID string) (model.Allow, 
 		value, err = cleanCIDR(raw)
 	case "domain":
 		value, err = cleanDomain(raw)
-	case "port":
-		value, err = cleanPortSpec(raw)
 	default:
-		return model.Allow{}, fmt.Errorf("类型要是 ip、cidr、domain 或 port")
+		return model.Allow{}, fmt.Errorf("类型要是 ip、cidr 或 domain。转发端口写在规则的监听端口上")
 	}
 	if err != nil {
 		return model.Allow{}, err
@@ -349,63 +329,6 @@ func normalizeAllow(st *model.State, in AllowIn, ignoreID string) (model.Allow, 
 		enabled = *in.Enabled
 	}
 	return model.Allow{Kind: kind, Value: value, Enabled: enabled, Remark: remark}, nil
-}
-
-func portAllowed(st *model.State, port int) bool {
-	return portAllowedExcept(st, port, "")
-}
-
-func portAllowedExcept(st *model.State, port int, ignoreID string) bool {
-	for _, item := range st.Allows {
-		if !item.Enabled || item.Kind != "port" || item.ID == ignoreID {
-			continue
-		}
-		if portCovers(item.Value, port) {
-			return true
-		}
-	}
-	return false
-}
-
-func portCovers(spec string, port int) bool {
-	if strings.Contains(spec, "-") {
-		parts := strings.Split(spec, "-")
-		if len(parts) != 2 {
-			return false
-		}
-		start, err1 := strconv.Atoi(parts[0])
-		end, err2 := strconv.Atoi(parts[1])
-		if err1 != nil || err2 != nil {
-			return false
-		}
-		return port >= start && port <= end
-	}
-	n, err := strconv.Atoi(spec)
-	return err == nil && n == port
-}
-
-func cleanPortSpec(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if strings.Contains(raw, "-") {
-		parts := strings.Split(raw, "-")
-		if len(parts) != 2 {
-			return "", fmt.Errorf("端口范围写成 10000-10010")
-		}
-		start, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
-		end, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
-		if err1 != nil || err2 != nil || start < 1 || end > 65535 || end < start {
-			return "", fmt.Errorf("端口范围要在 1 到 65535，且左边不大于右边")
-		}
-		if end-start > 2000 {
-			return "", fmt.Errorf("端口范围一次最多 2000 个")
-		}
-		return strconv.Itoa(start) + "-" + strconv.Itoa(end), nil
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > 65535 {
-		return "", fmt.Errorf("端口要在 1 到 65535")
-	}
-	return strconv.Itoa(n), nil
 }
 
 func cleanIP(raw string) (string, error) {

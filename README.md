@@ -12,8 +12,8 @@
 
 - 来源 IP、网段直接放行
 - 来源域名按间隔解析，解析到的 IP 才放行
-- 监听端口要先写进端口白名单，才能建转发
-- 转发端口上来源不在名单里的新连接会被丢掉
+- 转发端口就是规则里的监听端口，不用再单独加一份端口白名单
+- 这些监听端口上来源不在名单里的新连接会被丢掉
 - 名单为空时，这些端口拒绝所有新连接
 - SSH 和面板端口不会被写进这套规则
 
@@ -50,7 +50,6 @@ arm64 把 `GOARCH` 换成 `arm64`。把生成的文件放到服务器的 `~/real
 ```
 cd ~/realmctl
 sudo ./realmctl realm install
-sudo ./realmctl allow add port 443
 sudo ./realmctl serve
 ```
 
@@ -85,7 +84,6 @@ sudo ./realmctl service install
 前置机放行用户，下一跳指向中转机：
 
 ```
-sudo ./realmctl allow add port 443
 sudo ./realmctl allow add domain home.example.com
 sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 中转机公网IP:443
 ```
@@ -93,7 +91,6 @@ sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 中转机公网IP:443
 中转机只放行前置机，下一跳指向落地机：
 
 ```
-sudo ./realmctl allow add port 443
 sudo ./realmctl allow add ip 前置机公网IP
 sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 落地机IP:真实端口
 ```
@@ -123,8 +120,6 @@ realmctl allow list
 realmctl allow add ip 203.0.113.8
 realmctl allow add cidr 203.0.113.0/24
 realmctl allow add domain home.example.com
-realmctl allow add port 443
-realmctl allow add port 20000-20010
 realmctl realm install
 realmctl service install
 ```

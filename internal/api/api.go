@@ -88,11 +88,8 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		if !item.Enabled {
 			continue
 		}
-		switch item.Kind {
-		case "domain":
+		if item.Kind == "domain" {
 			domains++
-		case "port":
-			ports++
 		}
 	}
 	for _, rule := range st.Rules {
@@ -100,6 +97,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		enabled++
+		ports++
 		proto := []string{}
 		if rule.TCP {
 			proto = append(proto, "tcp")

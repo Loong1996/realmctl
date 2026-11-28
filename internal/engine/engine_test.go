@@ -38,9 +38,6 @@ func TestSyncPutsDomainOnFirewallOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.Update(func(state *model.State) error {
-		if _, err := ops.AddAllow(state, ops.AllowIn{Kind: "port", Value: "443"}); err != nil {
-			return err
-		}
 		if _, err := ops.AddAllow(state, ops.AllowIn{Kind: "domain", Value: "home.example.com"}); err != nil {
 			return err
 		}

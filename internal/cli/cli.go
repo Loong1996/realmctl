@@ -642,27 +642,46 @@ func extractGlobal(args []string) (data string, jsonOut bool, rest []string) {
 
 const usage = `用法
   realmctl serve
+      一直跑转发、域名解析和防火墙。不打开网页。
   realmctl panel [--listen 0.0.0.0:8686]
+      手动打开面板。终端打印这次的地址和随机密码。Ctrl+C 关掉，密码同时失效。
   realmctl status
+      看转发服务是否在跑、realm 是否在转发。
   realmctl sync
+      立刻重新解析来源域名，并按当前规则重写 realm 和防火墙。
   realmctl rule list
+      列出转发。每条是本机监听端口到下一跳。
   realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443 [--name 名称] [--tcp=false] [--udp=false] [--remark 备注]
+      新增一条转发。监听端口就是要放开的端口，不用再单独加端口白名单。TCP 和 UDP 默认都开。
   realmctl rule rm 规则ID
+      删除一条转发，并停掉对应端口。
   realmctl rule enable 规则ID
+      重新启用一条转发。
   realmctl rule disable 规则ID
+      暂时停用一条转发，规则还留着。
   realmctl allow list
+      列出来源 IP、网段和来源域名。域名会带上最近解析出的地址。
   realmctl allow add ip 203.0.113.8 [--remark 备注]
-  realmctl allow add cidr 203.0.113.0/24
-  realmctl allow add domain home.example.com
-  realmctl allow add port 443
-  realmctl allow add port 20000-20010
+      放行一个来源 IP。
+  realmctl allow add cidr 203.0.113.0/24 [--remark 备注]
+      放行一个来源网段。
+  realmctl allow add domain home.example.com [--remark 备注]
+      放行一个来源域名。程序按间隔解析，IP 变了就改防火墙。
   realmctl allow rm ID
+      删一条白名单。
   realmctl allow enable ID
+      重新启用一条白名单。
   realmctl allow disable ID
+      暂时停用一条白名单，条目还留着。
   realmctl realm install
+      下载官方 realm 到程序旁边的 realm 文件。
   realmctl service install
+      把 realmctl serve 写成开机自启。不移动程序，也不打开面板。
   realmctl service uninstall
+      取消开机自启并停掉转发服务。data/ 里的规则还在。
 
-数据目录默认在可执行文件旁边的 data/。可用 --data 或环境变量 REALMCTL_DATA 改。
-改防火墙、监听 1024 以下的端口时用 root 运行。程序本身留在下载目录，不必装进系统目录。
+所有命令都可以在前面加 --data 目录，或事先设置环境变量 REALMCTL_DATA。
+不写时，数据在可执行文件旁边的 data/，里面是 state.json。
+list、status、sync 可以加 --json，输出给脚本用。
+改防火墙、监听 1024 以下端口时用 root。程序留在下载目录，不必装进系统目录。
 `

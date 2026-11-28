@@ -58,20 +58,6 @@ func TestAPIAuthAndRule(t *testing.T) {
 		return res
 	}
 
-	res = post("/api/rules", `{"listen_addr":"0.0.0.0","listen_port":443,"remote_host":"203.0.113.8","remote_port":8443,"tcp":true,"udp":true}`)
-	var denied map[string]string
-	_ = json.NewDecoder(res.Body).Decode(&denied)
-	res.Body.Close()
-	if res.StatusCode == 200 {
-		t.Fatal("rule without port whitelist should fail")
-	}
-
-	res = post("/api/allows", `{"kind":"port","value":"443","enabled":true}`)
-	res.Body.Close()
-	if res.StatusCode != 200 {
-		t.Fatalf("allow status %d", res.StatusCode)
-	}
-
 	res = post("/api/rules", `{"listen_addr":"0.0.0.0","listen_port":443,"remote_host":"203.0.113.8","remote_port":8443,"tcp":true,"udp":true,"enabled":true}`)
 	defer res.Body.Close()
 	if res.StatusCode != 200 {

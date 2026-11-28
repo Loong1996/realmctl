@@ -329,7 +329,7 @@ async function rulesView() {
   }
   return h("section", {}, [
     h("h2", {}, ["转发"]),
-    h("p", {}, ["监听端口必须先出现在端口白名单里。一个端口只保留一条转发。"]),
+    h("p", {}, ["监听端口写在这条转发里，防火墙只守这些端口。一个端口只保留一条转发。"]),
     form,
     table
   ]);
@@ -341,8 +341,7 @@ async function allowView() {
   const kind = h("select", {}, [
     h("option", { value: "ip" }, ["来源 IP"]),
     h("option", { value: "cidr" }, ["来源网段"]),
-    h("option", { value: "domain" }, ["来源域名"]),
-    h("option", { value: "port" }, ["端口"])
+    h("option", { value: "domain" }, ["来源域名"])
   ]);
   const value = h("input", { type: "text", required: "true" });
   const remark = h("input", { type: "text", maxlength: "200" });
@@ -371,7 +370,7 @@ async function allowView() {
     h("div", {}, [h("button", { class: "btn btn--primary", type: "submit" }, ["加入白名单"])])
   ]);
   const items = data.allows || [];
-  let table = h("p", {}, ["还没有白名单。先写来源地址、来源域名或端口。"]);
+  let table = h("p", {}, ["还没有来源白名单。先写来源地址或来源域名。"]);
   if (items.length) {
     const rows = items.map((item) => {
       let resolved = (item.resolved || []).join(", ");
