@@ -434,7 +434,11 @@ func (a *app) allowList() error {
 		}
 		resolved := strings.Join(item.Resolved, ",")
 		if item.ResolveError != "" {
-			resolved = item.ResolveError
+			if resolved != "" {
+				resolved += "（" + item.ResolveError + "）"
+			} else {
+				resolved = item.ResolveError
+			}
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", item.ID, item.Kind, item.Value, resolved, on)
 	}
@@ -910,7 +914,7 @@ const usage = `用法
   realmctl allow add cidr 203.0.113.0/24 [--remark 备注]
       放行一个来源网段。
   realmctl allow add domain home.example.com [--remark 备注]
-      放行一个来源域名。程序按间隔解析，IP 变了就改防火墙。
+      放行一个来源域名。程序按间隔解析，IP 变了就改防火墙。解析失败时继续放行上次成功的地址。
   realmctl allow rm ID
       删一条白名单。
   realmctl allow enable ID

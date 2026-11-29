@@ -29,11 +29,6 @@ func (e *Engine) Sync(ctx context.Context) Result {
 		return Result{}
 	}
 
-	interval := pre.Settings.DNSIntervalSec
-	if interval < 15 {
-		interval = 15
-	}
-	grace := time.Duration(interval) * time.Second * 3
 	now := time.Now()
 
 	_ = e.Store.Update(func(st *model.State) error {
@@ -50,11 +45,6 @@ func (e *Engine) Sync(ctx context.Context) Result {
 				msg := res.err.Error()
 				prevErr := item.ResolveError
 				item.ResolveError = msg
-				if len(item.Resolved) > 0 && !fresh(item.ResolvedAt, now, grace) {
-					item.Resolved = []string{}
-					model.AddEvent(st, "warn", fmt.Sprintf("域名 %s 解析失败已超过 %s，已撤掉旧地址", item.Value, grace))
-					continue
-				}
 				if prevErr != msg {
 					if len(item.Resolved) > 0 {
 						model.AddEvent(st, "warn", fmt.Sprintf("域名 %s 解析失败：%s。上次的地址还在放行", item.Value, msg))
@@ -364,14 +354,6 @@ func coverPlan(prev, next firewall.Plan) firewall.Plan {
 
 func samePorts(a, b firewall.Plan) bool {
 	return firewall.SamePorts(a.Ports, b.Ports)
-}
-
-func fresh(stamp string, now time.Time, grace time.Duration) bool {
-	t, err := time.Parse(time.RFC3339, stamp)
-	if err != nil {
-		return false
-	}
-	return now.Sub(t) < grace
 }
 
 func shortHash(text string) string {

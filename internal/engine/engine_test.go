@@ -160,7 +160,7 @@ func TestCoverPlanPreservesAddressScopedPorts(t *testing.T) {
 	}
 }
 
-func TestStaleDNSDropsOldAddresses(t *testing.T) {
+func TestFailedDNSKeepsLastAddresses(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
@@ -187,35 +187,23 @@ func TestStaleDNSDropsOldAddresses(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	fail := true
 	eng := New(dir, dir, st, func(context.Context, string, []string) ([]string, error) {
-		return nil, os.ErrDeadlineExceeded
+		if fail {
+			return nil, os.ErrDeadlineExceeded
+		}
+		return []string{"198.51.100.20"}, nil
 	}, &fakeRun{})
 	eng.Apply = func(context.Context, firewall.Plan, string, string) firewall.Status {
 		return firewall.Status{Applied: true, Backend: "nft"}
 	}
 	res := eng.Sync(context.Background())
 	snap := st.Snapshot()
-	if len(snap.Allows) != 1 || len(snap.Allows[0].Resolved) != 0 {
-		t.Fatalf("stale addresses kept: %+v", snap.Allows)
+	if len(snap.Allows) != 1 || len(snap.Allows[0].Resolved) != 1 || snap.Allows[0].Resolved[0] != "198.51.100.10" {
+		t.Fatalf("last addresses dropped: %+v", snap.Allows)
 	}
-	for _, warn := range res.Warnings {
-		if strings.Contains(warn, "还在放行") {
-			t.Fatalf("stale warning still allows: %s", warn)
-		}
-	}
-
-	if err := st.Update(func(state *model.State) error {
-		state.Allows[0].Resolved = []string{"198.51.100.10"}
-		state.Allows[0].ResolvedAt = model.Stamp(time.Now())
-		state.Allows[0].ResolveError = ""
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	res = eng.Sync(context.Background())
-	snap = st.Snapshot()
-	if len(snap.Allows[0].Resolved) != 1 {
-		t.Fatalf("fresh addresses dropped: %+v", snap.Allows[0])
+	if snap.Allows[0].ResolvedAt != old {
+		t.Fatalf("failed lookup refreshed the timestamp: %s", snap.Allows[0].ResolvedAt)
 	}
 	found := false
 	for _, warn := range res.Warnings {
@@ -225,6 +213,18 @@ func TestStaleDNSDropsOldAddresses(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("warnings %v", res.Warnings)
+	}
+
+	fail = false
+	res = eng.Sync(context.Background())
+	snap = st.Snapshot()
+	if len(snap.Allows[0].Resolved) != 1 || snap.Allows[0].Resolved[0] != "198.51.100.20" || snap.Allows[0].ResolveError != "" {
+		t.Fatalf("successful lookup did not replace addresses: %+v", snap.Allows[0])
+	}
+	for _, warn := range res.Warnings {
+		if strings.Contains(warn, "解析失败") {
+			t.Fatalf("warning after success: %s", warn)
+		}
 	}
 }
 

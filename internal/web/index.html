@@ -379,7 +379,7 @@ async function allowView() {
   if (items.length) {
     const rows = items.map((item) => {
       let resolved = (item.resolved || []).join(", ");
-      if (item.resolve_error) resolved = item.resolve_error;
+      if (item.resolve_error) resolved = resolved ? resolved + "（" + item.resolve_error + "）" : item.resolve_error;
       return h("tr", {}, [
         h("td", {}, [kindName(item.kind)]),
         h("td", {}, [item.value + (item.remark ? "（" + item.remark + "）" : "")]),
@@ -413,7 +413,7 @@ async function allowView() {
   }
   return h("section", {}, [
     h("h2", {}, ["白名单"]),
-    h("p", {}, ["来源域名会按间隔解析成 IP，只放行这些地址连进来。转发端口上来源不在名单里的连接会被丢掉。"]),
+    h("p", {}, ["来源域名会按间隔解析成 IP，只放行这些地址连进来。解析失败时继续放行上次成功的地址，直到下一次解析成功。转发端口上来源不在名单里的连接会被丢掉。"]),
     form,
     table
   ]);
