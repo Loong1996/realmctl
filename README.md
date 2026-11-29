@@ -59,12 +59,18 @@ REALMCTL_VERSION=v0.1.0 REALMCTL_HOME=$HOME/realmctl \
 
 改防火墙、监听 443 这类端口时用 root。下面假设程序在 `~/realmctl/realmctl`。
 
+`sudo ./realmctl serve` 在前台跑，占着这个终端，不会自己进后台。按 Ctrl+C 会停掉转发。关掉这个终端或断开 SSH，这个进程也会停。关了之后 realm 可能还留在那里转发，但 realmctl 已经不在了：来源域名不再刷新，再改规则也联系不上。不要靠开着一个窗口长期跑。
+
+要断线还在、开机还在，装成 systemd 服务。它马上启动，指向当前这个文件，不搬动程序：
+
 ```bash
 cd ~/realmctl
-sudo ./realmctl serve
+sudo ./realmctl service install
 ```
 
-另一个终端：
+取消是 `sudo ./realmctl service uninstall`。数据还留在 `data/`。
+
+服务起来之后再加规则：
 
 ```bash
 sudo ./realmctl allow add domain home.example.com
@@ -72,7 +78,9 @@ sudo ./realmctl allow add ip 203.0.113.10
 sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.8:8443
 ```
 
-转发服务用 `realmctl serve` 一直跑。面板要另外手动打开，用完关掉：
+只在当前终端里临时看，可以用 `sudo ./realmctl serve`。这个窗口不能关。
+
+面板要另外手动打开，用完关掉：
 
 ```bash
 sudo ./realmctl panel
@@ -81,14 +89,6 @@ sudo ./realmctl panel
 终端会打印这次的地址和密码。按 Ctrl+C 后面板端口关闭，这次的密码失效。下次再开又是一个新密码。
 
 要只在本机开面板：`sudo ./realmctl panel --listen 127.0.0.1:8686`。
-
-开机自启只写一条 systemd 服务，指向当前这个文件，不搬动程序：
-
-```bash
-sudo ./realmctl service install
-```
-
-取消则是 `sudo ./realmctl service uninstall`。数据还留在 `data/`。
 
 ## 串两台
 
@@ -136,7 +136,9 @@ realmctl service install
 
 `realm install` 下载官方 realm v2.9.6 的 musl 包到程序目录，CentOS 7 和较新的 Debian 都能跑。已经有 realm 时，在设置里填它的路径。
 
-守护进程没在跑时，命令仍会把规则写进 `data/state.json`，下次 `serve` 再应用到 realm 和防火墙。
+`serve` 在前台跑。长期运行用 `service install`。
+
+服务没在跑时，命令仍会把规则写进 `data/state.json`，下次 `serve` 或 systemd 服务起来再应用到 realm 和防火墙。
 
 ## 自己编译
 
