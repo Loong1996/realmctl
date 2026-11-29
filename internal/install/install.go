@@ -2,8 +2,11 @@ package install
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +22,19 @@ import (
 )
 
 const RealmVersion = "v2.9.6"
+
+const (
+	maxArchive = 20 << 20
+	maxMember  = 32 << 20
+)
+
+var assetSHA256 = map[string]string{
+	"realm-x86_64-unknown-linux-musl.tar.gz":      "b1cc335547bea8bb2a88178bef12ec7f2363e36200e7ea1d4e1e67627929bf65",
+	"realm-aarch64-unknown-linux-musl.tar.gz":     "f4c0318dd86854da483dcb7645b4f39cae2cc3f91c688fef969d53220b949488",
+	"realm-armv7-unknown-linux-musleabihf.tar.gz": "ceedaf367c78f911eac227b2b88b3132f964d05a8b71f7a6a7e429dc78ec1862",
+	"realm-x86_64-apple-darwin.tar.gz":            "006502010ba0a89a2cbd00b00de61e04e70361c1bbc5d5a8a179eb1bffbde18b",
+	"realm-aarch64-apple-darwin.tar.gz":           "3c58b51ea37825f10c8b6da0c5f01b14ec2994ad3a86ec88e239121d816251d3",
+}
 
 func Asset(goos, goarch string) (string, error) {
 	switch goos {
@@ -63,9 +79,16 @@ func DownloadRealm(ctx context.Context, dir string) (string, error) {
 	if res.StatusCode != 200 {
 		return "", fmt.Errorf("下载 realm 失败：%s", res.Status)
 	}
+	payload, err := readLimited(res.Body, maxArchive)
+	if err != nil {
+		return "", err
+	}
+	if err := checkDigest(name, payload); err != nil {
+		return "", err
+	}
 	dest := filepath.Join(dir, "realm")
 	tmp := dest + ".tmp"
-	if err := extractRealm(res.Body, tmp); err != nil {
+	if err := extractRealm(bytes.NewReader(payload), tmp); err != nil {
 		os.Remove(tmp)
 		return "", err
 	}
@@ -81,6 +104,10 @@ func DownloadRealm(ctx context.Context, dir string) (string, error) {
 }
 
 func extractRealm(r io.Reader, dest string) error {
+	return extractRealmLimit(r, dest, maxMember)
+}
+
+func extractRealmLimit(r io.Reader, dest string, limit int64) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return fmt.Errorf("realm 压缩包：%w", err)
@@ -105,14 +132,42 @@ func extractRealm(r io.Reader, dest string) error {
 		if err != nil {
 			return err
 		}
-		_, copyErr := io.Copy(f, tr)
+		n, copyErr := io.Copy(f, io.LimitReader(tr, limit+1))
 		closeErr := f.Close()
 		if copyErr != nil {
+			os.Remove(dest)
 			return copyErr
+		}
+		if n > limit {
+			os.Remove(dest)
+			return fmt.Errorf("realm 文件超过 %d 字节", limit)
 		}
 		return closeErr
 	}
 	return fmt.Errorf("压缩包里没有 realm")
+}
+
+func readLimited(r io.Reader, n int64) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, n+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(buf)) > n {
+		return nil, fmt.Errorf("realm 包超过 %d 字节", n)
+	}
+	return buf, nil
+}
+
+func checkDigest(name string, data []byte) error {
+	want, ok := assetSHA256[name]
+	if !ok {
+		return fmt.Errorf("没有 %s 的校验值", name)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != want {
+		return fmt.Errorf("realm 包校验失败")
+	}
+	return nil
 }
 
 func Unit(exe, dataDir string) string {
@@ -159,15 +214,14 @@ func InstallService(exe, dataDir string) error {
 	return nil
 }
 
-func UninstallService() error {
+func UninstallService(dataDir string) error {
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("移除 systemd 服务需要 root")
 	}
 	_ = run("systemctl", "disable", "--now", "realmctl")
 	_ = os.Remove("/etc/systemd/system/realmctl.service")
 	_ = run("systemctl", "daemon-reload")
-	firewall.Clear(context.Background())
-	return nil
+	return firewall.Release(context.Background(), dataDir)
 }
 
 func systemdArg(s string) string {

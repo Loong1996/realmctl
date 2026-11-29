@@ -21,6 +21,22 @@ func TestRuleUsesListenPort(t *testing.T) {
 	if err := DeleteRule(&st, rule.ID); err != nil {
 		t.Fatal(err)
 	}
+	for _, port := range []int{22, 8686, 8687} {
+		if _, err := AddRule(&st, RuleIn{ListenAddr: "0.0.0.0", ListenPort: port, RemoteHost: "203.0.113.8", RemotePort: 1}); err == nil {
+			t.Fatalf("port %d should be reserved", port)
+		}
+	}
+	if _, err := AddRule(&st, RuleIn{ListenAddr: "0.0.0.0", ListenPort: 443, RemoteHost: "203.0.113.8", RemotePort: 1, TCP: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	listen := "0.0.0.0:443"
+	if _, err := UpdateSettings(&st, SettingsIn{APIListen: &listen}); err == nil {
+		t.Fatal("panel port should not collide with a forward")
+	}
+	control := "127.0.0.1:8687"
+	if _, err := UpdateSettings(&st, SettingsIn{APIListen: &control}); err == nil {
+		t.Fatal("panel port should not be the control port")
+	}
 }
 
 func TestAllowCanonical(t *testing.T) {

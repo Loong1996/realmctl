@@ -56,6 +56,10 @@ func Build(st model.State) Plan {
 	return plan
 }
 
+func (p Plan) NFTTransaction() string {
+	return "add table inet realmctl\ndelete table inet realmctl\n" + p.NFT()
+}
+
 func (p Plan) NFT() string {
 	if p.Idle {
 		return "# 没有启用的转发，不安装 realmctl 防火墙表。\n"
@@ -70,6 +74,7 @@ func (p Plan) NFT() string {
 	}
 	b.WriteString("  chain input {\n")
 	b.WriteString("    type filter hook input priority filter - 10; policy accept;\n")
+	b.WriteString("    iif \"lo\" accept\n")
 	write := func(proto string, ports []int) {
 		if len(ports) == 0 {
 			return
@@ -115,28 +120,11 @@ func familyLines(bin string, p Plan, useIPSet bool, src []string) []string {
 		setName = "realmctl6"
 	}
 	lines := []string{
-		bin + " -D INPUT -j REALMCTL",
-		bin + " -F REALMCTL",
-		bin + " -X REALMCTL",
 		bin + " -N REALMCTL",
-		bin + " -I INPUT 1 -j REALMCTL",
+		bin + " -C INPUT -j REALMCTL || " + bin + " -I INPUT 1 -j REALMCTL",
 	}
-	addAccept := func(proto string, port int) {
-		if useIPSet && len(src) > 0 {
-			lines = append(lines, fmt.Sprintf("%s -A REALMCTL -p %s -m set --match-set %s src --dport %d -j ACCEPT", bin, proto, setName, port))
-			return
-		}
-		for _, addr := range src {
-			lines = append(lines, fmt.Sprintf("%s -A REALMCTL -p %s -s %s --dport %d -j ACCEPT", bin, proto, addr, port))
-		}
-	}
-	for _, port := range p.TCPPorts {
-		addAccept("tcp", port)
-		lines = append(lines, fmt.Sprintf("%s -A REALMCTL -p tcp --dport %d -j DROP", bin, port))
-	}
-	for _, port := range p.UDPPorts {
-		addAccept("udp", port)
-		lines = append(lines, fmt.Sprintf("%s -A REALMCTL -p udp --dport %d -j DROP", bin, port))
+	for _, line := range ruleLines(p, useIPSet, src, setName) {
+		lines = append(lines, bin+" "+line)
 	}
 	return lines
 }

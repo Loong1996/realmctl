@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -61,7 +62,10 @@ func Serve(dataDir, listenOverride string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	var syncWG sync.WaitGroup
+	syncWG.Add(1)
 	go func() {
+		defer syncWG.Done()
 		eng.Sync(ctx)
 		for {
 			sec := eng.Store.Snapshot().Settings.DNSIntervalSec
@@ -78,6 +82,11 @@ func Serve(dataDir, listenOverride string) error {
 			}
 		}
 	}()
+	finish := func() {
+		stop()
+		syncWG.Wait()
+		eng.StopRealm()
+	}
 
 	srv := &http.Server{
 		Addr:              ControlListen,
@@ -89,7 +98,7 @@ func Serve(dataDir, listenOverride string) error {
 	}
 	ln, err := net.Listen("tcp", ControlListen)
 	if err != nil {
-		eng.StopRealm()
+		finish()
 		return fmt.Errorf("监听 %s：%w", ControlListen, err)
 	}
 	errCh := make(chan error, 1)
@@ -106,12 +115,13 @@ func Serve(dataDir, listenOverride string) error {
 	select {
 	case <-ctx.Done():
 	case err := <-errCh:
-		eng.StopRealm()
+		finish()
 		return err
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutCtx)
+	syncWG.Wait()
 	eng.StopRealm()
 	return nil
 }

@@ -66,8 +66,9 @@ func Apply(ctx context.Context, plan Plan, backend, dataDir string) Status {
 		return Status{Backend: backend, Error: "当前系统不能改防火墙，规则已保存，到 Linux 上同步后才会生效"}
 	}
 	if backend == "off" || plan.Idle {
-		Clear(ctx)
-		_ = os.Remove(filepath.Join(dataDir, "opened-ports.json"))
+		if err := Release(ctx, dataDir); err != nil {
+			return Status{Backend: backend, Error: err.Error()}
+		}
 		if backend == "off" {
 			return Status{Applied: true, Backend: "off", Detail: "已撤掉 realmctl 自己的防火墙规则"}
 		}
@@ -85,8 +86,18 @@ func Apply(ctx context.Context, plan Plan, backend, dataDir string) Status {
 	if err != nil {
 		return Status{Backend: backend, Error: err.Error()}
 	}
-	detail := openHostFirewall(ctx, dataDir, portsOf(plan))
-	return Status{Applied: true, Backend: backend, Detail: detail}
+	if err := openHostFirewall(ctx, dataDir, portsOf(plan)); err != nil {
+		return Status{Backend: backend, Error: err.Error()}
+	}
+	return Status{Applied: true, Backend: backend}
+}
+
+func Release(ctx context.Context, dataDir string) error {
+	if err := releaseHostPorts(ctx, dataDir); err != nil {
+		return err
+	}
+	Clear(ctx)
+	return nil
 }
 
 func Clear(ctx context.Context) {
@@ -110,10 +121,9 @@ func applyNFT(ctx context.Context, plan Plan, dataDir string) error {
 		return fmt.Errorf("没有找到 nft")
 	}
 	path := filepath.Join(dataDir, "realmctl.nft")
-	if err := os.WriteFile(path, []byte(plan.NFT()), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(plan.NFTTransaction()), 0o644); err != nil {
 		return err
 	}
-	runQuiet(ctx, nft, "delete", "table", "inet", "realmctl")
 	if err := run(ctx, nft, "-f", path); err != nil {
 		return fmt.Errorf("nft：%w", err)
 	}
@@ -134,15 +144,13 @@ func applyIPTables(ctx context.Context, plan Plan) error {
 			return err
 		}
 	}
+	if look("ip6tables") == "" {
+		return fmt.Errorf("没有找到 ip6tables，不能只挡 IPv4")
+	}
 	if err := applyFamily(ctx, "iptables", plan, useSet, plan.V4); err != nil {
 		return err
 	}
-	if look("ip6tables") != "" {
-		if err := applyFamily(ctx, "ip6tables", plan, useSet, plan.V6); err != nil {
-			return err
-		}
-	}
-	return nil
+	return applyFamily(ctx, "ip6tables", plan, useSet, plan.V6)
 }
 
 func syncSet(ctx context.Context, name, family string, elems []string) error {
@@ -170,46 +178,71 @@ func applyFamily(ctx context.Context, bin string, plan Plan, useSet bool, src []
 	if tool == "" {
 		return fmt.Errorf("没有找到 %s", bin)
 	}
-	clearFamily(ctx, bin)
-	if err := run(ctx, tool, "-N", "REALMCTL"); err != nil {
+	restoreBin := look(bin + "-restore")
+	if restoreBin == "" {
+		return fmt.Errorf("没有找到 %s-restore", bin)
+	}
+	if err := ensureJump(ctx, tool); err != nil {
 		return err
 	}
-	if err := run(ctx, tool, "-I", "INPUT", "1", "-j", "REALMCTL"); err != nil {
+	if err := runStdin(ctx, restoreBin, chainRestore(bin, plan, useSet, src), "--noflush"); err != nil {
+		return fmt.Errorf("%s：%w", bin, err)
+	}
+	return nil
+}
+
+func ensureJump(ctx context.Context, tool string) error {
+	if err := run(ctx, tool, "-N", "REALMCTL"); err != nil && !existsMsg(err) {
 		return err
 	}
-	setName := "realmctl4"
-	if bin == "ip6tables" {
-		setName = "realmctl6"
-	}
-	accept := func(proto string, port int) error {
-		dport := strconv.Itoa(port)
-		if useSet && len(src) > 0 {
-			return run(ctx, tool, "-A", "REALMCTL", "-p", proto, "-m", "set", "--match-set", setName, "src", "--dport", dport, "-j", "ACCEPT")
-		}
-		for _, addr := range src {
-			if err := run(ctx, tool, "-A", "REALMCTL", "-p", proto, "-s", addr, "--dport", dport, "-j", "ACCEPT"); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	for _, port := range plan.TCPPorts {
-		if err := accept("tcp", port); err != nil {
-			return err
-		}
-		if err := run(ctx, tool, "-A", "REALMCTL", "-p", "tcp", "--dport", strconv.Itoa(port), "-j", "DROP"); err != nil {
-			return err
-		}
-	}
-	for _, port := range plan.UDPPorts {
-		if err := accept("udp", port); err != nil {
-			return err
-		}
-		if err := run(ctx, tool, "-A", "REALMCTL", "-p", "udp", "--dport", strconv.Itoa(port), "-j", "DROP"); err != nil {
+	if err := run(ctx, tool, "-C", "INPUT", "-j", "REALMCTL"); err != nil {
+		if err := run(ctx, tool, "-I", "INPUT", "1", "-j", "REALMCTL"); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func chainRestore(bin string, plan Plan, useSet bool, src []string) string {
+	setName := "realmctl4"
+	if bin == "ip6tables" {
+		setName = "realmctl6"
+	}
+	var b strings.Builder
+	b.WriteString("*filter\n-F REALMCTL\n")
+	for _, line := range ruleLines(plan, useSet, src, setName) {
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	b.WriteString("COMMIT\n")
+	return b.String()
+}
+
+func ruleLines(plan Plan, useSet bool, src []string, setName string) []string {
+	lines := []string{"-A REALMCTL -i lo -j ACCEPT"}
+	addAccept := func(proto string, port int) {
+		if useSet && len(src) > 0 {
+			lines = append(lines, fmt.Sprintf("-A REALMCTL -p %s -m set --match-set %s src --dport %d -j ACCEPT", proto, setName, port))
+			return
+		}
+		for _, addr := range src {
+			lines = append(lines, fmt.Sprintf("-A REALMCTL -p %s -s %s --dport %d -j ACCEPT", proto, addr, port))
+		}
+	}
+	for _, port := range plan.TCPPorts {
+		addAccept("tcp", port)
+		lines = append(lines, fmt.Sprintf("-A REALMCTL -p tcp --dport %d -j DROP", port))
+	}
+	for _, port := range plan.UDPPorts {
+		addAccept("udp", port)
+		lines = append(lines, fmt.Sprintf("-A REALMCTL -p udp --dport %d -j DROP", port))
+	}
+	return lines
+}
+
+func existsMsg(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "already") || strings.Contains(msg, "exist")
 }
 
 func clearFamily(ctx context.Context, bin string) {
@@ -250,71 +283,123 @@ func portsOf(plan Plan) []OpenPort {
 	return out
 }
 
-func openHostFirewall(ctx context.Context, dataDir string, want []OpenPort) string {
+func openHostFirewall(ctx context.Context, dataDir string, want []OpenPort) error {
 	prev := loadOpened(dataDir)
-	var notes []string
-	if firewalldRunning(ctx) {
-		if err := syncFirewalld(ctx, prev, want); err != nil {
-			notes = append(notes, "firewalld："+err.Error())
-		}
+	fw := firewalldRunning(ctx)
+	uw := ufwActive(ctx)
+	if !fw && !uw {
+		return nil
 	}
-	if ufwActive(ctx) {
-		if err := syncUFW(ctx, prev, want); err != nil {
-			notes = append(notes, "ufw："+err.Error())
-		}
+	applied, err := syncHost(ctx, prev, want, fw, uw)
+	if saveErr := saveOpened(dataDir, applied); saveErr != nil && err == nil {
+		err = saveErr
 	}
-	_ = saveOpened(dataDir, want)
-	return strings.Join(notes, "；")
+	return err
 }
 
-func syncFirewalld(ctx context.Context, prev, want []OpenPort) error {
-	bin := look("firewall-cmd")
-	if bin == "" {
-		return fmt.Errorf("没有找到 firewall-cmd")
+func releaseHostPorts(ctx context.Context, dataDir string) error {
+	prev := loadOpened(dataDir)
+	path := filepath.Join(dataDir, "opened-ports.json")
+	if len(prev) == 0 {
+		_ = os.Remove(path)
+		return nil
 	}
-	for _, item := range prev {
-		for _, spec := range portSpecs(item) {
-			if containsPort(want, spec) {
-				continue
-			}
-			runQuiet(ctx, bin, "--remove-port="+spec)
-			runQuiet(ctx, bin, "--permanent", "--remove-port="+spec)
+	fw := firewalldRunning(ctx)
+	uw := ufwActive(ctx)
+	if !fw && !uw {
+		return nil
+	}
+	applied, err := syncHost(ctx, prev, nil, fw, uw)
+	if err != nil {
+		_ = saveOpened(dataDir, applied)
+		return err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func syncHost(ctx context.Context, prev, want []OpenPort, fw, uw bool) ([]OpenPort, error) {
+	applied := clonePorts(prev)
+	var err error
+	if fw {
+		applied, err = syncFirewalld(ctx, applied, want)
+		if err != nil {
+			return applied, err
 		}
 	}
-	for _, item := range want {
-		for _, spec := range portSpecs(item) {
+	if uw {
+		applied, err = syncUFW(ctx, applied, want)
+	}
+	return applied, err
+}
+
+func syncFirewalld(ctx context.Context, prev, want []OpenPort) ([]OpenPort, error) {
+	bin := look("firewall-cmd")
+	if bin == "" {
+		return prev, fmt.Errorf("没有找到 firewall-cmd")
+	}
+	return syncSpecs(prev, want, func(spec string, add bool) error {
+		if add {
 			if err := run(ctx, bin, "--add-port="+spec); err != nil && !already(err) {
 				return err
 			}
 			if err := run(ctx, bin, "--permanent", "--add-port="+spec); err != nil && !already(err) {
 				return err
 			}
+			return nil
 		}
-	}
-	return nil
+		if err := run(ctx, bin, "--remove-port="+spec); err != nil && !missingRule(err) {
+			return err
+		}
+		if err := run(ctx, bin, "--permanent", "--remove-port="+spec); err != nil && !missingRule(err) {
+			return err
+		}
+		return nil
+	})
 }
 
-func syncUFW(ctx context.Context, prev, want []OpenPort) error {
+func syncUFW(ctx context.Context, prev, want []OpenPort) ([]OpenPort, error) {
 	bin := look("ufw")
 	if bin == "" {
-		return fmt.Errorf("没有找到 ufw")
+		return prev, fmt.Errorf("没有找到 ufw")
 	}
-	for _, item := range prev {
-		for _, spec := range portSpecs(item) {
-			if containsPort(want, spec) {
-				continue
-			}
-			runQuiet(ctx, bin, "delete", "allow", spec)
-		}
-	}
-	for _, item := range want {
-		for _, spec := range portSpecs(item) {
+	return syncSpecs(prev, want, func(spec string, add bool) error {
+		if add {
 			if err := run(ctx, bin, "allow", spec); err != nil && !already(err) {
 				return err
 			}
+			return nil
 		}
+		if err := run(ctx, bin, "delete", "allow", spec); err != nil && !missingRule(err) {
+			return err
+		}
+		return nil
+	})
+}
+
+func syncSpecs(prev, want []OpenPort, op func(spec string, add bool) error) ([]OpenPort, error) {
+	applied := clonePorts(prev)
+	var failed error
+	for _, spec := range specsOf(prev) {
+		if containsPort(want, spec) {
+			continue
+		}
+		if err := op(spec, false); err != nil {
+			failed = err
+			continue
+		}
+		applied = dropSpec(applied, spec)
 	}
-	return nil
+	for _, spec := range specsOf(want) {
+		if err := op(spec, true); err != nil {
+			failed = err
+			continue
+		}
+		applied = addSpec(applied, spec)
+	}
+	return applied, failed
 }
 
 func portSpecs(item OpenPort) []string {
@@ -382,7 +467,88 @@ func saveOpened(dir string, items []OpenPort) error {
 
 func already(err error) bool {
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "already") || strings.Contains(msg, "exists") || strings.Contains(msg, "not_enabled")
+	return strings.Contains(msg, "already") || strings.Contains(msg, "exists")
+}
+
+func missingRule(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not_enabled") || strings.Contains(msg, "not enabled") ||
+		strings.Contains(msg, "could not find") || strings.Contains(msg, "non-existent") ||
+		strings.Contains(msg, "rule not found") || strings.Contains(msg, "no such")
+}
+
+func clonePorts(items []OpenPort) []OpenPort {
+	if len(items) == 0 {
+		return nil
+	}
+	return append([]OpenPort(nil), items...)
+}
+
+func specsOf(items []OpenPort) []string {
+	var out []string
+	for _, item := range items {
+		out = append(out, portSpecs(item)...)
+	}
+	return out
+}
+
+func dropSpec(items []OpenPort, spec string) []OpenPort {
+	port, tcp, udp, ok := parseSpec(spec)
+	if !ok {
+		return items
+	}
+	var out []OpenPort
+	for _, item := range items {
+		if item.Port != port {
+			out = append(out, item)
+			continue
+		}
+		if tcp {
+			item.TCP = false
+		}
+		if udp {
+			item.UDP = false
+		}
+		if item.TCP || item.UDP {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func addSpec(items []OpenPort, spec string) []OpenPort {
+	port, tcp, udp, ok := parseSpec(spec)
+	if !ok {
+		return items
+	}
+	for i := range items {
+		if items[i].Port != port {
+			continue
+		}
+		items[i].TCP = items[i].TCP || tcp
+		items[i].UDP = items[i].UDP || udp
+		return items
+	}
+	return append(items, OpenPort{Port: port, TCP: tcp, UDP: udp})
+}
+
+func parseSpec(spec string) (port int, tcp, udp, ok bool) {
+	parts := strings.Split(spec, "/")
+	if len(parts) != 2 {
+		return 0, false, false, false
+	}
+	n, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return 0, false, false, false
+	}
+	switch parts[1] {
+	case "tcp":
+		return n, true, false, true
+	case "udp":
+		return n, false, true, true
+	default:
+		return 0, false, false, false
+	}
 }
 
 func look(name string) string {
@@ -415,6 +581,22 @@ func run(ctx context.Context, name string, args ...string) error {
 
 func runQuiet(ctx context.Context, name string, args ...string) {
 	_ = run(ctx, name, args...)
+}
+
+func runStdin(ctx context.Context, name, script string, args ...string) error {
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, name, args...)
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			return err
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	return nil
 }
 
 func output(ctx context.Context, name string, args ...string) (string, error) {

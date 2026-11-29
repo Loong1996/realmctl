@@ -21,4 +21,10 @@ func TestPanelPassword(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("good password status %d", res.Code)
 	}
+	if res.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal(res.Header().Get("X-Frame-Options"))
+	}
+	if res.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" {
+		t.Fatal(res.Header().Get("Content-Security-Policy"))
+	}
 }

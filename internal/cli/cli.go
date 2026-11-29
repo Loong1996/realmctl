@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -106,7 +107,11 @@ func (a *app) token() error {
 }
 
 func (a *app) status() error {
-	if a.online() {
+	up, err := a.online()
+	if err != nil {
+		return err
+	}
+	if up {
 		var out map[string]any
 		if err := a.call(http.MethodGet, "/api/overview", nil, &out); err != nil {
 			return err
@@ -150,7 +155,11 @@ func (a *app) status() error {
 }
 
 func (a *app) sync() error {
-	if !a.online() {
+	up, err := a.online()
+	if err != nil {
+		return err
+	}
+	if !up {
 		return fmt.Errorf("守护进程没在跑。先执行 realmctl serve")
 	}
 	var out map[string]any
@@ -200,7 +209,11 @@ func (a *app) setRule(args []string, enabled bool) error {
 		return fmt.Errorf("用法：realmctl rule enable|disable 规则ID")
 	}
 	id := args[1]
-	if a.online() {
+	up, err := a.online()
+	if err != nil {
+		return err
+	}
+	if up {
 		st, err := a.read()
 		if err != nil {
 			return err
@@ -220,7 +233,7 @@ func (a *app) setRule(args []string, enabled bool) error {
 		in.Enabled = &enabled
 		return a.call(http.MethodPut, "/api/rules/"+id, in, nil)
 	}
-	_, err := a.update(func(st *model.State) error {
+	_, err = a.update(func(st *model.State) error {
 		_, err := ops.SetRuleEnabled(st, id, enabled)
 		return err
 	})
@@ -233,7 +246,11 @@ func (a *app) setRule(args []string, enabled bool) error {
 
 func (a *app) ruleList() error {
 	var rules []model.Rule
-	if a.online() {
+	up, err := a.online()
+	if err != nil {
+		return err
+	}
+	if up {
 		var out struct {
 			Rules []model.Rule `json:"rules"`
 		}
@@ -337,7 +354,7 @@ func (a *app) allow(args []string) error {
 func (a *app) allowAdd(args []string) error {
 	remark, pos := takeRemark(args)
 	if len(pos) < 2 {
-		return fmt.Errorf("用法：realmctl allow add ip|cidr|domain|port 值 [--remark 备注]")
+		return fmt.Errorf("用法：realmctl allow add ip|cidr|domain 值 [--remark 备注]")
 	}
 	enabled := true
 	in := ops.AllowIn{Kind: pos[0], Value: pos[1], Enabled: &enabled, Remark: remark}
@@ -360,7 +377,11 @@ func (a *app) allowAdd(args []string) error {
 
 func (a *app) allowList() error {
 	var items []model.Allow
-	if a.online() {
+	up, err := a.online()
+	if err != nil {
+		return err
+	}
+	if up {
 		var out struct {
 			Allows []model.Allow `json:"allows"`
 		}
@@ -399,7 +420,11 @@ func (a *app) setAllow(args []string, enabled bool) error {
 		return fmt.Errorf("用法：realmctl allow enable|disable ID")
 	}
 	id := args[1]
-	if a.online() {
+	up, err := a.online()
+	if err != nil {
+		return err
+	}
+	if up {
 		st, err := a.read()
 		if err != nil {
 			return err
@@ -460,7 +485,7 @@ func (a *app) service(args []string) error {
 		fmt.Println("已写入并启动 systemd 服务 realmctl")
 		return nil
 	case "uninstall":
-		if err := install.UninstallService(); err != nil {
+		if err := install.UninstallService(a.dataDir); err != nil {
 			return err
 		}
 		fmt.Println("已停用 systemd 服务。数据还在", a.dataDir)
@@ -475,7 +500,11 @@ func (a *app) mutate(method, path string, body any, direct func(*model.State) er
 }
 
 func (a *app) mutateJSON(method, path string, body any, dest any, direct func(*model.State) error) error {
-	if a.online() {
+	up, err := a.online()
+	if err != nil {
+		return err
+	}
+	if up {
 		return a.call(method, path, body, dest)
 	}
 	if _, err := a.update(direct); err != nil {
@@ -486,6 +515,11 @@ func (a *app) mutateJSON(method, path string, body any, dest any, direct func(*m
 }
 
 func (a *app) update(fn func(*model.State) error) (*store.Store, error) {
+	lock, err := paths.LockWithin(a.dataDir, 2*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("没有写入：%w", err)
+	}
+	defer lock.Close()
 	st, err := store.Open(a.dataDir)
 	if err != nil {
 		return nil, err
@@ -516,22 +550,33 @@ func (a *app) read() (model.State, error) {
 	return st, nil
 }
 
-func (a *app) online() bool {
+func (a *app) online() (bool, error) {
 	if _, err := a.read(); err != nil {
-		return false
+		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+daemon.ControlListen+"/api/health", nil)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return false
+		if isTimeout(err) {
+			return false, fmt.Errorf("控制接口没有及时响应")
+		}
+		return false, nil
 	}
 	defer res.Body.Close()
-	return res.StatusCode == http.StatusOK
+	return res.StatusCode == http.StatusOK, nil
+}
+
+func isTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func (a *app) call(method, path string, body any, dest any) error {

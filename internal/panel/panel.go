@@ -48,6 +48,10 @@ func Run(dataDir, listen string) error {
 		return err
 	}
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	proxy.ModifyResponse = func(res *http.Response) error {
+		setFrame(res.Header)
+		return nil
+	}
 	proxy.Director = func(r *http.Request) {
 		r.URL.Scheme = upstream.Scheme
 		r.URL.Host = upstream.Host
@@ -95,6 +99,7 @@ func Run(dataDir, listen string) error {
 
 func handler(password, role string, proxy *httputil.ReverseProxy) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setFrame(w.Header())
 		switch {
 		case r.URL.Path == "/api/health":
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -144,6 +149,11 @@ func bearer(r *http.Request) string {
 		return strings.TrimSpace(h[7:])
 	}
 	return strings.TrimSpace(r.Header.Get("X-Realmctl-Token"))
+}
+
+func setFrame(h http.Header) {
+	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+	h.Set("X-Frame-Options", "DENY")
 }
 
 func writeFile(w http.ResponseWriter, r *http.Request, name, contentType string) {

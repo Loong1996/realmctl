@@ -54,8 +54,10 @@ type Status struct {
 
 type memo struct {
 	realmErr string
+	realmSig string
 	fwErr    string
-	fwSig    string
+	plan     firewall.Plan
+	havePlan bool
 }
 
 type Result struct {
@@ -84,9 +86,6 @@ func New(dataDir, exeDir string, st Store, lookup LookupFunc, run Runner) *Engin
 }
 
 func (e *Engine) ForceSync(ctx context.Context) Result {
-	e.mu.Lock()
-	e.memo.fwSig = ""
-	e.mu.Unlock()
 	return e.Sync(ctx)
 }
 

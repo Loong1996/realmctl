@@ -169,6 +169,18 @@ func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 		if addr != st.Settings.APIListen {
 			restartListen = true
 		}
+		port, err := portOf(addr)
+		if err != nil {
+			return false, fmt.Errorf("面板地址：%w", err)
+		}
+		if port == controlPort() {
+			return false, fmt.Errorf("面板端口不能用本机控制端口 %d", port)
+		}
+		for _, rule := range st.Rules {
+			if rule.Enabled && rule.ListenPort == port {
+				return false, fmt.Errorf("面板端口 %d 和已有转发冲突", port)
+			}
+		}
 		st.Settings.APIListen = addr
 	}
 	if in.Token != nil && strings.TrimSpace(*in.Token) != "" {
@@ -236,9 +248,8 @@ func normalizeRule(st *model.State, in RuleIn, ignoreID string) (model.Rule, err
 	if in.ListenPort < 1 || in.ListenPort > 65535 {
 		return model.Rule{}, fmt.Errorf("监听端口要在 1 到 65535")
 	}
-	apiPort, err := portOf(st.Settings.APIListen)
-	if err == nil && apiPort == in.ListenPort {
-		return model.Rule{}, fmt.Errorf("监听端口 %d 和面板端口相同", in.ListenPort)
+	if why, ok := reservedPort(st, in.ListenPort); ok {
+		return model.Rule{}, fmt.Errorf("监听端口 %d 是%s，不能用来转发", in.ListenPort, why)
 	}
 	for _, rule := range st.Rules {
 		if rule.ID == ignoreID {
@@ -461,6 +472,28 @@ func splitListen(raw string) (string, error) {
 		host = ip
 	}
 	return net.JoinHostPort(host, strconv.Itoa(n)), nil
+}
+
+func controlPort() int {
+	port, err := portOf(model.ControlListen)
+	if err != nil {
+		return 8687
+	}
+	return port
+}
+
+func reservedPort(st *model.State, port int) (string, bool) {
+	if port == 22 {
+		return "SSH 端口", true
+	}
+	if port == controlPort() {
+		return "本机控制端口", true
+	}
+	apiPort, err := portOf(st.Settings.APIListen)
+	if err == nil && apiPort == port {
+		return "面板端口", true
+	}
+	return "", false
 }
 
 func portOf(listen string) (int, error) {

@@ -9,6 +9,9 @@ import (
 
 const Version = 1
 
+// ControlListen is the loopback API used by the CLI and the panel proxy.
+const ControlListen = "127.0.0.1:8687"
+
 type State struct {
 	Version     int      `json:"version"`
 	Settings    Settings `json:"settings"`

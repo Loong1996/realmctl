@@ -17,6 +17,13 @@ func TestBuildDropsWhenNoSource(t *testing.T) {
 	if !strings.Contains(script, "tcp dport { 443 } drop") {
 		t.Fatalf("missing drop:\n%s", script)
 	}
+	if strings.Index(script, "iif \"lo\" accept") < 0 || strings.Index(script, "iif \"lo\" accept") > strings.Index(script, "tcp dport { 443 } drop") {
+		t.Fatalf("loopback accept must precede the drop:\n%s", script)
+	}
+	tx := plan.NFTTransaction()
+	if strings.Index(tx, "add table inet realmctl") > strings.Index(tx, "delete table inet realmctl") {
+		t.Fatalf("nft replace is not one transaction:\n%s", tx)
+	}
 	if strings.Contains(script, "accept") && strings.Contains(script, "saddr") {
 		t.Fatalf("empty source list should not accept:\n%s", script)
 	}

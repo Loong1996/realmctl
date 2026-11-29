@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 func Lock(dir string) (*os.File, error) {
@@ -22,4 +23,20 @@ func Lock(dir string) (*os.File, error) {
 		return nil, fmt.Errorf("已有一个 realmctl 在使用这个数据目录")
 	}
 	return f, nil
+}
+
+func LockWithin(dir string, wait time.Duration) (*os.File, error) {
+	deadline := time.Now().Add(wait)
+	var err error
+	for {
+		var f *os.File
+		f, err = Lock(dir)
+		if err == nil {
+			return f, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

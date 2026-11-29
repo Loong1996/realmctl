@@ -70,10 +70,8 @@ func (s *Supervisor) Reconcile(spec RunSpec) RunStatus {
 	go func() {
 		err := cmd.Wait()
 		logf.Close()
-		s.mu.Lock()
 		p.err = err
 		close(p.done)
-		s.mu.Unlock()
 	}()
 	return RunStatus{Running: true, PID: cmd.Process.Pid}
 }
@@ -89,27 +87,28 @@ func (s *Supervisor) stopLocked() {
 		return
 	}
 	p := s.proc
-	if p.alive() && p.cmd.Process != nil {
-		pid := p.cmd.Process.Pid
-		_ = killGroup(pid, sigTerm())
-		_ = killPid(pid, sigTerm())
-		select {
-		case <-p.done:
-		case <-time.After(2 * time.Second):
-			_ = killGroup(pid, sigKill())
-			_ = killPid(pid, sigKill())
-			select {
-			case <-p.done:
-			case <-time.After(2 * time.Second):
-			}
-		}
-	} else {
-		select {
-		case <-p.done:
-		default:
-		}
-	}
 	s.proc = nil
+	if !p.alive() || p.cmd == nil || p.cmd.Process == nil {
+		return
+	}
+	pid := p.cmd.Process.Pid
+	_ = killGroup(pid, sigTerm())
+	_ = killPid(pid, sigTerm())
+	if waitDone(p, 2*time.Second) || !p.alive() {
+		return
+	}
+	_ = killGroup(pid, sigKill())
+	_ = killPid(pid, sigKill())
+	waitDone(p, 2*time.Second)
+}
+
+func waitDone(p *proc, d time.Duration) bool {
+	select {
+	case <-p.done:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }
 
 func (p *proc) alive() bool {

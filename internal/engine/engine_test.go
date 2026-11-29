@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"realmctl/internal/firewall"
 	"realmctl/internal/model"
@@ -15,10 +16,12 @@ import (
 )
 
 type fakeRun struct {
-	last supervise.RunSpec
+	last  supervise.RunSpec
+	calls int
 }
 
 func (f *fakeRun) Reconcile(spec supervise.RunSpec) supervise.RunStatus {
+	f.calls++
 	f.last = spec
 	if !spec.Want {
 		return supervise.RunStatus{}
@@ -91,3 +94,136 @@ func TestSyncPutsDomainOnFirewallOnly(t *testing.T) {
 		t.Fatal("realm should be started")
 	}
 }
+
+func TestFirewallBeforeRealmAndBinInSignature(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binA := filepath.Join(dir, "realm-a")
+	binB := filepath.Join(dir, "realm-b")
+	for _, path := range []string{binA, binB} {
+		if err := os.WriteFile(path, []byte("bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Update(func(state *model.State) error {
+		state.Settings.RealmBin = binA
+		_, err := ops.AddRule(state, ops.RuleIn{
+			ListenAddr: "0.0.0.0", ListenPort: 443,
+			RemoteHost: "203.0.113.8", RemotePort: 8443,
+			TCP: boolPtr(true), UDP: boolPtr(false),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	run := &fakeRun{}
+	eng := New(dir, dir, st, nil, &orderRun{fakeRun: run, order: &order})
+	eng.Apply = func(ctx context.Context, plan firewall.Plan, backend, dataDir string) firewall.Status {
+		order = append(order, "fw")
+		return firewall.Status{Applied: true, Backend: "nft"}
+	}
+	if res := eng.Sync(context.Background()); res.RealmError != "" || res.FirewallError != "" {
+		t.Fatal(res)
+	}
+	if len(order) < 2 || order[0] != "fw" || order[1] != "realm" {
+		t.Fatalf("order %v", order)
+	}
+	sigA := run.last.Signature
+	if err := st.Update(func(state *model.State) error {
+		state.Settings.RealmBin = binB
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	order = nil
+	if res := eng.Sync(context.Background()); res.RealmError != "" {
+		t.Fatal(res)
+	}
+	if run.last.Signature == sigA {
+		t.Fatal("realm path change did not change the process signature")
+	}
+}
+
+func TestStaleDNSDropsOldAddresses(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := model.Stamp(time.Now().Add(-time.Hour))
+	if err := st.Update(func(state *model.State) error {
+		item, err := ops.AddAllow(state, ops.AllowIn{Kind: "domain", Value: "home.example.com"})
+		if err != nil {
+			return err
+		}
+		for i := range state.Allows {
+			if state.Allows[i].ID == item.ID {
+				state.Allows[i].Resolved = []string{"198.51.100.10"}
+				state.Allows[i].ResolvedAt = old
+			}
+		}
+		_, err = ops.AddRule(state, ops.RuleIn{
+			ListenAddr: "0.0.0.0", ListenPort: 443,
+			RemoteHost: "203.0.113.8", RemotePort: 1,
+			TCP: boolPtr(true), UDP: boolPtr(false),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eng := New(dir, dir, st, func(context.Context, string, []string) ([]string, error) {
+		return nil, os.ErrDeadlineExceeded
+	}, &fakeRun{})
+	eng.Apply = func(context.Context, firewall.Plan, string, string) firewall.Status {
+		return firewall.Status{Applied: true, Backend: "nft"}
+	}
+	res := eng.Sync(context.Background())
+	snap := st.Snapshot()
+	if len(snap.Allows) != 1 || len(snap.Allows[0].Resolved) != 0 {
+		t.Fatalf("stale addresses kept: %+v", snap.Allows)
+	}
+	for _, warn := range res.Warnings {
+		if strings.Contains(warn, "还在放行") {
+			t.Fatalf("stale warning still allows: %s", warn)
+		}
+	}
+
+	if err := st.Update(func(state *model.State) error {
+		state.Allows[0].Resolved = []string{"198.51.100.10"}
+		state.Allows[0].ResolvedAt = model.Stamp(time.Now())
+		state.Allows[0].ResolveError = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res = eng.Sync(context.Background())
+	snap = st.Snapshot()
+	if len(snap.Allows[0].Resolved) != 1 {
+		t.Fatalf("fresh addresses dropped: %+v", snap.Allows[0])
+	}
+	found := false
+	for _, warn := range res.Warnings {
+		if strings.Contains(warn, "还在放行") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings %v", res.Warnings)
+	}
+}
+
+type orderRun struct {
+	*fakeRun
+	order *[]string
+}
+
+func (o *orderRun) Reconcile(spec supervise.RunSpec) supervise.RunStatus {
+	*o.order = append(*o.order, "realm")
+	return o.fakeRun.Reconcile(spec)
+}
+
+func boolPtr(v bool) *bool { return &v }
