@@ -359,42 +359,13 @@ func (e *Engine) reconcile(spec supervise.RunSpec) supervise.RunStatus {
 
 func coverPlan(prev, next firewall.Plan) firewall.Plan {
 	out := next
-	out.TCPPorts = unionInts(prev.TCPPorts, next.TCPPorts)
-	out.UDPPorts = unionInts(prev.UDPPorts, next.UDPPorts)
-	out.Idle = len(out.TCPPorts) == 0 && len(out.UDPPorts) == 0
+	out.Ports = firewall.UnionPorts(prev.Ports, next.Ports)
+	out.Idle = len(out.Ports) == 0
 	return out
 }
 
 func samePorts(a, b firewall.Plan) bool {
-	return sameInts(a.TCPPorts, b.TCPPorts) && sameInts(a.UDPPorts, b.UDPPorts)
-}
-
-func unionInts(a, b []int) []int {
-	set := map[int]struct{}{}
-	for _, n := range a {
-		set[n] = struct{}{}
-	}
-	for _, n := range b {
-		set[n] = struct{}{}
-	}
-	out := make([]int, 0, len(set))
-	for n := range set {
-		out = append(out, n)
-	}
-	sort.Ints(out)
-	return out
-}
-
-func sameInts(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return firewall.SamePorts(a.Ports, b.Ports)
 }
 
 func fresh(stamp string, now time.Time, grace time.Duration) bool {

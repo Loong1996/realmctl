@@ -148,6 +148,18 @@ func TestFirewallBeforeRealmAndBinInSignature(t *testing.T) {
 	}
 }
 
+func TestCoverPlanPreservesAddressScopedPorts(t *testing.T) {
+	prev := firewall.Plan{Ports: []firewall.Port{{Proto: "tcp", Port: 443, Addr: "0.0.0.0"}}}
+	next := firewall.Plan{Ports: []firewall.Port{{Proto: "tcp", Port: 443, Addr: "203.0.113.7"}}}
+	cover := coverPlan(prev, next)
+	if len(cover.Ports) != 2 || cover.Idle {
+		t.Fatalf("cover plan = %+v", cover)
+	}
+	if samePorts(cover, next) {
+		t.Fatal("address-scope change was treated as the same ports")
+	}
+}
+
 func TestStaleDNSDropsOldAddresses(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
