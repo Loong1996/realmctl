@@ -30,7 +30,6 @@ type AllowIn struct {
 }
 
 type SettingsIn struct {
-	Role           *string  `json:"role"`
 	APIListen      *string  `json:"api_listen"`
 	Token          *string  `json:"token"`
 	RealmBin       *string  `json:"realm_bin"`
@@ -153,14 +152,6 @@ func SetAllowEnabled(st *model.State, id string, enabled bool) (model.Allow, err
 
 func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 	restartListen := false
-	if in.Role != nil {
-		switch *in.Role {
-		case "front", "transit":
-			st.Settings.Role = *in.Role
-		default:
-			return false, fmt.Errorf("角色要填 front 或 transit")
-		}
-	}
 	if in.APIListen != nil {
 		addr, err := splitListen(*in.APIListen)
 		if err != nil {

@@ -8,7 +8,7 @@ import (
 )
 
 func TestPanelPassword(t *testing.T) {
-	h := handler("secret-pass", "transit", nil)
+	h := handler("secret-pass", nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"token":"nope"}`))
 	res := httptest.NewRecorder()
 	h.ServeHTTP(res, req)

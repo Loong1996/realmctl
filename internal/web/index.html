@@ -164,7 +164,7 @@ function loginView() {
     }
   }}, [
     h("h1", {}, ["realmctl"]),
-    h("p", { class: "lead" }, ["前置机和中转机上的端口转发。这次的密码印在启动面板的终端里。关掉面板后密码失效。"]),
+    h("p", { class: "lead" }, ["这台机器上的端口转发。这次的密码印在启动面板的终端里。关掉面板后密码失效。"]),
     field("密码", input),
     err,
     h("button", { class: "btn btn--primary", type: "submit" }, ["进入"]),
@@ -432,11 +432,6 @@ async function settingsView() {
   const cfg = await api("GET", "/api/settings");
   const err = formError();
   const ok = h("p", { class: "ok" });
-  const role = h("select", {}, [
-    h("option", { value: "front" }, ["前置机"]),
-    h("option", { value: "transit" }, ["中转机"])
-  ]);
-  role.value = cfg.role;
   const listen = h("input", { type: "text", value: cfg.api_listen });
   const realm = h("input", { type: "text", value: cfg.realm_bin || "", placeholder: "留空则用程序目录里的 realm" });
   const interval = h("input", { type: "number", min: "15", value: String(cfg.dns_interval_sec) });
@@ -454,7 +449,6 @@ async function settingsView() {
     const button = ev.submitter;
     if (button) button.disabled = true;
     const body = {
-      role: role.value,
       api_listen: listen.value.trim(),
       realm_bin: realm.value.trim(),
       dns_interval_sec: Number(interval.value),
@@ -470,7 +464,6 @@ async function settingsView() {
     } catch (e) { err.textContent = e.message; }
     if (button) button.disabled = false;
   }}, [
-    field("这台机器", role),
     field("面板地址", listen),
     field("realm 路径", realm),
     field("域名解析间隔（秒）", interval),

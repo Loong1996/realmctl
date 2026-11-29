@@ -1,9 +1,9 @@
 # realmctl
 
-前置机和中转机上的 realm 转发控制。程序留在安装目录里，不往系统目录里拷贝。
+这台机器上的 realm 转发控制。程序留在安装目录里，不往系统目录里拷贝。
 
 ```
-来源 → 前置机（realmctl + realm）→ 中转机（realmctl + realm）→ 下一跳
+来源 → 这台机器（realmctl + realm）→ 下一跳
 ```
 
 每台转发机各放一份。下一跳只是转发目标，不在这里配置。
@@ -90,23 +90,23 @@ sudo ./realmctl service install
 
 取消则是 `sudo ./realmctl service uninstall`。数据还留在 `data/`。
 
-## 两台机器怎么配
+## 串两台
 
-前置机放行来源，下一跳指向中转机：
+每台都是同一套：放行来源，把监听端口转到下一跳。
+
+第一台放行来源，下一跳指向第二台：
 
 ```bash
 sudo ./realmctl allow add domain home.example.com
-sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 中转机公网IP:443
+sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 第二台公网IP:443
 ```
 
-中转机只放行前置机，下一跳指向目标机器：
+第二台只放行第一台，下一跳指向目标机器：
 
 ```bash
-sudo ./realmctl allow add ip 前置机公网IP
+sudo ./realmctl allow add ip 第一台公网IP
 sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 目标IP:目标端口
 ```
-
-设置里把角色选成前置机或中转机，方便自己认。转发行为相同。
 
 ## 防火墙
 

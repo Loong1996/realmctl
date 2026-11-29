@@ -22,7 +22,6 @@ type State struct {
 }
 
 type Settings struct {
-	Role           string   `json:"role"`
 	APIListen      string   `json:"api_listen"`
 	Token          string   `json:"token"`
 	RealmBin       string   `json:"realm_bin"`
@@ -68,7 +67,6 @@ type Event struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		Role:           "transit",
 		APIListen:      "0.0.0.0:8686",
 		LogLevel:       "warn",
 		DNSIntervalSec: 60,
@@ -123,9 +121,6 @@ func Normalize(st *State) {
 		st.Version = Version
 	}
 	def := DefaultSettings()
-	if st.Settings.Role != "front" && st.Settings.Role != "transit" {
-		st.Settings.Role = def.Role
-	}
 	if st.Settings.APIListen == "" {
 		st.Settings.APIListen = def.APIListen
 	}

@@ -68,18 +68,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "密码不对")
 		return
 	}
-	st := s.Engine.Store.Snapshot()
-	writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "role": st.Settings.Role})
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	st := s.Engine.Store.Snapshot()
 	status := s.Engine.Status()
 	host, _ := os.Hostname()
-	role := "中转机"
-	if st.Settings.Role == "front" {
-		role = "前置机"
-	}
 	var paths []map[string]any
 	enabled := 0
 	domains := 0
@@ -118,8 +113,6 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		paths = []map[string]any{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"role":             st.Settings.Role,
-		"role_label":       role,
 		"hostname":         host,
 		"listen":           st.Settings.APIListen,
 		"data_dir":         s.Engine.DataDir,
@@ -237,7 +230,6 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	st := s.Engine.Store.Snapshot()
 	cfg := st.Settings
 	writeJSON(w, http.StatusOK, map[string]any{
-		"role":             cfg.Role,
 		"api_listen":       cfg.APIListen,
 		"token_set":        cfg.Token != "",
 		"realm_bin":        cfg.RealmBin,

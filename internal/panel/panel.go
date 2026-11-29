@@ -60,7 +60,7 @@ func Run(dataDir, listen string) error {
 	}
 	srv := &http.Server{
 		Addr:              listen,
-		Handler:           handler(password, st.Settings.Role, proxy),
+		Handler:           handler(password, proxy),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -97,7 +97,7 @@ func Run(dataDir, listen string) error {
 	return nil
 }
 
-func handler(password, role string, proxy *httputil.ReverseProxy) http.Handler {
+func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setFrame(w.Header())
 		switch {
@@ -108,7 +108,7 @@ func handler(password, role string, proxy *httputil.ReverseProxy) http.Handler {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "密码不对"})
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "role": role})
+			writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 		case strings.HasPrefix(r.URL.Path, "/api/"):
 			if !allowed(r, password) {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "密码不对"})
