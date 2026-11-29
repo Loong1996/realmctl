@@ -198,7 +198,7 @@ function overviewView(ov) {
   const hops = h("div", { class: "hops" });
   const paths = ov.paths || [];
   if (!paths.length) {
-    hops.append(h("p", { class: "lead" }, ["还没有启用的转发。到「转发」里写监听端口和下一跳。落地机的代理不在这里配置。"]));
+    hops.append(h("p", { class: "lead" }, ["还没有启用的转发。到「转发」里写监听端口和下一跳。"]));
   }
   paths.forEach((p) => {
     hops.append(h("div", { class: "hop" }, [
