@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"realmctl/internal/firewall"
 	"realmctl/internal/paths"
@@ -64,14 +63,13 @@ func DownloadRealm(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	url := "https://github.com/zhboner/realm/releases/download/" + RealmVersion + "/" + name
-	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, url, nil)
+	fmt.Fprintln(os.Stderr, "正在连接 GitHub，下载 realm…")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "realmctl")
-	res, err := http.DefaultClient.Do(req)
+	res, err := githubClient().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("下载 realm：%w", err)
 	}
@@ -79,7 +77,8 @@ func DownloadRealm(ctx context.Context, dir string) (string, error) {
 	if res.StatusCode != 200 {
 		return "", fmt.Errorf("下载 realm 失败：%s", res.Status)
 	}
-	payload, err := readLimited(res.Body, maxArchive)
+	body := &progressReader{r: res.Body, total: res.ContentLength, label: "realm", out: os.Stderr}
+	payload, err := readLimited(body, maxArchive)
 	if err != nil {
 		return "", err
 	}
@@ -153,7 +152,7 @@ func readLimited(r io.Reader, n int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(buf)) > n {
-		return nil, fmt.Errorf("realm 包超过 %d 字节", n)
+		return nil, fmt.Errorf("下载超过 %d 字节", n)
 	}
 	return buf, nil
 }
@@ -229,6 +228,22 @@ func systemdArg(s string) string {
 		return `"` + s + `"`
 	}
 	return s
+}
+
+func ServiceUnitInstalled() bool {
+	_, err := os.Stat("/etc/systemd/system/realmctl.service")
+	return err == nil
+}
+
+func ServiceActive() bool {
+	return run("systemctl", "is-active", "--quiet", "realmctl") == nil
+}
+
+func RestartService() error {
+	if err := run("systemctl", "restart", "realmctl"); err != nil {
+		return fmt.Errorf("重启 realmctl：%w", err)
+	}
+	return nil
 }
 
 func run(name string, args ...string) error {

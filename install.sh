@@ -32,13 +32,18 @@ else
   base="https://github.com/${repo}/releases/download/${version}"
 fi
 
+say() {
+  printf '%s\n' "$*"
+}
+
 fetch() {
   url=$1
   out=$2
+  say "$3"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$url" -o "$out"
+    curl -fL --connect-timeout 20 --retry 3 --retry-delay 2 --progress-bar -o "$out" "$url"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$out" "$url"
+    wget -O "$out" "$url"
   else
     echo "需要 curl 或 wget" >&2
     exit 1
@@ -48,14 +53,15 @@ fetch() {
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-fetch "${base}/${asset}" "${tmp}/${asset}"
-fetch "${base}/SHA256SUMS" "${tmp}/SHA256SUMS"
+fetch "${base}/${asset}" "${tmp}/${asset}" "正在下载 ${asset}…"
+fetch "${base}/SHA256SUMS" "${tmp}/SHA256SUMS" "正在下载 SHA256SUMS…"
 
 if ! command -v sha256sum >/dev/null 2>&1; then
   echo "需要 sha256sum 来核对安装包" >&2
   exit 1
 fi
 
+say "正在核对 ${asset}…"
 line=$(grep "  ${asset}$" "${tmp}/SHA256SUMS") || {
   echo "校验文件里没有 ${asset}" >&2
   exit 1
@@ -63,15 +69,20 @@ line=$(grep "  ${asset}$" "${tmp}/SHA256SUMS") || {
 printf '%s\n' "$line" | (cd "$tmp" && sha256sum -c -)
 
 mkdir -p "$dest"
+say "正在写入 ${dest}/realmctl…"
 cp "${tmp}/${asset}" "${dest}/realmctl"
 chmod 755 "${dest}/realmctl"
 
-echo "已放入 ${dest}/realmctl"
+say "已放入 ${dest}/realmctl"
+say "正在下载配套的 realm…"
 if ! "${dest}/realmctl" realm install; then
   echo "realm 没有下载成功。进入 ${dest} 后执行 ./realmctl realm install" >&2
   exit 1
 fi
 
-echo "已放入 ${dest}/realm"
+say "已放入 ${dest}/realm"
+if ! "${dest}/realmctl" completion install; then
+  echo "命令补全没有装上。可以稍后执行 ${dest}/realmctl completion install" >&2
+fi
 echo "下一步：cd ${dest} && sudo ./realmctl serve"
 echo "要开面板时另开一个终端：sudo ./realmctl panel"

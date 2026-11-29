@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -75,6 +76,10 @@ func (a *app) run(args []string) error {
 		return a.realm(args[1:])
 	case "service":
 		return a.service(args[1:])
+	case "update":
+		return a.selfUpdate(args[1:])
+	case "completion":
+		return a.completion(args[1:])
 	default:
 		return fmt.Errorf("没有这个命令。\n%s", usage)
 	}
@@ -571,6 +576,69 @@ func (a *app) realm(args []string) error {
 	return nil
 }
 
+func (a *app) selfUpdate(args []string) error {
+	if len(args) != 0 {
+		return fmt.Errorf("用法：realmctl update")
+	}
+	exe, err := paths.ExePath()
+	if err != nil {
+		return err
+	}
+	res, err := install.UpdateSelf(context.Background(), exe)
+	if err != nil {
+		return err
+	}
+	version := res.Version
+	if version == "" {
+		version = "最新版本"
+	}
+	if res.Same {
+		fmt.Printf("已经是 %s\n", version)
+		return nil
+	}
+	fmt.Printf("已换成 %s\n", version)
+	if !install.ServiceUnitInstalled() {
+		fmt.Println("这次执行用的还是旧程序。前台的 serve 要重新开。")
+		return nil
+	}
+	return a.offerServiceRestart()
+}
+
+func (a *app) offerServiceRestart() error {
+	fi, err := os.Stdin.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		fmt.Println("这次执行用的还是旧程序。要换上这一版：sudo systemctl restart realmctl")
+		return nil
+	}
+	if install.ServiceActive() {
+		fmt.Fprint(os.Stderr, "转发还在用旧程序。现在重启 realmctl？[Y/n] ")
+	} else {
+		fmt.Fprint(os.Stderr, "realmctl 服务没在跑。现在启动？[Y/n] ")
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if !wantRestart(line) {
+		fmt.Println("没有重启。要换上这一版：sudo systemctl restart realmctl")
+		return nil
+	}
+	if err := install.RestartService(); err != nil {
+		return fmt.Errorf("%w。可以执行 sudo systemctl restart realmctl", err)
+	}
+	fmt.Println("已重启 realmctl")
+	return nil
+}
+
+func wantRestart(answer string) bool {
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "", "y", "yes", "是":
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *app) service(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("用法：realmctl service install|uninstall")
@@ -832,6 +900,12 @@ const usage = `用法
       把 realmctl serve 写成开机自启。不移动程序，也不打开面板。
   realmctl service uninstall
       取消开机自启并停掉转发服务。data/ 里的规则还在。
+  realmctl update
+      下载最新的 realmctl 并换掉当前这个程序。data/ 不动。已经装了 systemd 服务时，会询问是否马上重启，直接回车就是重启。
+  realmctl completion bash
+      打印 bash 补全脚本。
+  realmctl completion install
+      把 bash 补全写进家目录。然后 source ~/.bashrc，或重新登录。
 
 所有命令都可以在前面加 --data 目录，或事先设置环境变量 REALMCTL_DATA。
 不写时，数据在可执行文件旁边的 data/，里面是 state.json。

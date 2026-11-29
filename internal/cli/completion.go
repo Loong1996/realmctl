@@ -1,0 +1,224 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"realmctl/internal/paths"
+)
+
+const (
+	completionMarkStart = "# >>> realmctl completion >>>"
+	completionMarkEnd   = "# <<< realmctl completion <<<"
+)
+
+const bashCompletion = `_realmctl_words() {
+  COMPREPLY=( $(compgen -W "$1" -- "$2") )
+}
+
+_realmctl_ids() {
+  local bin kind cur ids
+  bin=$1
+  kind=$2
+  cur=$3
+  ids=$( "$bin" --json "$kind" list 2>/dev/null | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' ) || ids=
+  COMPREPLY=( $(compgen -W "$ids" -- "$cur") )
+}
+
+_realmctl() {
+  local cur prev i
+  local -a args
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  if [ "$COMP_CWORD" -gt 0 ]; then
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+  else
+    prev=
+  fi
+  i=1
+  while [ "$i" -lt "$COMP_CWORD" ]; do
+    case "${COMP_WORDS[i]}" in
+      --data)
+        i=$((i + 2))
+        continue
+        ;;
+      --json|--help|-h)
+        i=$((i + 1))
+        continue
+        ;;
+      --data=*)
+        i=$((i + 1))
+        continue
+        ;;
+      *)
+        args[${#args[@]}]=${COMP_WORDS[i]}
+        i=$((i + 1))
+        ;;
+    esac
+  done
+
+  case "$prev" in
+    --data)
+      COMPREPLY=( $(compgen -d -- "$cur") )
+      return
+      ;;
+    --listen|--remote|--name|--remark)
+      COMPREPLY=()
+      return
+      ;;
+  esac
+
+  if [ "${cur#-}" != "$cur" ]; then
+    _realmctl_words "--json --data --help -h" "$cur"
+    return
+  fi
+
+  local n=${#args[@]}
+  local a1= a2=
+  if [ "$n" -ge 1 ]; then a1=${args[0]}; fi
+  if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
+
+  if [ "$n" -eq 0 ]; then
+    _realmctl_words "serve panel status sync token password rule allow dns realm service update completion help" "$cur"
+    return
+  fi
+
+  case "$a1" in
+    serve|panel)
+      _realmctl_words "--listen" "$cur"
+      ;;
+    status|sync)
+      _realmctl_words "--json" "$cur"
+      ;;
+    rule)
+      if [ "$n" -eq 1 ]; then
+        _realmctl_words "list ls add rm delete enable disable" "$cur"
+      elif [ "$a2" = add ]; then
+        _realmctl_words "--listen --remote --name --tcp --udp --remark --tcp=true --tcp=false --udp=true --udp=false" "$cur"
+      elif [ "$a2" = rm ] || [ "$a2" = delete ] || [ "$a2" = enable ] || [ "$a2" = disable ]; then
+        _realmctl_ids "${COMP_WORDS[0]}" rule "$cur"
+      fi
+      ;;
+    allow)
+      if [ "$n" -eq 1 ]; then
+        _realmctl_words "list ls add rm delete enable disable" "$cur"
+      elif [ "$a2" = add ] && [ "$n" -eq 2 ]; then
+        _realmctl_words "ip cidr domain" "$cur"
+      elif [ "$a2" = add ]; then
+        _realmctl_words "--remark" "$cur"
+      elif [ "$a2" = rm ] || [ "$a2" = delete ] || [ "$a2" = enable ] || [ "$a2" = disable ]; then
+        _realmctl_ids "${COMP_WORDS[0]}" allow "$cur"
+      fi
+      ;;
+    dns)
+      if [ "$n" -eq 1 ]; then
+        _realmctl_words "list ls set interval" "$cur"
+      fi
+      ;;
+    realm)
+      _realmctl_words "install" "$cur"
+      ;;
+    service)
+      _realmctl_words "install uninstall" "$cur"
+      ;;
+    completion)
+      _realmctl_words "bash install" "$cur"
+      ;;
+    update|token|password|help)
+      ;;
+  esac
+}
+
+complete -F _realmctl realmctl
+complete -F _realmctl ./realmctl
+`
+
+func (a *app) completion(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("用法：realmctl completion bash\n      realmctl completion install")
+	}
+	switch args[0] {
+	case "bash":
+		fmt.Fprint(os.Stdout, bashCompletion)
+		return nil
+	case "install":
+		return a.installCompletion()
+	default:
+		return fmt.Errorf("用法：realmctl completion bash\n      realmctl completion install")
+	}
+}
+
+func (a *app) installCompletion() error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("找不到家目录：%w", err)
+	}
+	exe, err := paths.ExePath()
+	if err != nil {
+		return err
+	}
+	path, err := installBashCompletion(home, exe)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("命令补全已写入 %s\n", path)
+	fmt.Println("当前终端执行 source ~/.bashrc，或重新登录后再按 Tab。")
+	fmt.Println("realmctl 和 ./realmctl 后面都可以补全。")
+	return nil
+}
+
+func installBashCompletion(home, exe string) (string, error) {
+	dir := filepath.Join(home, ".local", "share", "bash-completion", "completions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "realmctl")
+	script := bashCompletion
+	if exe != "" {
+		script += "complete -F _realmctl " + shellSingle(exe) + "\n"
+	}
+	if err := os.WriteFile(path, []byte(script), 0o644); err != nil {
+		return "", err
+	}
+	if err := ensureBashrc(filepath.Join(home, ".bashrc"), path); err != nil {
+		return "", err
+	}
+	if os.Geteuid() == 0 {
+		sys := "/usr/share/bash-completion/completions"
+		if st, err := os.Stat(sys); err == nil && st.IsDir() {
+			_ = os.WriteFile(filepath.Join(sys, "realmctl"), []byte(script), 0o644)
+		}
+	}
+	return path, nil
+}
+
+func ensureBashrc(path, scriptPath string) error {
+	snippet := completionMarkStart + "\n" +
+		"if [ -f " + shellSingle(scriptPath) + " ]; then . " + shellSingle(scriptPath) + "; fi\n" +
+		completionMarkEnd + "\n"
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	text := string(raw)
+	start := strings.Index(text, completionMarkStart)
+	end := strings.Index(text, completionMarkEnd)
+	if start >= 0 && end > start {
+		end += len(completionMarkEnd)
+		if end < len(text) && text[end] == '\n' {
+			end++
+		}
+		text = text[:start] + snippet + text[end:]
+	} else {
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		text += snippet
+	}
+	return os.WriteFile(path, []byte(text), 0o644)
+}
+
+func shellSingle(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
