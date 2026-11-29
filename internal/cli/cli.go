@@ -69,6 +69,8 @@ func (a *app) run(args []string) error {
 		return a.rule(args[1:])
 	case "allow":
 		return a.allow(args[1:])
+	case "dns":
+		return a.dns(args[1:])
 	case "realm":
 		return a.realm(args[1:])
 	case "service":
@@ -415,6 +417,106 @@ func (a *app) allowList() error {
 	return w.Flush()
 }
 
+func (a *app) dns(args []string) error {
+	if len(args) == 0 || args[0] == "list" || args[0] == "ls" {
+		return a.dnsList()
+	}
+	switch args[0] {
+	case "set":
+		return a.dnsSet(args[1:])
+	case "interval":
+		return a.dnsInterval(args[1:])
+	default:
+		return fmt.Errorf("用法：realmctl dns\n      realmctl dns set 119.29.29.29 223.5.5.5\n      realmctl dns interval 60")
+	}
+}
+
+func (a *app) dnsList() error {
+	view, err := a.dnsView()
+	if err != nil {
+		return err
+	}
+	if a.json {
+		return printJSON(view)
+	}
+	fmt.Printf("DNS  %s\n", strings.Join(view.Nameservers, "  "))
+	fmt.Printf("间隔  %d 秒\n", view.Interval)
+	return nil
+}
+
+func (a *app) dnsSet(args []string) error {
+	servers := splitServers(args)
+	if len(servers) == 0 {
+		return fmt.Errorf("用法：realmctl dns set 119.29.29.29 223.5.5.5")
+	}
+	in := ops.SettingsIn{Nameservers: servers}
+	if err := a.saveSettings(in); err != nil {
+		return err
+	}
+	return a.dnsList()
+}
+
+func (a *app) dnsInterval(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("用法：realmctl dns interval 60")
+	}
+	n, err := strconv.Atoi(args[0])
+	if err != nil {
+		return fmt.Errorf("间隔要是秒数")
+	}
+	in := ops.SettingsIn{DNSIntervalSec: &n}
+	if err := a.saveSettings(in); err != nil {
+		return err
+	}
+	return a.dnsList()
+}
+
+type dnsSettings struct {
+	Nameservers []string `json:"nameservers"`
+	Interval    int      `json:"dns_interval_sec"`
+}
+
+func (a *app) dnsView() (dnsSettings, error) {
+	up, err := a.online()
+	if err != nil {
+		return dnsSettings{}, err
+	}
+	if up {
+		var out dnsSettings
+		if err := a.call(http.MethodGet, "/api/settings", nil, &out); err != nil {
+			return dnsSettings{}, err
+		}
+		return out, nil
+	}
+	st, err := a.read()
+	if err != nil {
+		return dnsSettings{}, fmt.Errorf("守护进程没在跑，也还没有数据。先执行 realmctl serve")
+	}
+	return dnsSettings{Nameservers: st.Settings.Nameservers, Interval: st.Settings.DNSIntervalSec}, nil
+}
+
+func (a *app) saveSettings(in ops.SettingsIn) error {
+	return a.mutateJSON(http.MethodPut, "/api/settings", in, nil, func(st *model.State) error {
+		_, err := ops.UpdateSettings(st, in)
+		return err
+	})
+}
+
+func splitServers(args []string) []string {
+	var out []string
+	for _, arg := range args {
+		for _, part := range strings.FieldsFunc(arg, func(r rune) bool {
+			return r == ',' || r == ';'
+		}) {
+			part = strings.TrimSpace(part)
+			if part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
 func (a *app) setAllow(args []string, enabled bool) error {
 	if len(args) < 2 {
 		return fmt.Errorf("用法：realmctl allow enable|disable ID")
@@ -718,6 +820,12 @@ const usage = `用法
       重新启用一条白名单。
   realmctl allow disable ID
       暂时停用一条白名单，条目还留着。
+  realmctl dns
+      看现在用的 DNS，以及来源域名的解析间隔。
+  realmctl dns set 119.29.29.29 223.5.5.5
+      换成这些 DNS。来源域名和 realm 的下一跳域名都用这份名单。默认是腾讯 119.29.29.29 和阿里 223.5.5.5。
+  realmctl dns interval 60
+      改来源域名的解析间隔，单位秒，最短 15。
   realmctl realm install
       下载官方 realm 到程序旁边的 realm 文件。
   realmctl service install

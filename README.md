@@ -130,9 +130,14 @@ realmctl allow list
 realmctl allow add ip 203.0.113.8
 realmctl allow add cidr 203.0.113.0/24
 realmctl allow add domain home.example.com
+realmctl dns
+realmctl dns set 119.29.29.29 223.5.5.5
+realmctl dns interval 60
 realmctl realm install
 realmctl service install
 ```
+
+`dns set` 换成这台机器能问到的 DNS。来源域名和 realm 的下一跳域名都用这份名单。默认是腾讯 `119.29.29.29` 和阿里 `223.5.5.5`。面板的「设置」里也能改。
 
 `realm install` 下载官方 realm v2.9.6 的 musl 包到程序目录，CentOS 7 和较新的 Debian 都能跑。已经有 realm 时，在设置里填它的路径。
 

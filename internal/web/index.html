@@ -435,7 +435,7 @@ async function settingsView() {
   const listen = h("input", { type: "text", value: cfg.api_listen });
   const realm = h("input", { type: "text", value: cfg.realm_bin || "", placeholder: "留空则用程序目录里的 realm" });
   const interval = h("input", { type: "number", min: "15", value: String(cfg.dns_interval_sec) });
-  const dns = h("input", { type: "text", value: (cfg.nameservers || []).join(", ") });
+  const dns = h("input", { type: "text", value: (cfg.nameservers || []).join(" "), placeholder: "119.29.29.29 223.5.5.5", spellcheck: "false" });
   const fw = h("select", {}, ["auto", "nft", "iptables", "off"].map((v) => h("option", { value: v }, [v])));
   fw.value = cfg.firewall;
   const level = h("select", {}, ["warn", "info", "debug", "error", "off"].map((v) => h("option", { value: v }, [v])));
@@ -467,7 +467,7 @@ async function settingsView() {
     field("面板地址", listen),
     field("realm 路径", realm),
     field("域名解析间隔（秒）", interval),
-    field("DNS", dns),
+    h("label", { class: "field wide" }, ["DNS 服务器", dns]),
     field("防火墙", fw),
     field("realm 日志", level),
     field("TCP 超时（秒）", tcp),
@@ -479,6 +479,7 @@ async function settingsView() {
   return h("section", {}, [
     h("h2", {}, ["设置"]),
     h("p", {}, ["面板要手动执行 realmctl panel 才打开，用完按 Ctrl+C 关掉。每次打开都会换一个新密码。改面板地址后，下次打开面板才生效。"]),
+    h("p", {}, ["DNS 服务器用来解析来源域名，也会交给 realm 解析下一跳。填这台机器能问到的地址，空格或逗号分开。命令行用 realmctl dns set。"]),
     form
   ]);
 }

@@ -277,9 +277,7 @@ func lookupAll(ctx context.Context, hosts, servers []string, fn LookupFunc) map[
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			defer cancel()
-			ips, err := fn(cctx, host, servers)
+			ips, err := fn(ctx, host, servers)
 			mu.Lock()
 			out[host] = lookResult{ips: ips, err: err}
 			mu.Unlock()

@@ -89,9 +89,6 @@ func HasEnabled(st model.State) bool {
 }
 
 func normalizeNS(in []string) []string {
-	if len(in) == 0 {
-		return []string{"1.1.1.1:53", "8.8.8.8:53"}
-	}
 	var out []string
 	for _, item := range in {
 		item = strings.TrimSpace(item)
@@ -105,7 +102,9 @@ func normalizeNS(in []string) []string {
 		out = append(out, net.JoinHostPort(item, "53"))
 	}
 	if len(out) == 0 {
-		return []string{"1.1.1.1:53", "8.8.8.8:53"}
+		for _, item := range model.DefaultSettings().Nameservers {
+			out = append(out, net.JoinHostPort(item, "53"))
+		}
 	}
 	return out
 }

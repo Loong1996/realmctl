@@ -8,17 +8,27 @@ import (
 	"time"
 )
 
+// queryTimeout bounds one nameserver. A dead server must not spend the time
+// that belongs to the next one.
+var queryTimeout = 4 * time.Second
+
 func Lookup(ctx context.Context, host string, servers []string) ([]string, error) {
 	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
 	if net.ParseIP(host) != nil {
 		return []string{host}, nil
 	}
 	if len(servers) == 0 {
-		return lookupResolver(ctx, host, nil)
+		return lookupWithin(ctx, host, nil)
 	}
 	var last error
 	for _, server := range servers {
-		ips, err := lookupResolver(ctx, host, &server)
+		if ctx.Err() != nil {
+			if last == nil {
+				last = ctx.Err()
+			}
+			break
+		}
+		ips, err := lookupWithin(ctx, host, &server)
 		if err == nil && len(ips) > 0 {
 			return ips, nil
 		}
@@ -30,6 +40,12 @@ func Lookup(ctx context.Context, host string, servers []string) ([]string, error
 		last = fmt.Errorf("没有地址")
 	}
 	return nil, last
+}
+
+func lookupWithin(ctx context.Context, host string, server *string) ([]string, error) {
+	cctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	return lookupResolver(cctx, host, server)
 }
 
 func lookupResolver(ctx context.Context, host string, server *string) ([]string, error) {

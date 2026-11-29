@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -70,7 +71,7 @@ func DefaultSettings() Settings {
 		APIListen:      "0.0.0.0:8686",
 		LogLevel:       "warn",
 		DNSIntervalSec: 60,
-		Nameservers:    []string{"1.1.1.1", "8.8.8.8"},
+		Nameservers:    []string{"119.29.29.29", "223.5.5.5"},
 		Firewall:       "auto",
 		TCPTimeout:     300,
 		UDPTimeout:     60,
@@ -133,7 +134,7 @@ func Normalize(st *State) {
 	if st.Settings.DNSIntervalSec == 0 {
 		st.Settings.DNSIntervalSec = def.DNSIntervalSec
 	}
-	if len(st.Settings.Nameservers) == 0 {
+	if len(st.Settings.Nameservers) == 0 || legacyPublicDNS(st.Settings.Nameservers) {
 		st.Settings.Nameservers = append([]string(nil), def.Nameservers...)
 	}
 	if st.Settings.Firewall == "" {
@@ -159,6 +160,23 @@ func Normalize(st *State) {
 			st.Allows[i].Resolved = []string{}
 		}
 	}
+}
+
+// legacyPublicDNS is the old built-in list. It is replaced so an existing
+// install picks up the new default without a manual dns set.
+func legacyPublicDNS(in []string) bool {
+	if len(in) != 2 {
+		return false
+	}
+	return dnsHost(in[0]) == "1.1.1.1" && dnsHost(in[1]) == "8.8.8.8"
+}
+
+func dnsHost(s string) string {
+	s = strings.TrimSpace(s)
+	if host, _, ok := strings.Cut(s, ":"); ok && host != "" {
+		return host
+	}
+	return s
 }
 
 func Clone(st State) State {
