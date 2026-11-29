@@ -23,6 +23,8 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	}
 	if err == io.EOF {
 		p.render(true)
+	} else if err != nil && p.got > 0 && p.out != nil {
+		fmt.Fprintln(p.out)
 	}
 	return n, err
 }

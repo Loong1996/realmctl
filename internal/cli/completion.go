@@ -70,7 +70,7 @@ _realmctl() {
   esac
 
   if [ "${cur#-}" != "$cur" ]; then
-    _realmctl_words "--json --data --help -h" "$cur"
+    _realmctl_words "--json --data --help -h --version -v" "$cur"
     return
   fi
 
@@ -80,7 +80,7 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync token password rule allow dns realm service update completion help" "$cur"
+    _realmctl_words "serve panel status sync token password rule allow dns realm service update completion version help" "$cur"
     return
   fi
 
@@ -125,7 +125,7 @@ _realmctl() {
     completion)
       _realmctl_words "bash install" "$cur"
       ;;
-    update|token|password|help)
+    update|token|password|help|version|--version|-v)
       ;;
   esac
 }

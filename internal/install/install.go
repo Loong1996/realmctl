@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,27 +61,11 @@ func DownloadRealm(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	url := "https://github.com/zhboner/realm/releases/download/" + RealmVersion + "/" + name
-	fmt.Fprintln(os.Stderr, "正在连接 GitHub，下载 realm…")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	rawURL := "https://github.com/zhboner/realm/releases/download/" + RealmVersion + "/" + name
+	payload, err := fetchChecked(ctx, rawURL, "realm", maxArchive, func(buf []byte) error {
+		return checkDigest(name, buf)
+	})
 	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "realmctl")
-	res, err := githubClient().Do(req)
-	if err != nil {
-		return "", fmt.Errorf("下载 realm：%w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return "", fmt.Errorf("下载 realm 失败：%s", res.Status)
-	}
-	body := &progressReader{r: res.Body, total: res.ContentLength, label: "realm", out: os.Stderr}
-	payload, err := readLimited(body, maxArchive)
-	if err != nil {
-		return "", err
-	}
-	if err := checkDigest(name, payload); err != nil {
 		return "", err
 	}
 	dest := filepath.Join(dir, "realm")

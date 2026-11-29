@@ -12,7 +12,9 @@
 <div id="app"></div>
 <script>
 const app = document.getElementById("app");
+const buildVersion = "__REALMCTL_VERSION__";
 let token = localStorage.getItem("realmctl.token") || "";
+document.title = "realmctl " + buildVersion;
 
 function applyTheme(mode) {
   const choice = mode || localStorage.getItem("realmctl.theme") || "system";
@@ -114,10 +116,11 @@ function themeSwitch() {
   }, [name])));
 }
 
-function frame(statusText, off) {
+function frame(statusText, off, ver) {
   const links = [["/", "总览"], ["/rules", "转发"], ["/allow", "白名单"], ["/log", "记录"], ["/settings", "设置"]];
   return h("aside", { class: "side" }, [
     h("a", { class: "word", href: "#/" }, ["realmctl"]),
+    h("p", { class: "ver" }, [ver || buildVersion]),
     h("nav", {}, links.map(([href, name]) => h("a", { href: "#" + href, class: route() === href ? "on" : "" }, [name]))),
     h("div", { class: "side-foot" }, [
       h("p", { class: off ? "run off" : "run" }, [statusText]),
@@ -164,6 +167,7 @@ function loginView() {
     }
   }}, [
     h("h1", {}, ["realmctl"]),
+    h("p", { class: "ver" }, [buildVersion]),
     h("p", { class: "lead" }, ["这台机器上的端口转发。这次的密码印在启动面板的终端里。关掉面板后密码失效。"]),
     field("密码", input),
     err,
@@ -182,6 +186,7 @@ async function show() {
   else if (page === "/log") body = await logView();
   else if (page === "/settings") body = await settingsView();
   else body = overviewView(overview);
+  document.title = "realmctl " + ((overview && overview.version) || buildVersion);
   app.replaceChildren(shell(overview, body));
 }
 
@@ -189,7 +194,7 @@ function shell(overview, body) {
   const warns = h("div", {});
   (overview.warnings || []).forEach((w) => warns.append(h("p", { class: "warn" }, [w])));
   return h("div", { class: "app" }, [
-    frame(overview.realm_running ? "realm 在转发" : "realm 没在转发", !overview.realm_running),
+    frame(overview.realm_running ? "realm 在转发" : "realm 没在转发", !overview.realm_running, (overview && overview.version) || buildVersion),
     h("div", { class: "workspace" }, [warns, body])
   ]);
 }

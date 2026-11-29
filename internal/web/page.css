@@ -50,6 +50,8 @@ body {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.9);
 }
 .word { font-weight: 600; letter-spacing: var(--tracking-display); text-decoration: none; padding-inline: var(--space-xs); }
+.ver { margin: 0; color: var(--color-muted); font-size: var(--text-sm); font-weight: 400; padding-inline: var(--space-xs); }
+.login .ver { padding-inline: 0; }
 .side nav { display: grid; gap: var(--space-3xs); }
 .side nav a {
   color: var(--color-ink);

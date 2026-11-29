@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"realmctl/internal/version"
 )
 
 func TestPanelPassword(t *testing.T) {
@@ -26,5 +28,23 @@ func TestPanelPassword(t *testing.T) {
 	}
 	if res.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" {
 		t.Fatal(res.Header().Get("Content-Security-Policy"))
+	}
+}
+
+func TestPanelShowsVersion(t *testing.T) {
+	old := version.Version
+	version.Version = "v1.2.3"
+	t.Cleanup(func() { version.Version = old })
+	res := httptest.NewRecorder()
+	handler("secret-pass", nil).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/", nil))
+	if res.Code != http.StatusOK {
+		t.Fatal(res.Code)
+	}
+	body := res.Body.String()
+	if !strings.Contains(body, `const buildVersion = "v1.2.3";`) {
+		t.Fatal("page missing version")
+	}
+	if !strings.Contains(body, `class: "ver"`) {
+		t.Fatal("page missing version line")
 	}
 }

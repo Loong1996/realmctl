@@ -48,7 +48,7 @@ func UpdateSelf(ctx context.Context, exe string) (UpdateResult, error) {
 		return UpdateResult{}, err
 	}
 	fmt.Fprintln(os.Stderr, "正在查询最新版本…")
-	sums, version, err := fetchSums(ctx)
+	sums, version, err := fetchSums(ctx, name)
 	if err != nil {
 		return UpdateResult{}, err
 	}
@@ -66,14 +66,15 @@ func UpdateSelf(ctx context.Context, exe string) (UpdateResult, error) {
 		return out, nil
 	}
 	assetURL := releaseURL(version, name)
-	fmt.Fprintf(os.Stderr, "正在下载 %s…\n", name)
-	payload, err := fetchLimited(ctx, assetURL, "realmctl", maxSelf)
+	payload, err := fetchChecked(ctx, assetURL, "realmctl", maxSelf, func(buf []byte) error {
+		got := sha256.Sum256(buf)
+		if hex.EncodeToString(got[:]) != want {
+			return fmt.Errorf("realmctl 包校验失败")
+		}
+		return nil
+	})
 	if err != nil {
 		return UpdateResult{}, err
-	}
-	got := sha256.Sum256(payload)
-	if hex.EncodeToString(got[:]) != want {
-		return UpdateResult{}, fmt.Errorf("realmctl 包校验失败")
 	}
 	if err := replaceFile(exe, payload); err != nil {
 		return UpdateResult{}, err
@@ -89,24 +90,86 @@ func releaseURL(version, name string) string {
 	return base + "download/" + version + "/" + name
 }
 
-func fetchSums(ctx context.Context) (string, string, error) {
-	raw, version, err := fetchVersioned(ctx, releaseURL("", "SHA256SUMS"), "校验文件", 1<<20)
+func fetchSums(ctx context.Context, asset string) (string, string, error) {
+	raw, version, err := fetchFirst(ctx, releaseCandidates(releaseURL("", "SHA256SUMS"), false), "校验文件", 1<<20, func(buf []byte) error {
+		_, err := sumOf(string(buf), asset)
+		return err
+	})
 	if err != nil {
 		return "", "", fmt.Errorf("下载校验文件：%w", err)
 	}
 	return string(raw), version, nil
 }
 
-func fetchLimited(ctx context.Context, rawURL, label string, limit int64) ([]byte, error) {
-	body, _, err := fetchVersioned(ctx, rawURL, label, limit)
-	if err != nil {
-		return nil, fmt.Errorf("下载 %s：%w", label, err)
+func fetchChecked(ctx context.Context, rawURL, label string, limit int64, check func([]byte) error) ([]byte, error) {
+	buf, _, err := fetchFirst(ctx, releaseCandidates(rawURL, true), label, limit, check)
+	return buf, err
+}
+
+func fetchFirst(ctx context.Context, urls []string, label string, limit int64, check func([]byte) error) ([]byte, string, error) {
+	var last error
+	for i, u := range urls {
+		fmt.Fprintf(os.Stderr, "正在下载 %s（%s）…\n", label, mirrorHost(u))
+		buf, version, err := fetchVersioned(ctx, u, label, limit)
+		if err == nil && check != nil {
+			err = check(buf)
+		}
+		if err == nil {
+			return buf, version, nil
+		}
+		last = err
+		if i+1 < len(urls) {
+			fmt.Fprintf(os.Stderr, "%s，换下一个\n", err)
+		}
 	}
-	return body, nil
+	if last == nil {
+		last = fmt.Errorf("没有地址")
+	}
+	return nil, "", last
+}
+
+func releaseCandidates(raw string, mirrorsFirst bool) []string {
+	mode := strings.TrimSpace(os.Getenv("REALMCTL_MIRROR"))
+	switch mode {
+	case "direct", "off", "github":
+		return []string{raw}
+	}
+	var prefixes []string
+	if mode == "" || mode == "auto" {
+		prefixes = []string{
+			"https://gh-proxy.com/",
+			"https://ghfast.top/",
+			"https://api.gitproxy.dev/",
+		}
+	} else {
+		prefix := mode
+		if !strings.HasSuffix(prefix, "/") {
+			prefix += "/"
+		}
+		prefixes = []string{prefix}
+	}
+	mirrored := make([]string, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		mirrored = append(mirrored, prefix+raw)
+	}
+	if mirrorsFirst {
+		return append(mirrored, raw)
+	}
+	return append([]string{raw}, mirrored...)
+}
+
+func mirrorHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	if u.Host == "github.com" || u.Host == "www.github.com" {
+		return "GitHub"
+	}
+	return u.Host
 }
 
 func fetchVersioned(ctx context.Context, rawURL, label string, limit int64) ([]byte, string, error) {
-	fmt.Fprintln(os.Stderr, "正在连接 GitHub…")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", err
@@ -134,7 +197,8 @@ func fetchVersioned(ctx context.Context, rawURL, label string, limit int64) ([]b
 	if version == "" && res.Request != nil && res.Request.URL != nil {
 		version = versionFromURL(res.Request.URL)
 	}
-	body := &progressReader{r: res.Body, total: res.ContentLength, label: label, out: os.Stderr}
+	src := &idleBody{rc: res.Body, idle: 30 * time.Second}
+	body := &progressReader{r: src, total: res.ContentLength, label: label, out: os.Stderr}
 	buf, err := readLimited(body, limit)
 	if err != nil {
 		return nil, "", err
@@ -223,8 +287,36 @@ func githubClient() *http.Client {
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
 			TLSHandshakeTimeout:   20 * time.Second,
-			ResponseHeaderTimeout: 60 * time.Second,
+			ResponseHeaderTimeout: 25 * time.Second,
 			ExpectContinueTimeout: time.Second,
 		},
+	}
+}
+
+// idleBody fails a read that receives nothing for idle, and closes the body so the blocked read can finish.
+type idleBody struct {
+	rc   io.ReadCloser
+	idle time.Duration
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	type result struct {
+		n   int
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		n, err := b.rc.Read(p)
+		ch <- result{n, err}
+	}()
+	timer := time.NewTimer(b.idle)
+	select {
+	case res := <-ch:
+		timer.Stop()
+		return res.n, res.err
+	case <-timer.C:
+		b.rc.Close()
+		<-ch
+		return 0, fmt.Errorf("下载停住了")
 	}
 }

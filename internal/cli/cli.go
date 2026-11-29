@@ -25,13 +25,18 @@ import (
 	"realmctl/internal/panel"
 	"realmctl/internal/paths"
 	"realmctl/internal/store"
+	"realmctl/internal/version"
 )
 
 func Run(args []string) int {
 	dataFlag, jsonOut, rest := extractGlobal(args)
 	if len(rest) == 0 {
-		fmt.Fprint(os.Stderr, usage)
+		fmt.Fprint(os.Stderr, usageText())
 		return 2
+	}
+	if len(rest) == 1 && isVersionArg(rest[0]) {
+		fmt.Println(version.Current())
+		return 0
 	}
 	dataDir, err := paths.ResolveDataDir(dataFlag)
 	if err != nil {
@@ -54,7 +59,13 @@ type app struct {
 func (a *app) run(args []string) error {
 	switch args[0] {
 	case "help", "-h", "--help":
-		fmt.Fprint(os.Stdout, usage)
+		fmt.Fprint(os.Stdout, usageText())
+		return nil
+	case "version", "--version", "-v":
+		if len(args) != 1 {
+			return fmt.Errorf("用法：realmctl version")
+		}
+		fmt.Println(version.Current())
 		return nil
 	case "serve":
 		return a.serve(args[1:])
@@ -81,7 +92,7 @@ func (a *app) run(args []string) error {
 	case "completion":
 		return a.completion(args[1:])
 	default:
-		return fmt.Errorf("没有这个命令。\n%s", usage)
+		return fmt.Errorf("没有这个命令。\n%s", usageText())
 	}
 }
 
@@ -124,7 +135,14 @@ func (a *app) status() error {
 			return err
 		}
 		if a.json {
+			if v, _ := out["version"].(string); v == "" {
+				out["version"] = version.Current()
+			}
 			return printJSON(out)
+		}
+		fmt.Printf("版本 %s\n", version.Current())
+		if remote, _ := out["version"].(string); remote != "" && remote != version.Current() {
+			fmt.Printf("正在跑的服务是 %s\n", remote)
 		}
 		fmt.Printf("面板 http://%s\n", out["listen"])
 		fmt.Printf("数据 %s\n", out["data_dir"])
@@ -155,6 +173,7 @@ func (a *app) status() error {
 	if a.json {
 		return printJSON(st)
 	}
+	fmt.Printf("版本 %s\n", version.Current())
 	fmt.Println("守护进程没在跑")
 	fmt.Printf("转发 %d 条，白名单 %d 条\n", len(st.Rules), len(st.Allows))
 	fmt.Printf("数据 %s\n", a.dataDir)
@@ -855,13 +874,23 @@ func extractGlobal(args []string) (data string, jsonOut bool, rest []string) {
 	return data, jsonOut, rest
 }
 
+func isVersionArg(s string) bool {
+	return s == "version" || s == "--version" || s == "-v"
+}
+
+func usageText() string {
+	return fmt.Sprintf("realmctl %s\n%s", version.Current(), usage)
+}
+
 const usage = `用法
+  realmctl version
+      看当前这个程序的版本。--version 一样。
   realmctl serve
       一直跑转发、域名解析和防火墙。不打开网页。
   realmctl panel [--listen 0.0.0.0:8686]
       手动打开面板。终端打印这次的地址和随机密码。Ctrl+C 关掉，密码同时失效。
   realmctl status
-      看转发服务是否在跑、realm 是否在转发。
+      看版本、转发服务是否在跑、realm 是否在转发。程序文件和服务里的版本不一样时，两行都打出来。
   realmctl sync
       立刻重新解析来源域名，并按当前规则重写 realm 和防火墙。
   realmctl rule list

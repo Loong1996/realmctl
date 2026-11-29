@@ -22,6 +22,7 @@ import (
 
 	"realmctl/internal/daemon"
 	"realmctl/internal/model"
+	"realmctl/internal/version"
 	"realmctl/internal/web"
 )
 
@@ -157,7 +158,13 @@ func setFrame(h http.Header) {
 }
 
 func writeFile(w http.ResponseWriter, r *http.Request, name, contentType string) {
-	body, err := web.File(name)
+	var body []byte
+	var err error
+	if name == "index.html" {
+		body, err = web.IndexHTML(version.Current())
+	} else {
+		body, err = web.File(name)
+	}
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -22,7 +22,7 @@ func TestWantRestart(t *testing.T) {
 }
 
 func TestBashCompletionCoversCommands(t *testing.T) {
-	for _, word := range []string{"update", "completion", "dns", "rule", "allow", "service", "realm"} {
+	for _, word := range []string{"update", "completion", "dns", "rule", "allow", "service", "realm", "version"} {
 		if !strings.Contains(bashCompletion, word) {
 			t.Fatalf("completion missing %s", word)
 		}

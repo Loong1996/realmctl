@@ -16,6 +16,7 @@ import (
 	"realmctl/internal/model"
 	"realmctl/internal/ops"
 	"realmctl/internal/render"
+	"realmctl/internal/version"
 	"realmctl/internal/web"
 )
 
@@ -114,6 +115,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hostname":         host,
+		"version":          version.Current(),
 		"listen":           st.Settings.APIListen,
 		"data_dir":         s.Engine.DataDir,
 		"realm_bin":        status.RealmBin,
@@ -276,7 +278,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	body, err := web.File("index.html")
+	body, err := web.IndexHTML(version.Current())
 	if err != nil {
 		http.Error(w, "面板文件缺失", http.StatusInternalServerError)
 		return

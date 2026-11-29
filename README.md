@@ -34,6 +34,8 @@ REALMCTL_VERSION=v0.1.0 REALMCTL_HOME=$HOME/realmctl \
   curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh | sh
 ```
 
+校验文件优先从 GitHub 下载。安装包默认先走 `gh-proxy.com`、`ghfast.top`、`api.gitproxy.dev`，用这份 SHA256 核对，对不上就换下一个，最后才直连 GitHub。GitHub 校验文件下不到时，才改从这些镜像取。只要官方源：`REALMCTL_MIRROR=direct`。换一个镜像前缀：`REALMCTL_MIRROR=https://example.com/`。`realm install` 和 `update` 用同一套地址。
+
 这些文件由发版 workflow 编译，安装脚本按文件名直接下载：
 
 - `realmctl-linux-amd64`
@@ -119,6 +121,7 @@ Debian、Ubuntu、CentOS 8 及以后的 Rocky / Alma 走 nftables。更老的、
 ## 命令
 
 ```
+realmctl version
 realmctl serve
 realmctl panel [--listen 0.0.0.0:8686]
 realmctl status
@@ -139,6 +142,8 @@ realmctl realm install
 realmctl service install
 ```
 
+`version` 打印当前这个程序的版本。`status` 也会带上。面板侧栏和登录页同样显示。程序文件和服务里的版本不一样时，`status` 把两行都打出来。
+
 `dns set` 换成这台机器能问到的 DNS。来源域名和 realm 的下一跳域名都用这份名单。默认是腾讯 `119.29.29.29` 和阿里 `223.5.5.5`。面板的「设置」里也能改。
 
 `update` 下载最新的 realmctl 并换掉当前这个程序。`data/` 不动。已经装了 systemd 服务时，会询问是否马上重启，直接回车就是重启。没装服务时，前台的 `serve` 要自己重新开。
@@ -154,7 +159,10 @@ realmctl service install
 ## 自己编译
 
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o realmctl ./cmd/realmctl
+ver=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+  -ldflags "-X realmctl/internal/version.Version=${ver}" \
+  -o realmctl ./cmd/realmctl
 ```
 
 arm64 把 `GOARCH` 换成 `arm64`。也可以用 `make linux-amd64`、`make linux-arm64`、`make linux-armv7`。

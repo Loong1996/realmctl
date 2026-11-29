@@ -32,41 +32,132 @@ else
   base="https://github.com/${repo}/releases/download/${version}"
 fi
 
+# auto: try China mirrors first for the binary, then GitHub.
+# REALMCTL_MIRROR=direct uses GitHub only.
+# REALMCTL_MIRROR=https://example.com/ uses that prefix, then GitHub.
+mirror_mode=${REALMCTL_MIRROR:-auto}
+mirror1=
+mirror2=
+mirror3=
+case "$mirror_mode" in
+  direct|off|github) ;;
+  auto|"")
+    mirror1="https://gh-proxy.com/"
+    mirror2="https://ghfast.top/"
+    mirror3="https://api.gitproxy.dev/"
+    ;;
+  *)
+    mirror1=$mirror_mode
+    case "$mirror1" in
+      */) ;;
+      *) mirror1="${mirror1}/" ;;
+    esac
+    ;;
+esac
+
 say() {
   printf '%s\n' "$*"
 }
 
-fetch() {
+host_of() {
+  rest=${1#*://}
+  printf '%s\n' "${rest%%/*}"
+}
+
+fetch_one() {
   url=$1
   out=$2
-  say "$3"
+  mode=$3
   if command -v curl >/dev/null 2>&1; then
-    curl -fL --connect-timeout 20 --retry 3 --retry-delay 2 --progress-bar -o "$out" "$url"
+    if [ "$mode" = "quick" ]; then
+      curl -fL --connect-timeout 8 --max-time 25 --progress-bar -o "$out" "$url"
+    else
+      curl -fL --connect-timeout 8 --speed-limit 8192 --speed-time 30 --progress-bar -o "$out" "$url"
+    fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -O "$out" "$url"
+    wget -O "$out" --timeout=30 --tries=1 "$url"
   else
     echo "需要 curl 或 wget" >&2
     exit 1
   fi
 }
 
+try_one() {
+  url=$1
+  out=$2
+  mode=$3
+  host=$(host_of "$url")
+  case "$host" in
+    github.com|www.github.com) host="GitHub" ;;
+  esac
+  say "正在从 ${host} 下载…"
+  if fetch_one "$url" "$out" "$mode"; then
+    return 0
+  fi
+  echo "${host} 没下完" >&2
+  rm -f "$out"
+  return 1
+}
+
+try_mirrors() {
+  official=$1
+  out=$2
+  mode=$3
+  if [ -n "$mirror1" ] && try_one "${mirror1}${official}" "$out" "$mode"; then
+    return 0
+  fi
+  if [ -n "$mirror2" ] && try_one "${mirror2}${official}" "$out" "$mode"; then
+    return 0
+  fi
+  if [ -n "$mirror3" ] && try_one "${mirror3}${official}" "$out" "$mode"; then
+    return 0
+  fi
+  return 1
+}
+
+verify_asset() {
+  line=$(grep "  ${asset}$" "${tmp}/SHA256SUMS") || return 1
+  printf '%s\n' "$line" | (cd "$tmp" && sha256sum -c -)
+}
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-fetch "${base}/${asset}" "${tmp}/${asset}" "正在下载 ${asset}…"
-fetch "${base}/SHA256SUMS" "${tmp}/SHA256SUMS" "正在下载 SHA256SUMS…"
+official_sums="${base}/SHA256SUMS"
+official_bin="${base}/${asset}"
+
+if ! try_one "$official_sums" "${tmp}/SHA256SUMS" quick \
+  && ! try_mirrors "$official_sums" "${tmp}/SHA256SUMS" quick; then
+  echo "校验文件没下载下来" >&2
+  exit 1
+fi
+if ! grep -q "  ${asset}$" "${tmp}/SHA256SUMS"; then
+  echo "校验文件里没有 ${asset}" >&2
+  exit 1
+fi
 
 if ! command -v sha256sum >/dev/null 2>&1; then
   echo "需要 sha256sum 来核对安装包" >&2
   exit 1
 fi
 
-say "正在核对 ${asset}…"
-line=$(grep "  ${asset}$" "${tmp}/SHA256SUMS") || {
-  echo "校验文件里没有 ${asset}" >&2
+got_bin=0
+if [ -n "$mirror1" ] && try_one "${mirror1}${official_bin}" "${tmp}/${asset}" big && verify_asset; then
+  got_bin=1
+fi
+if [ "$got_bin" -eq 0 ] && [ -n "$mirror2" ] && try_one "${mirror2}${official_bin}" "${tmp}/${asset}" big && verify_asset; then
+  got_bin=1
+fi
+if [ "$got_bin" -eq 0 ] && [ -n "$mirror3" ] && try_one "${mirror3}${official_bin}" "${tmp}/${asset}" big && verify_asset; then
+  got_bin=1
+fi
+if [ "$got_bin" -eq 0 ] && try_one "$official_bin" "${tmp}/${asset}" big && verify_asset; then
+  got_bin=1
+fi
+if [ "$got_bin" -eq 0 ]; then
+  echo "${asset} 下载或校验失败" >&2
   exit 1
-}
-printf '%s\n' "$line" | (cd "$tmp" && sha256sum -c -)
+fi
 
 mkdir -p "$dest"
 say "正在写入 ${dest}/realmctl…"

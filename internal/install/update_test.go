@@ -1,11 +1,13 @@
 package install
 
 import (
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSelfAsset(t *testing.T) {
@@ -80,6 +82,48 @@ func TestReplaceFile(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Fatal(left)
+	}
+}
+
+func TestReleaseCandidates(t *testing.T) {
+	raw := "https://github.com/Loong1996/realmctl/releases/download/v0.1.4/realmctl-linux-amd64"
+	t.Setenv("REALMCTL_MIRROR", "direct")
+	got := releaseCandidates(raw, true)
+	if len(got) != 1 || got[0] != raw {
+		t.Fatal(got)
+	}
+	t.Setenv("REALMCTL_MIRROR", "auto")
+	got = releaseCandidates(raw, true)
+	if len(got) != 4 || got[len(got)-1] != raw || !strings.HasPrefix(got[0], "https://gh-proxy.com/") {
+		t.Fatal(got)
+	}
+	got = releaseCandidates(raw, false)
+	if got[0] != raw || !strings.HasPrefix(got[1], "https://gh-proxy.com/") {
+		t.Fatal(got)
+	}
+	t.Setenv("REALMCTL_MIRROR", "https://example.com")
+	got = releaseCandidates(raw, true)
+	if len(got) != 2 || got[0] != "https://example.com/"+raw {
+		t.Fatal(got)
+	}
+}
+
+func TestIdleBodyStopsWhenSilent(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	body := &idleBody{rc: pr, idle: 50 * time.Millisecond}
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := body.Read(make([]byte, 8))
+		errCh <- err
+	}()
+	select {
+	case err := <-errCh:
+		if err == nil || !strings.Contains(err.Error(), "下载停住了") {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("read stayed blocked")
 	}
 }
 
