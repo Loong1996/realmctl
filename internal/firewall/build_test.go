@@ -131,6 +131,55 @@ func TestIPv4WildcardDoesNotFilterIPv6(t *testing.T) {
 	}
 }
 
+func TestAllZeroCIDRAcceptsThenDrops(t *testing.T) {
+	v4 := model.NewState()
+	v4.Allows = []model.Allow{{Kind: "cidr", Value: "0.0.0.0/0", Enabled: true}}
+	v4.Rules = []model.Rule{{Enabled: true, ListenAddr: "0.0.0.0", ListenPort: 443, TCP: true}}
+	plan4 := Build(v4)
+	if len(plan4.V4) != 1 || plan4.V4[0] != "0.0.0.0/0" || len(plan4.V6) != 0 {
+		t.Fatalf("sources v4=%v v6=%v", plan4.V4, plan4.V6)
+	}
+	script4 := plan4.NFT()
+	accept4 := "meta nfproto ipv4 tcp dport { 443 } ip saddr @src4 accept"
+	drop4 := "meta nfproto ipv4 tcp dport { 443 } drop"
+	if !strings.Contains(script4, "elements = { 0.0.0.0/0 }") {
+		t.Fatalf("missing 0.0.0.0/0 in the source set:\n%s", script4)
+	}
+	if ai, di := strings.Index(script4, accept4), strings.Index(script4, drop4); ai < 0 || di < 0 || ai > di {
+		t.Fatalf("IPv4 accept must precede drop:\n%s", script4)
+	}
+	if strings.Contains(script4, "ip6 saddr") || strings.Contains(script4, "nfproto ipv6") {
+		t.Fatalf("IPv4-only allow leaked into IPv6:\n%s", script4)
+	}
+	lines4 := ruleLines(plan4, false, plan4.V4, "realmctl4", false)
+	text4 := strings.Join(lines4, "\n")
+	if ai, di := strings.Index(text4, "-s 0.0.0.0/0 --dport 443 -j ACCEPT"), strings.Index(text4, "--dport 443 -j DROP"); ai < 0 || di < 0 || ai > di {
+		t.Fatalf("iptables accept must precede drop:\n%s", text4)
+	}
+
+	v6 := model.NewState()
+	v6.Allows = []model.Allow{{Kind: "cidr", Value: "::/0", Enabled: true}}
+	v6.Rules = []model.Rule{{Enabled: true, ListenAddr: "::", ListenPort: 443, TCP: true}}
+	plan6 := Build(v6)
+	if len(plan6.V6) != 1 || plan6.V6[0] != "::/0" || len(plan6.V4) != 0 {
+		t.Fatalf("sources v4=%v v6=%v", plan6.V4, plan6.V6)
+	}
+	script6 := plan6.NFT()
+	accept6 := "meta nfproto ipv6 tcp dport { 443 } ip6 saddr @src6 accept"
+	drop6 := "meta nfproto ipv6 tcp dport { 443 } drop"
+	if !strings.Contains(script6, "elements = { ::/0 }") {
+		t.Fatalf("missing ::/0 in the source set:\n%s", script6)
+	}
+	if ai, di := strings.Index(script6, accept6), strings.Index(script6, drop6); ai < 0 || di < 0 || ai > di {
+		t.Fatalf("IPv6 accept must precede drop:\n%s", script6)
+	}
+	lines6 := ruleLines(plan6, false, plan6.V6, "realmctl6", true)
+	text6 := strings.Join(lines6, "\n")
+	if ai, di := strings.Index(text6, "-s ::/0 --dport 443 -j ACCEPT"), strings.Index(text6, "--dport 443 -j DROP"); ai < 0 || di < 0 || ai > di {
+		t.Fatalf("ip6tables accept must precede drop:\n%s", text6)
+	}
+}
+
 func TestIdleClears(t *testing.T) {
 	plan := Build(model.NewState())
 	if !plan.Idle {

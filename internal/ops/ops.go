@@ -351,10 +351,6 @@ func cleanCIDR(raw string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("不是网段")
 	}
-	ones, _ := netw.Mask.Size()
-	if ones == 0 {
-		return "", fmt.Errorf("网段太大")
-	}
 	return netw.String(), nil
 }
 

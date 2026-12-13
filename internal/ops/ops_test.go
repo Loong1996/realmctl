@@ -54,7 +54,23 @@ func TestAllowCanonical(t *testing.T) {
 	if st.Allows[1].Value != "home.example.com" {
 		t.Fatal(st.Allows[1].Value)
 	}
-	if _, err := AddAllow(&st, AllowIn{Kind: "cidr", Value: "0.0.0.0/0"}); err == nil {
-		t.Fatal("reject /0")
+	v4, err := AddAllow(&st, AllowIn{Kind: "cidr", Value: "1.2.3.4/0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v4.Value != "0.0.0.0/0" {
+		t.Fatal(v4.Value)
+	}
+	v6, err := AddAllow(&st, AllowIn{Kind: "cidr", Value: "0:0:0:0:0:0:0:0/0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v6.Value != "::/0" {
+		t.Fatal(v6.Value)
+	}
+	for _, bad := range []string{"", "not-a-cidr", "10.0.0.0/33", "gggg::/0"} {
+		if _, err := AddAllow(&st, AllowIn{Kind: "cidr", Value: bad}); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
 	}
 }
