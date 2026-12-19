@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="ocean" x1=".28" y1="0" x2=".62" y2="1">
+      <stop stop-color="#65e5ff"/>
+      <stop offset=".42" stop-color="#0a9bff"/>
+      <stop offset=".83" stop-color="#0058f5"/>
+      <stop offset="1" stop-color="#1243cb"/>
+    </linearGradient>
+    <linearGradient id="shine" x2=".28" y2="1">
+      <stop stop-color="white" stop-opacity=".74"/>
+      <stop offset=".6" stop-color="white" stop-opacity="0"/>
+      <stop offset="1" stop-color="#85f9ff" stop-opacity=".45"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".65" y2="1">
+      <stop stop-color="white"/><stop offset=".34" stop-color="#b6fbff"/>
+      <stop offset=".68" stop-color="#d5fcff" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#8cccff"/>
+    </linearGradient>
+    <path id="tile" d="M50 1.25C72 1.25 83 1.25 91 9C98.75 17 98.75 28 98.75 50S98.75 83 91 91C83 98.75 72 98.75 50 98.75S17 98.75 9 91C1.25 83 1.25 72 1.25 50S1.25 17 9 9C17 1.25 28 1.25 50 1.25Z"/>
+    <clipPath id="mask"><use href="#tile"/></clipPath>
+    <filter id="float" x="-.25" y="-.4" width="1.5" height="2">
+      <feDropShadow dx="0" dy="2.6" stdDeviation="2.5" flood-color="#002b9d" flood-opacity=".52"/>
+    </filter>
+    <g id="route" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-width="7.3">
+      <path d="M33 34.5H77m-11-11.3 11.3 11.3L66 45.8"/>
+      <circle cx="25" cy="34.5" r="7.1"/>
+    </g>
+  </defs>
+  <use href="#tile" fill="url(#ocean)" stroke="#045ad9" stroke-opacity=".5" stroke-width="1.8"/>
+  <g clip-path="url(#mask)">
+    <path d="M-12 83C40 74 51 5 114 1L112 118H-6Z" fill="#5f3eff" opacity=".19"/>
+    <path d="M-4 81C44 45 53 72 116 18V116H0Z" fill="url(#shine)" opacity=".58"/>
+    <path d="M-7 6Q10 42 35 42C65 42 84 32 104 20V-10H-9Z" fill="url(#shine)" opacity=".48"/>
+  </g>
+  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="1.9"/>
+  <use href="#tile" fill="none" stroke="url(#shine)" stroke-width="1.5" transform="translate(3 3) scale(.94)" opacity=".68"/>
+  <g filter="url(#float)">
+    <use href="#route" stroke="white"/>
+    <use href="#route" stroke="#e2fcff" transform="rotate(180 50 50)"/>
+  </g>
+</svg>

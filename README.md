@@ -6,9 +6,13 @@
 来源 → 这台机器（realmctl + realm）→ 下一跳
 ```
 
-每台转发机各放一份。下一跳只是转发目标，不在这里配置。
+每台转发机各放一份。在这台机器上填写下一跳的目标地址和端口，下一跳自己的规则在那台机器上配置。
 
-白名单是防火墙：
+[面板使用说明](#使用面板) · [手机界面](docs/images/panel-mobile.webp) · [深色界面](docs/images/panel-dark.webp) · [操作体验评估与改进记录](docs/panel-review.md)
+
+![realmctl 总览，使用示例数据](docs/images/panel-overview.webp)
+
+默认开启防火墙管理。白名单对这台机器上的所有转发规则生效。
 
 - 来源 IP、网段直接放行。0.0.0.0/0 表示全部 IPv4 来源，::/0 表示全部 IPv6 来源
 - 来源域名按间隔解析，默认 60 秒，解析到的 IP 才放行。解析失败时继续放行上次成功的地址，直到下一次解析成功
@@ -30,8 +34,8 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh 
 指定版本或目录：
 
 ```bash
-REALMCTL_VERSION=v0.1.0 REALMCTL_HOME=$HOME/realmctl \
-  curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh | \
+  REALMCTL_VERSION=v0.1.0 REALMCTL_HOME="$HOME/realmctl" sh
 ```
 
 校验文件优先从 GitHub 下载。安装包默认先走 `gh-proxy.com`、`ghfast.top`、`api.gitproxy.dev`，用这份 SHA256 核对，对不上就换下一个，最后才直连 GitHub。GitHub 校验文件下不到时，才改从这些镜像取。只要官方源：`REALMCTL_MIRROR=direct`。换一个镜像前缀：`REALMCTL_MIRROR=https://example.com/`。`realm install` 和 `update` 用同一套地址。
@@ -90,7 +94,31 @@ sudo ./realmctl panel
 
 终端会打印这次的地址和密码。按 Ctrl+C 后面板端口关闭，这次的密码失效。下次再开又是一个新密码。
 
-要只在本机开面板：`sudo ./realmctl panel --listen 127.0.0.1:8686`。
+## 使用面板
+
+面板随 Go 程序一起编译，脚本、样式、图标和背景均从本机加载。要体验本地修改，请使用[自己编译](#自己编译)生成的程序。安装脚本下载已发版的文件。
+
+面板默认监听 `0.0.0.0:8686`，使用 HTTP。远程管理建议让面板只监听回环地址，通过 [SSH 隧道](https://man.openbsd.org/ssh.1#L)访问。在服务器的程序目录执行下面的命令。
+
+```bash
+sudo ./realmctl panel --listen 127.0.0.1:8686
+```
+
+在自己的电脑上另开终端，把 `user@server` 换成服务器的 SSH 登录地址，建立隧道。
+
+```bash
+ssh -N -L 127.0.0.1:8686:127.0.0.1:8686 user@server
+```
+
+用浏览器打开 `http://127.0.0.1:8686`，输入服务器终端显示的本次密码。面板使用的凭据只保留在当前标签页的会话中。退出登录不会停止转发，也不会关闭面板。用完后在启动面板的终端按 `Ctrl+C`，再关闭隧道。
+
+- **总览** 显示已启用的路径、上次同步时间和最近事件。图中的来源数按去重后的 IP 和网段统计，域名可以解析出多个地址。侧栏数字统计保存的条目，包含已停用的条目。
+- **转发规则** 可按名称、端口、地址或备注搜索。点铅笔编辑，点开关启停，点地址复制。添加和编辑时可以在主机栏粘贴 `主机:端口` 或 `[IPv6]:端口`。
+- **白名单** 支持 IP、网段和来源域名。域名解析失败时可查看上次成功的时间和地址。放行全部来源、移除最后一个有效来源等操作会提示影响。
+- **事件记录** 支持按级别和关键词筛选最近 200 条事件。时间按浏览器所在时区显示。
+- **设置** 可调整 DNS、超时、日志、防火墙和程序路径。面板监听地址下次启动面板时生效。主题和玻璃浓度仅保存在本浏览器。
+
+刷新按钮仅读取数据。**立即同步** 会重新解析来源域名，并尝试应用已保存的配置。改动生效中的转发配置可能重启 realm。**配置预览** 显示按当前配置生成的内容，实际应用结果请结合页面告警和事件记录判断。
 
 ## 串两台
 
@@ -114,7 +142,9 @@ sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 目标IP:目标端口
 
 默认自动选择：有 `nft` 用 nftables，否则用 iptables。有 ipset 时来源地址放进集合。可以在设置里改成 `nft`、`iptables` 或 `off`。
 
-机器上如果开着 firewalld 或 ufw，来源过滤仍由 realmctl 做，同时会把转发端口在 firewalld / ufw 里放开，避免后面再被丢掉。不会清空原来的防火墙规则。
+**升级提示**　如果使用 iptables 和 ipset，升级前请核对已有的 `0.0.0.0/0` 或 `::/0`。旧版可能保存成功却未能写入 ipset。新版修复后，启用的全网段条目将允许该地址族的所有来源访问相应转发端口。详见[兼容性说明](docs/panel-review.md#本次修复的操作问题)。
+
+机器上如果开着 firewalld 或 ufw，来源过滤仍由 realmctl 做，同时会在 firewalld / ufw 中按来源和转发端口添加相应的放行规则，避免后面再被丢掉。不会清空原来的防火墙规则。
 
 Debian、Ubuntu、CentOS 8 及以后的 Rocky / Alma 走 nftables。更老的、只有 iptables 的系统走 iptables。iptables 路径需要同时有 `ip6tables`。
 
@@ -128,11 +158,16 @@ realmctl status
 realmctl sync
 realmctl rule list
 realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443
+realmctl rule enable 规则ID
+realmctl rule disable 规则ID
 realmctl rule rm 规则ID
 realmctl allow list
 realmctl allow add ip 203.0.113.8
 realmctl allow add cidr 203.0.113.0/24
 realmctl allow add domain home.example.com
+realmctl allow enable 来源ID
+realmctl allow disable 来源ID
+realmctl allow rm 来源ID
 realmctl dns
 realmctl dns set 119.29.29.29 223.5.5.5
 realmctl dns interval 60
@@ -143,6 +178,8 @@ realmctl service install
 ```
 
 `version` 打印当前这个程序的版本。`status` 也会带上。面板侧栏和登录页同样显示。程序文件和服务里的版本不一样时，`status` 把两行都打出来。
+
+升级时，旧版的默认 DNS 列表仍会自动迁移。使用本版 `dns set` 或面板设置手动指定的 DNS 将保留。
 
 `dns set` 换成这台机器能问到的 DNS。来源域名和 realm 的下一跳域名都用这份名单。默认是腾讯 `119.29.29.29` 和阿里 `223.5.5.5`。面板的「设置」里也能改。
 

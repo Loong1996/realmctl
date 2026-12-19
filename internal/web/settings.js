@@ -1,0 +1,109 @@
+import { preference } from "./api.js";
+import { icon } from "./icons.js";
+import { h, busy, button, confirmAction, showError, errorLine, themeSwitch } from "./ui.js";
+
+function row(label, control, detail) {
+  return h("label", { class: "setting" },
+    h("span", {}, label, detail && h("span", { class: "hint" }, detail)), control);
+}
+
+function section(symbol, title, ...rows) {
+  return h("section", { class: "settings-section" }, h("h2", {}, icon(symbol, 20), title), h("div", { class: "group" }, rows));
+}
+
+function applyTint(value) {
+  document.documentElement.style.setProperty("--tint", String(value / 100));
+}
+
+function tint() {
+  const stored = preference("tint");
+  return stored && +stored >= 0 && +stored <= 100 ? Number(stored) : 40;
+}
+applyTint(tint());
+
+function appearance() {
+  const slider = h("input", { type: "range", min: 0, max: 100, value: tint(), oninput: () => {
+    applyTint(slider.value);
+    preference("tint", slider.value);
+  } });
+  return section("system", "外观",
+    h("div", { class: "setting theme-setting" }, "界面主题", themeSwitch()),
+    row("玻璃浓度", slider, "仅在本浏览器生效，优先遵循系统辅助功能设置。"));
+}
+
+export function settingsView(ctx) {
+  const { data: cfg, ov } = ctx;
+  const error = errorLine();
+  const revert = button("还原更改", null, () => form.reset(), "link");
+  const form = h("form", { id: "settings", autocomplete: "off" });
+  function text(name, placeholder) {
+    return h("input", { type: "text", name, value: cfg[name], placeholder,
+      autocapitalize: "none", spellcheck: "false", required: name !== "realm_bin" });
+  }
+  function seconds(name, min) {
+    return h("input", { type: "number", name, value: cfg[name], min, max: 86400, required: true, inputmode: "numeric" });
+  }
+  function select(name, items) {
+    return h("select", { name }, items.map(([value, label]) =>
+      h("option", { value, selected: cfg[name] === value }, label)));
+  }
+  const servers = h("input", { type: "text", name: "nameservers", spellcheck: "false", required: true,
+    value: (cfg.nameservers || []).join(" "), placeholder: "119.29.29.29 223.5.5.5" });
+  const fw = select("firewall", [["auto", "自动选择"], ["nft", "nftables"], ["iptables", "iptables"], ["off", "关闭管理"]]);
+  const level = select("log_level", [["warn", "警告"], ["info", "信息"], ["debug", "调试"], ["error", "错误"], ["off", "关闭"]]);
+  form.append(
+    section("network", "网络与防火墙",
+      row("防火墙", fw, "关闭管理将撤掉 realmctl 的过滤规则。"),
+      row("DNS 服务器", servers, "用于来源和下一跳域名，最多 4 个，用空格或逗号分隔。"),
+      row("解析间隔（秒）", seconds("dns_interval_sec", 15), "每 15 至 86400 秒刷新一次来源域名。")),
+    section("server", "realm",
+      row("程序路径", text("realm_bin", "使用程序目录里的 realm"), "留空时使用与 realmctl 同目录的程序。"),
+      row("日志级别", level), row("TCP 超时（秒）", seconds("tcp_timeout", 1)), row("UDP 超时（秒）", seconds("udp_timeout", 1))),
+    section("monitor", "面板",
+      row("监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。只允许本机访问可填 127.0.0.1:8686。")),
+    error, h("div", { class: "settings-actions" }, revert));
+  const controls = [...form.elements].filter(item => item.name);
+  const original = new Map(controls.map(control => [control, control.value]));
+  const changes = () => controls.filter(control => control.value !== original.get(control));
+  ctx.dirty = () => changes().length > 0;
+  function reflect() {
+    const dirty = ctx.dirty();
+    document.getElementById("save").disabled = !dirty;
+    revert.hidden = !dirty;
+    error.textContent = "";
+  }
+  revert.hidden = true;
+  form.addEventListener("input", reflect);
+  form.addEventListener("change", reflect);
+  form.addEventListener("reset", () => queueMicrotask(reflect));
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const submit = document.getElementById("save");
+    if (submit.disabled || !ctx.dirty()) return;
+    const body = {};
+    for (const control of changes()) {
+      const value = control.value.trim();
+      if (control.name === "nameservers") body.nameservers = value.split(/[\s,，]+/).filter(Boolean);
+      else body[control.name] = control.type === "number" ? Number(value) : value;
+    }
+    if (body.firewall === "off" && !await confirmAction("关闭防火墙管理？",
+      "realmctl 将撤掉自己的防火墙规则。来源白名单不再限制连接，请先确认其他访问限制已生效。", "关闭管理")) return;
+    busy(submit, true);
+    form.inert = true;
+    try {
+      await ctx.change("/api/settings", "PUT", body, res =>
+        res.restart_listen ? "设置已保存，新监听地址下次启动面板时生效。" : "设置已保存");
+    } catch (e) {
+      form.inert = false;
+      busy(submit, false);
+      showError(error, e.message);
+    }
+  });
+  const exit = button("退出登录", "logout", ctx.signOut, "secondary");
+  return h("div", { class: "settings" }, form, appearance(),
+    h("div", { class: "about" }, h("div", {},
+      h("strong", {}, ov.hostname || "本机"), h("p", { class: "hint" },
+        "面板 " + buildVersion + "　服务 " + (ov.version || "未知"),
+        ov.realm_pid > 0 && "　PID " + ov.realm_pid)), exit),
+    h("p", { class: "footnote" }, "退出只会清除此标签页的登录信息。要关闭面板，请在启动它的终端按 Ctrl+C。"));
+}

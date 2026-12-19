@@ -239,3 +239,65 @@ func (o *orderRun) Reconcile(spec supervise.RunSpec) supervise.RunStatus {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+func TestWarningsMatchFirewallState(t *testing.T) {
+	st := model.NewState()
+	st.Rules = []model.Rule{{Enabled: true}}
+	status := Status{RealmBinOK: true}
+	warnings := func() string { return strings.Join(Warnings(st, status), "\n") }
+	if got := warnings(); !strings.Contains(got, "拒绝") {
+		t.Fatal(got)
+	}
+	st.Settings.Firewall = "off"
+	if got := warnings(); !strings.Contains(got, "关闭") || strings.Contains(got, "拒绝") {
+		t.Fatal(got)
+	}
+	st.Allows = []model.Allow{
+		{Kind: "domain", Value: "home.example.com", Enabled: true, Resolved: []string{"192.0.2.3"}, ResolveError: "超时"},
+		{Kind: "cidr", Value: "0.0.0.0/0", Enabled: true},
+		{Kind: "cidr", Value: "::/0", Enabled: false},
+	}
+	if got := warnings(); !strings.Contains(got, "超时") || strings.Contains(got, "还在放行") || strings.Contains(got, "所有 IPv4") {
+		t.Fatal(got)
+	}
+	st.Settings.Firewall = "auto"
+	if got := warnings(); !strings.Contains(got, "所有 IPv4") || strings.Contains(got, "所有 IPv6") {
+		t.Fatal(got)
+	}
+	status.FirewallError = "测试错误"
+	if got := warnings(); !strings.Contains(got, status.FirewallError) || strings.Contains(got, "还在放行") || strings.Contains(got, "所有 IPv4") {
+		t.Fatal(got)
+	}
+}
+
+func TestSyncReportsConfigWriteFailureWhileRunning(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "realm"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	eng := New(dir, dir, st, nil, &fakeRun{})
+	eng.Apply = nil
+	if _, err := eng.AddRule(ops.RuleIn{ListenAddr: "0.0.0.0", ListenPort: 443, RemoteHost: "192.0.2.1", RemotePort: 443}); err != nil {
+		t.Fatal(err)
+	}
+	if !eng.Status().RealmRunning {
+		t.Fatal("expected running process")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "realm.toml.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Update(func(s *model.State) error {
+		s.Rules[0].RemotePort++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := eng.Sync(context.Background())
+	if got.RealmRestarted || !eng.Status().RealmRunning || !strings.Contains(got.RealmError, "写入") || !strings.Contains(strings.Join(got.Warnings, " "), "写入") {
+		t.Fatalf("stale config not reported: %+v", got)
+	}
+}

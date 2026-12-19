@@ -189,3 +189,21 @@ func TestIdleClears(t *testing.T) {
 		t.Fatal(plan.IPTablesScript(true))
 	}
 }
+
+func TestLocalPreviewFollowsIPSetAvailability(t *testing.T) {
+	old := look
+	t.Cleanup(func() { look = old })
+	for _, idle := range []bool{false, true} {
+		plan := Plan{Idle: idle, V4: []string{"192.0.2.1"}, Ports: []Port{{Proto: "tcp", Port: 443, Addr: "0.0.0.0"}}}
+		look = func(string) string { return "" }
+		plain := plan.LocalIPTablesScript()
+		if strings.Contains(plain, "ipset") || (!idle && !strings.Contains(plain, "-s 192.0.2.1")) {
+			t.Fatal(plain)
+		}
+		look = func(string) string { return "/usr/sbin/ipset" }
+		withSet := plan.LocalIPTablesScript()
+		if !strings.Contains(withSet, "ipset") {
+			t.Fatal(withSet)
+		}
+	}
+}

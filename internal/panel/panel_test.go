@@ -44,7 +44,12 @@ func TestPanelShowsVersion(t *testing.T) {
 	if !strings.Contains(body, `const buildVersion = "v1.2.3";`) {
 		t.Fatal("page missing version")
 	}
-	if !strings.Contains(body, `class: "ver"`) {
+	if !strings.Contains(body, `src="app.js"`) {
+		t.Fatal("page missing app script")
+	}
+	res = httptest.NewRecorder()
+	handler("secret-pass", nil).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/app.js", nil))
+	if !strings.Contains(res.Body.String(), `class: "ver"`) {
 		t.Fatal("page missing version line")
 	}
 }

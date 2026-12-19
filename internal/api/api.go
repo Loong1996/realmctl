@@ -34,21 +34,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/rules", s.auth(s.listRules))
 	mux.HandleFunc("POST /api/rules", s.auth(s.createRule))
 	mux.HandleFunc("PUT /api/rules/{id}", s.auth(s.updateRule))
+	mux.HandleFunc("PATCH /api/rules/{id}", s.auth(setEnabled(s.Engine.SetRuleEnabled)))
 	mux.HandleFunc("DELETE /api/rules/{id}", s.auth(s.deleteRule))
 	mux.HandleFunc("GET /api/allows", s.auth(s.listAllows))
 	mux.HandleFunc("POST /api/allows", s.auth(s.createAllow))
 	mux.HandleFunc("PUT /api/allows/{id}", s.auth(s.updateAllow))
+	mux.HandleFunc("PATCH /api/allows/{id}", s.auth(setEnabled(s.Engine.SetAllowEnabled)))
 	mux.HandleFunc("DELETE /api/allows/{id}", s.auth(s.deleteAllow))
 	mux.HandleFunc("GET /api/events", s.auth(s.events))
 	mux.HandleFunc("GET /api/settings", s.auth(s.getSettings))
 	mux.HandleFunc("PUT /api/settings", s.auth(s.putSettings))
 	mux.HandleFunc("POST /api/sync", s.auth(s.sync))
 	mux.HandleFunc("GET /api/preview", s.auth(s.preview))
-	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	mux.HandleFunc("GET /page.css", s.asset)
-	mux.HandleFunc("GET /tokens.css", s.asset)
-	mux.HandleFunc("GET /base.css", s.asset)
-	mux.HandleFunc("GET /", s.page)
+	mux.HandleFunc("GET /", web.Serve)
 	return mux
 }
 
@@ -102,6 +100,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			proto = append(proto, "udp")
 		}
 		paths = append(paths, map[string]any{
+			"id":     rule.ID,
 			"name":   rule.Name,
 			"listen": net.JoinHostPort(rule.ListenAddr, strconv.Itoa(rule.ListenPort)),
 			"remote": net.JoinHostPort(rule.RemoteHost, strconv.Itoa(rule.RemotePort)),
@@ -127,6 +126,8 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		"firewall_error":   status.FirewallError,
 		"last_sync":        status.LastSync,
 		"last_resolve":     st.LastResolve,
+		"rule_count":       len(st.Rules),
+		"allow_count":      len(st.Allows),
 		"rule_enabled":     enabled,
 		"source_count":     firewall.SourceCount(st),
 		"domain_count":     domains,
@@ -136,8 +137,28 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Toggle inside the store transaction, using the latest fields rather than a
+// copy of the entire record from an older browser tab.
+func setEnabled[T any](update func(string, bool) (T, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := decode(r, &in); err != nil || in.Enabled == nil {
+			writeErr(w, http.StatusBadRequest, "请指定启用或停用")
+			return
+		}
+		item, err := update(r.PathValue("id"), *in.Enabled)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, item)
+	}
+}
+
 func (s *Server) listRules(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"rules": s.Engine.Store.Snapshot().Rules})
+	writeJSON(w, http.StatusOK, map[string]any{"rules": s.Engine.Store.Snapshot().Rules, "can_patch_enabled": true})
 }
 
 func (s *Server) createRule(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +198,7 @@ func (s *Server) deleteRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listAllows(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"allows": s.Engine.Store.Snapshot().Allows})
+	writeJSON(w, http.StatusOK, map[string]any{"allows": s.Engine.Store.Snapshot().Allows, "can_patch_enabled": true})
 }
 
 func (s *Server) createAllow(w http.ResponseWriter, r *http.Request) {
@@ -269,35 +290,8 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		"backend":  firewall.NormalizeBackend(st.Settings.Firewall),
 		"toml":     render.Toml(st, s.Engine.DataDir+"/realm.log"),
 		"nft":      plan.NFT(),
-		"iptables": plan.IPTablesScript(true),
+		"iptables": plan.LocalIPTablesScript(),
 	})
-}
-
-func (s *Server) page(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	body, err := web.IndexHTML(version.Current())
-	if err != nil {
-		http.Error(w, "面板文件缺失", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(body)
-}
-
-func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(r.URL.Path, "/")
-	body, err := web.File(name)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(body)
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {

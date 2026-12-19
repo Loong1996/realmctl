@@ -207,6 +207,7 @@ func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 			return false, err
 		}
 		st.Settings.Nameservers = servers
+		st.Settings.NameserversSet = true
 	}
 	if in.Firewall != nil {
 		switch *in.Firewall {

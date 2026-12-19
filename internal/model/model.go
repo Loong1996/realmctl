@@ -29,6 +29,7 @@ type Settings struct {
 	LogLevel       string   `json:"log_level"`
 	DNSIntervalSec int      `json:"dns_interval_sec"`
 	Nameservers    []string `json:"nameservers"`
+	NameserversSet bool     `json:"nameservers_set,omitempty"`
 	Firewall       string   `json:"firewall"`
 	TCPTimeout     int      `json:"tcp_timeout"`
 	UDPTimeout     int      `json:"udp_timeout"`
@@ -134,7 +135,7 @@ func Normalize(st *State) {
 	if st.Settings.DNSIntervalSec == 0 {
 		st.Settings.DNSIntervalSec = def.DNSIntervalSec
 	}
-	if len(st.Settings.Nameservers) == 0 || legacyPublicDNS(st.Settings.Nameservers) {
+	if len(st.Settings.Nameservers) == 0 || (!st.Settings.NameserversSet && legacyPublicDNS(st.Settings.Nameservers)) {
 		st.Settings.Nameservers = append([]string(nil), def.Nameservers...)
 	}
 	if st.Settings.Firewall == "" {
@@ -162,21 +163,12 @@ func Normalize(st *State) {
 	}
 }
 
-// legacyPublicDNS is the old built-in list. It is replaced so an existing
-// install picks up the new default without a manual dns set.
+// Only migrate the old defaults. A custom port or an explicit selection through
+// the CLI/panel must survive subsequent snapshots and service restarts.
 func legacyPublicDNS(in []string) bool {
-	if len(in) != 2 {
-		return false
-	}
-	return dnsHost(in[0]) == "1.1.1.1" && dnsHost(in[1]) == "8.8.8.8"
-}
-
-func dnsHost(s string) string {
-	s = strings.TrimSpace(s)
-	if host, _, ok := strings.Cut(s, ":"); ok && host != "" {
-		return host
-	}
-	return s
+	return len(in) == 2 &&
+		strings.TrimSuffix(strings.TrimSpace(in[0]), ":53") == "1.1.1.1" &&
+		strings.TrimSuffix(strings.TrimSpace(in[1]), ":53") == "8.8.8.8"
 }
 
 func Clone(st State) State {

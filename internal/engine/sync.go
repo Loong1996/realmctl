@@ -47,7 +47,7 @@ func (e *Engine) Sync(ctx context.Context) Result {
 				item.ResolveError = msg
 				if prevErr != msg {
 					if len(item.Resolved) > 0 {
-						model.AddEvent(st, "warn", fmt.Sprintf("域名 %s 解析失败：%s。上次的地址还在放行", item.Value, msg))
+						model.AddEvent(st, "warn", fmt.Sprintf("域名 %s 解析失败：%s。保留上次解析的地址", item.Value, msg))
 					} else {
 						model.AddEvent(st, "warn", fmt.Sprintf("域名 %s 解析失败：%s", item.Value, msg))
 					}
@@ -78,27 +78,13 @@ func (e *Engine) Sync(ctx context.Context) Result {
 	desiredSig := shortHash(bin + "\n" + tomlText)
 	prev, _ := os.ReadFile(tomlPath)
 	tomlChanged := string(prev) != tomlText
-	writeOK := true
+	var writeErr error
 	if tomlChanged {
-		if err := writeAtomic(tomlPath, []byte(tomlText), 0o644); err != nil {
-			writeOK = false
-			e.note("error", "写入 realm 配置失败："+err.Error())
-		}
-	}
-	runSig := desiredSig
-	if !writeOK {
-		switch {
-		case e.memo.realmSig != "":
-			runSig = e.memo.realmSig
-		case len(prev) > 0:
-			runSig = shortHash(bin + "\n" + string(prev))
-		default:
-			runSig = ""
-		}
+		writeErr = writeAtomic(tomlPath, []byte(tomlText), 0o644)
 	}
 	plan := firewall.Build(st)
 	_ = os.WriteFile(filepath.Join(e.DataDir, "firewall.nft"), []byte(plan.NFT()), 0o644)
-	_ = os.WriteFile(filepath.Join(e.DataDir, "firewall.iptables"), []byte(plan.IPTablesScript(true)), 0o644)
+	_ = os.WriteFile(filepath.Join(e.DataDir, "firewall.iptables"), []byte(plan.LocalIPTablesScript()), 0o644)
 
 	backend := firewall.NormalizeBackend(st.Settings.Firewall)
 	spec := supervise.RunSpec{
@@ -117,7 +103,7 @@ func (e *Engine) Sync(ctx context.Context) Result {
 			e.memo.plan = firewall.Plan{Idle: true}
 			e.memo.havePlan = true
 		}
-	case !writeOK:
+	case writeErr != nil:
 		if e.memo.realmSig != "" {
 			spec.Want = true
 			spec.Signature = e.memo.realmSig
@@ -141,10 +127,10 @@ func (e *Engine) Sync(ctx context.Context) Result {
 		start := ctx.Err() == nil && firewallReady(fw)
 		if start {
 			spec.Want = true
-			spec.Signature = runSig
+			spec.Signature = desiredSig
 			run = e.reconcile(spec)
 			if run.Error == "" && run.Running {
-				e.memo.realmSig = runSig
+				e.memo.realmSig = desiredSig
 			}
 			if !samePorts(cover, plan) {
 				narrow := e.apply(ctx, plan, backend)
@@ -166,7 +152,11 @@ func (e *Engine) Sync(ctx context.Context) Result {
 			})
 		}
 	}
-	restarted := tomlChanged && writeOK && run.Running && run.Error == ""
+	// A running process can still be using the previous configuration.
+	if writeErr != nil {
+		run.Error = "写入 realm 配置失败：" + writeErr.Error()
+	}
+	restarted := tomlChanged && run.Running && run.Error == ""
 	if run.Error != "" && run.Error != e.memo.realmErr {
 		e.note("error", run.Error)
 	} else if run.Error == "" && e.memo.realmErr != "" && run.Running {
@@ -224,12 +214,23 @@ func Warnings(st model.State, status Status) []string {
 			enabled++
 		}
 	}
-	if enabled > 0 && firewall.SourceCount(st) == 0 {
-		out = append(out, "来源白名单是空的。这些转发端口会拒绝所有新连接。")
+	filtering := st.Settings.Firewall != "off" && status.FirewallError == ""
+	if st.Settings.Firewall == "off" && status.FirewallError == "" {
+		out = append(out, "已关闭 realmctl 防火墙管理，来源白名单不会限制连接。")
+	} else if filtering && enabled > 0 && firewall.SourceCount(st) == 0 {
+		out = append(out, "白名单中没有可用的来源地址。转发端口将拒绝所有外部新连接。")
 	}
 	for _, item := range st.Allows {
+		if filtering && item.Enabled && item.Kind == "cidr" {
+			switch item.Value {
+			case "0.0.0.0/0":
+				out = append(out, "白名单允许所有 IPv4 来源访问转发端口。")
+			case "::/0":
+				out = append(out, "白名单允许所有 IPv6 来源访问转发端口。")
+			}
+		}
 		if item.Enabled && item.Kind == "domain" && item.ResolveError != "" {
-			if len(item.Resolved) > 0 {
+			if filtering && len(item.Resolved) > 0 {
 				out = append(out, fmt.Sprintf("域名 %s 解析失败：%s。上次的地址还在放行", item.Value, item.ResolveError))
 			} else {
 				out = append(out, fmt.Sprintf("域名 %s 解析失败：%s", item.Value, item.ResolveError))
@@ -240,7 +241,7 @@ func Warnings(st model.State, status Status) []string {
 		out = append(out, "防火墙没有改成功："+status.FirewallError)
 	}
 	if status.RealmBinOK && status.RealmError != "" {
-		out = append(out, "realm 没有跑起来："+status.RealmError)
+		out = append(out, "realm 同步异常："+status.RealmError)
 	}
 	if out == nil {
 		return []string{}

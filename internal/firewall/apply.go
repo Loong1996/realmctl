@@ -228,7 +228,7 @@ func loadSet(ctx context.Context, ipset, name, family string, elems []string) er
 	runQuiet(ctx, ipset, "destroy", tmp)
 	var b strings.Builder
 	fmt.Fprintf(&b, "create %s hash:net family %s\n", tmp, family)
-	for _, elem := range elems {
+	for _, elem := range ipsetEntries(elems) {
 		fmt.Fprintf(&b, "add %s %s\n", tmp, elem)
 	}
 	// -exist: 1.2.3.4 and 1.2.3.4/32 are the same element to ipset.

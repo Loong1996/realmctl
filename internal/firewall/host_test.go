@@ -329,3 +329,32 @@ func TestIPSetSwapKeepsLiveSetFull(t *testing.T) {
 		t.Fatalf("calls:\n%s", strings.Join(f.calls, "\n"))
 	}
 }
+
+func TestIPSetAcceptsZeroPrefixInBothFamilies(t *testing.T) {
+	for _, tc := range []struct {
+		family, all, narrow, low, high string
+	}{
+		{"inet", "0.0.0.0/0", "192.0.2.1", "0.0.0.0/1", "128.0.0.0/1"},
+		{"inet6", "::/0", "2001:db8::1", "::/1", "8000::/1"},
+	} {
+		t.Run(tc.family, func(t *testing.T) {
+			f := &fakeExec{}
+			f.install(t)
+			elems := []string{tc.narrow, tc.all}
+			if err := loadSet(context.Background(), "/usr/sbin/ipset", "test", tc.family, elems); err != nil {
+				t.Fatal(err)
+			}
+			restore := strings.Join(f.matching("restore -exist"), "\n")
+			for _, script := range []string{restore, setScript("test", tc.family, elems)} {
+				if strings.Count(script, "add test-new ") != 2 ||
+					!strings.Contains(script, "add test-new "+tc.low) ||
+					!strings.Contains(script, "add test-new "+tc.high) {
+					t.Fatalf("incorrect representation of %s: %s", tc.all, script)
+				}
+			}
+			if elems[0] != tc.narrow || elems[1] != tc.all {
+				t.Fatalf("mutated source plan: %v", elems)
+			}
+		})
+	}
+}

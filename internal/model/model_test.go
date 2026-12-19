@@ -44,3 +44,12 @@ func TestLegacyPublicDNSIsReplaced(t *testing.T) {
 		t.Fatalf("custom nameserver replaced: %v", st.Settings.Nameservers)
 	}
 }
+
+func TestCustomDNSPortsAreNotLegacyDefaults(t *testing.T) {
+	st := NewState()
+	st.Settings.Nameservers = []string{"1.1.1.1:5353", "8.8.8.8:53"}
+	Normalize(&st)
+	if got := st.Settings.Nameservers[0]; got != "1.1.1.1:5353" {
+		t.Fatal(got)
+	}
+}

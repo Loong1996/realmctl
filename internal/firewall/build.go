@@ -203,12 +203,17 @@ func (p Plan) NFT() string {
 	return b.String()
 }
 
+// LocalIPTablesScript mirrors the same ipset choice made by applyIPTables.
+func (p Plan) LocalIPTablesScript() string {
+	return p.IPTablesScript(look("ipset") != "")
+}
+
 // IPTablesScript is the shell equivalent of what applyIPTables does, for preview.
 func (p Plan) IPTablesScript(useIPSet bool) string {
 	var b strings.Builder
 	if p.Idle {
 		b.WriteString("# 撤掉 realmctl 的 iptables 规则\n")
-		for _, line := range clearIPTablesLines() {
+		for _, line := range clearIPTablesLines(useIPSet) {
 			b.WriteString(line + "\n")
 		}
 		return b.String()
@@ -233,7 +238,7 @@ func familyScript(bin string, p Plan, useSet bool, src []string) string {
 	return b.String()
 }
 
-func clearIPTablesLines() []string {
+func clearIPTablesLines(useIPSet bool) []string {
 	var lines []string
 	for _, bin := range []string{"iptables", "ip6tables"} {
 		lines = append(lines,
@@ -242,11 +247,29 @@ func clearIPTablesLines() []string {
 			bin+" -X REALMCTL",
 		)
 	}
+	if !useIPSet {
+		return lines
+	}
 	lines = append(lines,
 		"ipset destroy realmctl4", "ipset destroy realmctl6",
 		"ipset destroy realmctl4-new", "ipset destroy realmctl6-new",
 	)
 	return lines
+}
+
+// ipset's hash:net does not accept a zero-length prefix. Each set holds one
+// address family, so its two /1 halves cover the same sources, including any
+// narrower entries. Leave the stored configuration and other backends alone.
+func ipsetEntries(elems []string) []string {
+	for _, elem := range elems {
+		switch elem {
+		case "0.0.0.0/0":
+			return []string{"0.0.0.0/1", "128.0.0.0/1"}
+		case "::/0":
+			return []string{"::/1", "8000::/1"}
+		}
+	}
+	return elems
 }
 
 // setScript fills a scratch set and swaps it in, so the live set is never empty.
@@ -259,7 +282,7 @@ func setScript(name, family string, elems []string) string {
 	fmt.Fprintf(&b, "ipset create %s hash:net family %s -exist\n", name, family)
 	fmt.Fprintf(&b, "ipset create %s hash:net family %s -exist\n", tmp, family)
 	fmt.Fprintf(&b, "ipset flush %s\n", tmp)
-	for _, elem := range elems {
+	for _, elem := range ipsetEntries(elems) {
 		fmt.Fprintf(&b, "ipset add %s %s -exist\n", tmp, elem)
 	}
 	fmt.Fprintf(&b, "ipset swap %s %s\n", tmp, name)

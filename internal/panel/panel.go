@@ -22,7 +22,6 @@ import (
 
 	"realmctl/internal/daemon"
 	"realmctl/internal/model"
-	"realmctl/internal/version"
 	"realmctl/internal/web"
 )
 
@@ -116,12 +115,8 @@ func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
 				return
 			}
 			proxy.ServeHTTP(w, r)
-		case r.URL.Path == "/" || r.URL.Path == "/index.html":
-			writeFile(w, r, "index.html", "text/html; charset=utf-8")
-		case r.URL.Path == "/page.css" || r.URL.Path == "/tokens.css" || r.URL.Path == "/base.css":
-			writeFile(w, r, strings.TrimPrefix(r.URL.Path, "/"), "text/css; charset=utf-8")
-		case r.URL.Path == "/favicon.ico":
-			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet || r.Method == http.MethodHead:
+			web.Serve(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -155,23 +150,6 @@ func bearer(r *http.Request) string {
 func setFrame(h http.Header) {
 	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
 	h.Set("X-Frame-Options", "DENY")
-}
-
-func writeFile(w http.ResponseWriter, r *http.Request, name, contentType string) {
-	var body []byte
-	var err error
-	if name == "index.html" {
-		body, err = web.IndexHTML(version.Current())
-	} else {
-		body, err = web.File(name)
-	}
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(body)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

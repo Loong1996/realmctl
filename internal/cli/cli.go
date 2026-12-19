@@ -144,7 +144,7 @@ func (a *app) status() error {
 		if remote, _ := out["version"].(string); remote != "" && remote != version.Current() {
 			fmt.Printf("正在跑的服务是 %s\n", remote)
 		}
-		fmt.Printf("面板 http://%s\n", out["listen"])
+		fmt.Printf("面板配置地址 http://%s（需单独执行 realmctl panel）\n", out["listen"])
 		fmt.Printf("数据 %s\n", out["data_dir"])
 		running, _ := out["realm_running"].(bool)
 		if running {
@@ -171,6 +171,9 @@ func (a *app) status() error {
 		return fmt.Errorf("守护进程没在跑，也还没有数据。先执行 realmctl serve")
 	}
 	if a.json {
+		// Offline status reads state.json directly, unlike the public overview.
+		// Keep its shape for scripts without printing the local control token.
+		st.Settings.Token = ""
 		return printJSON(st)
 	}
 	fmt.Printf("版本 %s\n", version.Current())
@@ -195,12 +198,18 @@ func (a *app) sync() error {
 	if a.json {
 		return printJSON(out)
 	}
-	fmt.Println("已同步")
-	if msg, _ := out["firewall_error"].(string); msg != "" {
-		fmt.Println(msg)
-	}
-	if msg, _ := out["realm_error"].(string); msg != "" {
-		fmt.Println(msg)
+	fwErr, _ := out["firewall_error"].(string)
+	realmErr, _ := out["realm_error"].(string)
+	if fwErr == "" && realmErr == "" {
+		fmt.Println("已同步")
+	} else {
+		fmt.Println("同步未完全生效")
+		if fwErr != "" {
+			fmt.Println("防火墙：" + fwErr)
+		}
+		if realmErr != "" {
+			fmt.Println("realm：" + realmErr)
+		}
 	}
 	return nil
 }
@@ -230,6 +239,13 @@ func (a *app) rule(args []string) error {
 	}
 }
 
+// A service that predates the PATCH endpoint only accepts complete records.
+var errMethodNotAllowed = errors.New("服务不支持这个操作")
+
+func (a *app) patchEnabled(path string, enabled bool) error {
+	return a.call(http.MethodPatch, path, map[string]bool{"enabled": enabled}, nil)
+}
+
 func (a *app) setRule(args []string, enabled bool) error {
 	if len(args) < 2 {
 		return fmt.Errorf("用法：realmctl rule enable|disable 规则ID")
@@ -240,6 +256,9 @@ func (a *app) setRule(args []string, enabled bool) error {
 		return err
 	}
 	if up {
+		if err := a.patchEnabled("/api/rules/"+id, enabled); !errors.Is(err, errMethodNotAllowed) {
+			return err
+		}
 		st, err := a.read()
 		if err != nil {
 			return err
@@ -555,6 +574,9 @@ func (a *app) setAllow(args []string, enabled bool) error {
 		return err
 	}
 	if up {
+		if err := a.patchEnabled("/api/allows/"+id, enabled); !errors.Is(err, errMethodNotAllowed) {
+			return err
+		}
 		st, err := a.read()
 		if err != nil {
 			return err
@@ -801,6 +823,9 @@ func (a *app) call(method, path string, body any, dest any) error {
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode == http.StatusMethodNotAllowed && method == http.MethodPatch {
+		return errMethodNotAllowed
+	}
 	if res.StatusCode >= 300 {
 		var er struct {
 			Error string `json:"error"`

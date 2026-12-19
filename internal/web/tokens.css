@@ -1,54 +1,71 @@
 :root {
   color-scheme: light;
-  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
-  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
-  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
-  --color-error: oklch(72% 0.15 27); --color-success: oklch(76% 0.13 150);
-  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
-  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  --color-paper: oklch(97.2% 0.004 260); --color-paper-2: oklch(99.2% 0.002 260); --color-paper-3: oklch(95% 0.006 260);
-  --color-ink: oklch(24% 0.02 260); --color-ink-2: oklch(32% 0.018 260); --color-muted: oklch(46% 0.02 260);
-  --color-rule: oklch(90% 0.008 260); --color-rule-2: oklch(82% 0.012 260);
-  --color-accent: oklch(48% 0.17 255); --color-accent-ink: oklch(99% 0.004 255); --color-accent-soft: oklch(94% 0.03 255); --color-focus: oklch(48% 0.17 255);
-  --color-cool: oklch(46% 0.14 255); --color-cool-soft: oklch(94% 0.03 255);
-  --color-ok: oklch(46% 0.12 155); --color-ok-soft: oklch(95% 0.03 155); --color-bad: oklch(50% 0.17 25); --color-bad-soft: oklch(96% 0.02 25);
-  --font-display: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif; --font-body: var(--font-display);
-  --font-outlier: ui-monospace, "SF Mono", Menlo, "Sarasa Mono SC", monospace;
-  --radius-card: 12px; --radius-pill: 10px; --rule-hair: 1px;
-  --shadow-card: none;
-  --tracking-display: -0.022em; --display-weight: 600;
-  --glass: color-mix(in oklab, var(--color-paper-2) 22%, transparent);
-  --glass-strong: color-mix(in oklab, var(--color-paper-2) 42%, transparent);
-  --glass-sheen: oklch(99% 0.004 260 / 0.28);
-  --glass-highlight: oklch(99% 0.004 260 / 0.8);
-  --glass-edge: oklch(99% 0.004 260 / 0.42);
-  --glass-edge-dim: oklch(30% 0.02 260 / 0.28);
-  --glass-shade: oklch(24% 0.03 260 / 0.22);
-  --glass-blur: 40px;
-  --radius-glass: 28px;
-  --radius-capsule: 999px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --tint: .4;
+  --ink: #161b26;
+  --muted: #505d70;
+  --faint: #606d81;
+  --blue: #005fc7;
+  --primary: #0069df;
+  --green: #08743e;
+  --orange: #854310;
+  --red: #b42527;
+  --focus: #007aff;
+  --canvas: #edf2fa;
+  --content: rgb(245 248 253 / .81);
+  --group: rgb(255 255 255 / .88);
+  --field: rgb(255 255 255 / .78);
+  --fill: rgb(63 84 123 / .085);
+  --hover: rgb(43 81 134 / .09);
+  --line: rgb(48 72 110 / .13);
+  --separator: rgb(36 47 74 / .2);
+  --surface: 250 253 255;
+  --glass: rgb(var(--surface) / calc(.25 + var(--tint) * .68));
+  --floating: rgb(var(--surface) / calc(.55 + var(--tint) * .45));
+  --glint: rgb(255 255 255 / .94);
+  --rim: rgb(255 255 255 / .54);
+  --edge: rgb(27 48 91 / .16);
+  --shadow: 19 47 97;
+  --lift: 0 1px 2px rgb(var(--shadow) / .09), 0 5px 15px rgb(var(--shadow) / .08);
+  --depth: 0 25px 75px -12px rgb(9 37 89 / .26), 0 6px 16px rgb(7 39 99 / .13);
+  --bevel: inset 0 1px 1px var(--glint), inset 1px 0 1px var(--rim), inset -1px 0 1px var(--rim),
+    inset 0 -1px 1px var(--edge), inset 0 -2px 1px var(--rim);
+  --shine: linear-gradient(156deg, rgb(255 255 255 / .32), transparent 36%, transparent 76%, rgb(255 255 255 / .13));
+  --wall: url("tide.webp");
+  --pill: 999px;
+  --window-radius: 32px;
+  --section-radius: 21px;
+  --gap: clamp(20px, 3vw, 46px);
+  --spring: cubic-bezier(.22, 1.35, .44, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --color-paper: oklch(16% 0.008 260); --color-paper-2: oklch(22% 0.008 260); --color-paper-3: oklch(13% 0.006 260);
-    --color-ink: oklch(96% 0.006 260); --color-ink-2: oklch(88% 0.008 260); --color-muted: oklch(74% 0.012 260);
-    --color-rule: oklch(32% 0.01 260); --color-rule-2: oklch(42% 0.012 260);
-    --color-accent: oklch(50% 0.16 255); --color-accent-ink: oklch(99% 0.004 255); --color-accent-soft: oklch(32% 0.06 255); --color-focus: oklch(62% 0.14 255);
-    --color-cool: oklch(92% 0.04 250); --color-cool-soft: oklch(30% 0.05 250);
-    --color-ok: oklch(78% 0.14 155); --color-ok-soft: oklch(28% 0.04 155); --color-bad: oklch(74% 0.15 25); --color-bad-soft: oklch(28% 0.04 25);
-  }
-}
-
-:root[data-theme="dark"] {
+:root[data-mode="dark"] {
   color-scheme: dark;
-  --color-paper: oklch(16% 0.008 260); --color-paper-2: oklch(22% 0.008 260); --color-paper-3: oklch(13% 0.006 260);
-  --color-ink: oklch(96% 0.006 260); --color-ink-2: oklch(88% 0.008 260); --color-muted: oklch(74% 0.012 260);
-  --color-rule: oklch(32% 0.01 260); --color-rule-2: oklch(42% 0.012 260);
-  --color-accent: oklch(50% 0.16 255); --color-accent-ink: oklch(99% 0.004 255); --color-accent-soft: oklch(32% 0.06 255); --color-focus: oklch(62% 0.14 255);
-  --color-cool: oklch(92% 0.04 250); --color-cool-soft: oklch(30% 0.05 250);
-  --color-ok: oklch(78% 0.14 155); --color-ok-soft: oklch(28% 0.04 155); --color-bad: oklch(74% 0.15 25); --color-bad-soft: oklch(28% 0.04 25);
+  --ink: #f4f6ff;
+  --muted: #bfcbdf;
+  --faint: #a8b5cc;
+  --blue: #69b7ff;
+  --green: #69e49f;
+  --orange: #ffc178;
+  --red: #ff918d;
+  --focus: #63beff;
+  --canvas: #151923;
+  --content: rgb(21 24 35 / .77);
+  --group: rgb(42 47 60 / .91);
+  --field: rgb(8 14 24 / .47);
+  --fill: rgb(198 218 255 / .1);
+  --hover: rgb(207 229 255 / .13);
+  --line: rgb(212 228 255 / .14);
+  --separator: rgb(224 231 255 / .22);
+  --surface: 35 40 54;
+  --glass: rgb(var(--surface) / calc(.32 + var(--tint) * .64));
+  --floating: rgb(var(--surface) / calc(.64 + var(--tint) * .36));
+  --glint: rgb(235 248 255 / .5);
+  --rim: rgb(219 238 255 / .21);
+  --edge: rgb(0 0 0 / .44);
+  --shadow: 0 0 0;
+  --depth: 0 24px 72px rgb(0 0 0 / .44), 0 6px 14px rgb(0 0 0 / .21);
+  --shine: linear-gradient(148deg, rgb(243 249 255 / .13), transparent 42%, transparent 80%, rgb(199 228 255 / .08));
+  --wall: url("tide-night.webp");
 }

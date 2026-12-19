@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 104">
+  <defs>
+    <radialGradient id="blue" cx=".33" cy=".19" r=".82">
+      <stop stop-color="#8deaff"/><stop offset=".36" stop-color="#36bdff"/>
+      <stop offset=".76" stop-color="#047bff"/><stop offset=".94" stop-color="#095be3"/><stop offset="1" stop-color="#3883ff"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".32" y2="1">
+      <stop stop-color="#baf6ff"/><stop offset=".57" stop-color="#8ee5ff"/><stop offset="1" stop-color="#0038bd"/>
+    </linearGradient>
+    <linearGradient id="shine" x2=".4" y2="1">
+      <stop stop-color="#fff"/><stop offset=".48" stop-color="#fff" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lines" x2=".66" y2="1">
+      <stop stop-color="white"/><stop offset=".55" stop-color="#e6fbff"/><stop offset="1" stop-color="#8dceff"/>
+    </linearGradient>
+    <clipPath id="clip"><circle cx="56" cy="50" r="42"/></clipPath>
+    <filter id="float" x="-.25" y="-.25" width="1.5" height="1.5">
+      <feDropShadow dx=".5" dy="2" stdDeviation="1.4" flood-color="#062caa" flood-opacity=".42"/>
+    </filter>
+  </defs>
+  <circle cx="56" cy="50" r="44" fill="url(#blue)" stroke="url(#rim)" stroke-width="2.4"/>
+  <g clip-path="url(#clip)">
+    <g transform="rotate(-19 56 50)" filter="url(#float)" fill="none" stroke="url(#lines)" stroke-width="3.9">
+      <ellipse cx="56" cy="50" rx="23.6" ry="43"/>
+      <path d="M56 7Q42 50 56 93M10 48Q56 66 102 48M16 24Q56 40 96 24M17 72Q56 87 95 72"/>
+    </g>
+    <ellipse cx="48" cy="26" rx="39" ry="23" transform="rotate(-18 48 26)" fill="url(#shine)" opacity=".72"/>
+    <circle cx="56" cy="50" r="41" fill="none" stroke="url(#shine)" stroke-width="3"/>
+  </g>
+</svg>
