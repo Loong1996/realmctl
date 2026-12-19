@@ -8,8 +8,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"realmctl/internal/meter"
 	"strconv"
 	"strings"
+	"sync"
 
 	"realmctl/internal/engine"
 	"realmctl/internal/firewall"
@@ -22,13 +24,18 @@ import (
 )
 
 type Server struct {
+	metrics     *meter.Collector
+	alarms      *alarmBook
+	fleetCache  fleetCache
+	background  sync.Mutex
+	checks      chan struct{}
 	Engine      *engine.Engine
 	Peers       *peers.Manager
 	deployments deploymentQueue
 }
 
 func New(eng *engine.Engine) *Server {
-	s := &Server{Engine: eng}
+	s := &Server{Engine: eng, metrics: meter.New(eng.DataDir), alarms: newBook(eng.DataDir), checks: make(chan struct{}, 2)}
 	// The TLS listener has a separate mux. It cannot serve the UI, change
 	// pairing settings or forward a second hop to another server.
 	operations := http.NewServeMux()
@@ -40,6 +47,10 @@ func New(eng *engine.Engine) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.mountOperators(mux)
+	mux.HandleFunc("GET /api/fleet", s.auth(s.fleet))
+	mux.HandleFunc("GET /api/live", s.auth(s.live))
+	mux.HandleFunc("GET /api/alerts", s.auth(s.alerts))
+	mux.HandleFunc("POST /api/alerts", s.auth(s.alerts))
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/login", s.login)
 	s.mountOperations(mux, s.auth)
@@ -51,6 +62,10 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) mountOperations(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /api/overview", auth(s.overview))
 	mux.HandleFunc("GET /api/config", auth(s.exportConfig))
+	mux.HandleFunc("GET /api/snapshot", auth(s.snapshot))
+	mux.HandleFunc("GET /api/metrics", auth(s.traffic))
+	mux.HandleFunc("GET /api/metrics/{id}", auth(s.traffic))
+	mux.HandleFunc("POST /api/check", auth(s.checkRule))
 	mux.HandleFunc("GET /api/history", auth(s.history))
 	mux.HandleFunc("GET /api/history/{id}", auth(s.readArchive))
 	mux.HandleFunc("POST /api/changes", auth(s.batch))
@@ -173,6 +188,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		"target_count":       len(targets),
 		"can_manage_targets": true,
 		"supports_policy":    true,
+		"live":               s.metrics.Snapshot(),
 		"warnings":           engine.Warnings(st, status),
 		"paths":              paths,
 	})
@@ -324,6 +340,8 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"revision":           ops.SettingsRevision(st),
 		"api_listen":         cfg.APIListen,
 		"panel_https":        cfg.PanelHTTPS,
+		"metering":           cfg.Metering,
+		"monitor":            cfg.Monitor,
 		"token_set":          cfg.Token != "",
 		"realm_bin":          cfg.RealmBin,
 		"log_level":          cfg.LogLevel,
@@ -341,7 +359,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求读不懂")
 		return
 	}
-	if _, remote := peers.Caller(r.Context()); (remote || !operator(r).admin()) && (in.PanelHTTPS != nil || in.Token != nil || in.APIListen != nil || in.RealmBin != nil || in.Firewall != nil) {
+	if _, remote := peers.Caller(r.Context()); (remote || !operator(r).admin()) && (in.Monitor != nil || in.Metering != nil || in.PanelHTTPS != nil || in.Token != nil || in.APIListen != nil || in.RealmBin != nil || in.Firewall != nil) {
 		writeErr(w, http.StatusForbidden, "面板、程序路径、控制令牌和防火墙模式只能在被控端本机修改")
 		return
 	}

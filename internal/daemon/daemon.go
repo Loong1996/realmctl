@@ -106,6 +106,8 @@ func Serve(dataDir, listenOverride string) error {
 		fmt.Fprintf(os.Stderr, "服务器远程管理未启动：%v\n", err)
 	}
 	defer service.Peers.Close()
+	syncWG.Add(1)
+	go func() { defer syncWG.Done(); service.Monitor(ctx) }()
 	errCh := make(chan error, 1)
 	go func() {
 		err := srv.Serve(ln)

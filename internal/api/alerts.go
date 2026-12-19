@@ -1,0 +1,145 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"realmctl/internal/model"
+)
+
+type Alert struct {
+	ID      string `json:"id"`
+	Server  string `json:"server"`
+	Name    string `json:"name"`
+	Time    string `json:"time"`
+	Message string `json:"message"`
+	Level   string `json:"level"`
+	Read    bool   `json:"read"`
+}
+type alarmBook struct {
+	mu     sync.Mutex
+	path   string
+	Items  []Alert           `json:"items"`
+	Active map[string]string `json:"active"`
+}
+
+func newBook(dir string) *alarmBook {
+	b := &alarmBook{path: filepath.Join(dir, "alerts.json")}
+	if raw, err := os.ReadFile(b.path); err == nil {
+		_ = json.Unmarshal(raw, b)
+	}
+	if b.Active == nil {
+		b.Active = map[string]string{}
+	}
+	return b
+}
+func (b *alarmBook) save() {
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return
+	}
+	f, err := os.CreateTemp(filepath.Dir(b.path), ".alerts-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(raw)
+	if e := f.Close(); e == nil && err == nil {
+		_ = os.Rename(f.Name(), b.path)
+	}
+}
+func problem(s fleetNode) string {
+	switch {
+	case !s.Online:
+		return "管理连接异常 · " + s.Error
+	case s.FirewallError != "":
+		return "防火墙同步失败 · " + s.FirewallError
+	case s.RealmError != "":
+		return "realm 异常 · " + s.RealmError
+	}
+	if s.Sync == "" {
+		return ""
+	}
+	for _, r := range s.Rules {
+		if !r.Enabled {
+			continue
+		}
+		if !s.RealmRunning {
+			return "有已启用的转发，但 realm 未运行"
+		}
+		if s.Live.Rules[r.ID].Listen == "missing" {
+			return "未检测到实际监听 · " + r.Name
+		}
+	}
+	if s.Live.Problem != "" {
+		return s.Live.Problem
+	}
+	return ""
+}
+func (b *alarmBook) observe(nodes []fleetNode) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	changed := false
+	for _, n := range nodes {
+		msg := problem(n)
+		if b.Active[n.ID] == msg {
+			continue
+		}
+		changed = true
+		level := "error"
+		if msg == "" {
+			delete(b.Active, n.ID)
+			msg = "已恢复正常"
+			level = "info"
+		} else {
+			b.Active[n.ID] = msg
+		}
+		b.Items = append(b.Items, Alert{ID: model.NewID(), Server: n.ID, Name: n.Name, Time: model.Stamp(time.Now()), Message: msg, Level: level})
+	}
+	if changed {
+		if len(b.Items) > 250 {
+			b.Items = b.Items[len(b.Items)-250:]
+		}
+		b.save()
+	}
+}
+func (b *alarmBook) list(a account) []Alert {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := []Alert{}
+	for i := len(b.Items) - 1; i >= 0; i-- {
+		if a.sees(b.Items[i].Server) {
+			out = append(out, b.Items[i])
+		}
+	}
+	return out
+}
+func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
+	b := s.alarms
+	if r.Method == "POST" {
+		var in struct {
+			IDs []string `json:"ids"`
+		}
+		if readTargetBody(w, r, &in) != nil || len(in.IDs) == 0 {
+			writeErr(w, 400, "请选择要标为已读的告警")
+			return
+		}
+		want := map[string]bool{}
+		for _, id := range in.IDs {
+			want[id] = true
+		}
+		b.mu.Lock()
+		for i, item := range b.Items {
+			if want[item.ID] {
+				b.Items[i].Read = true
+			}
+		}
+		b.save()
+		b.mu.Unlock()
+	}
+	writeJSON(w, 200, map[string]any{"alerts": b.list(operator(r))})
+}

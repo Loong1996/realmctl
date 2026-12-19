@@ -29,7 +29,7 @@ func allowedOperation(method, path string) bool {
 			return false
 		}
 		switch parts[0] {
-		case "history":
+		case "history", "metrics":
 			return method == http.MethodGet
 		case "rules", "allows", "targets":
 			return method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
@@ -41,12 +41,12 @@ func allowedOperation(method, path string) bool {
 	switch method {
 	case http.MethodGet:
 		switch parts[0] {
-		case "overview", "rules", "allows", "settings", "events", "preview", "history", "config":
+		case "overview", "rules", "allows", "settings", "events", "preview", "history", "config", "snapshot", "metrics":
 			return true
 		}
 	case http.MethodPost:
 		switch parts[0] {
-		case "rules", "allows", "targets", "sync", "changes":
+		case "rules", "allows", "targets", "sync", "changes", "check":
 			return true
 		}
 	case http.MethodPut:

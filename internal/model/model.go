@@ -63,6 +63,8 @@ type Controller struct {
 }
 
 type Settings struct {
+	Monitor    bool `json:"monitor,omitempty"`
+	Metering   bool `json:"metering,omitempty"`
 	PanelHTTPS bool `json:"panel_https,omitempty"`
 	// EntryHost is used in the panel only. It never changes the bind address.
 	EntryHost      string   `json:"entry_host,omitempty"`

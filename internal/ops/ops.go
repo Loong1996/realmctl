@@ -33,6 +33,8 @@ type AllowIn struct {
 }
 
 type SettingsIn struct {
+	Monitor        *bool    `json:"monitor"`
+	Metering       *bool    `json:"metering"`
 	PanelHTTPS     *bool    `json:"panel_https"`
 	EntryHost      *string  `json:"entry_host"`
 	APIListen      *string  `json:"api_listen"`
@@ -174,6 +176,12 @@ func SetAllowEnabled(st *model.State, id string, enabled bool) (model.Allow, err
 
 func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 	restartListen := false
+	if in.Monitor != nil {
+		st.Settings.Monitor = *in.Monitor
+	}
+	if in.Metering != nil {
+		st.Settings.Metering = *in.Metering
+	}
 	if in.PanelHTTPS != nil && st.Settings.PanelHTTPS != *in.PanelHTTPS {
 		restartListen = true
 		st.Settings.PanelHTTPS = *in.PanelHTTPS

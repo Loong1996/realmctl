@@ -228,8 +228,9 @@ func (e *Engine) UpdateSettings(in ops.SettingsIn, expected string, who ...model
 		}
 		before := st.Settings
 		changed, err := ops.UpdateSettings(st, in)
-		before.EntryHost = st.Settings.EntryHost
-		displayOnly = in.EntryHost != nil && reflect.DeepEqual(before, st.Settings)
+		before.EntryHost, before.PanelHTTPS = st.Settings.EntryHost, st.Settings.PanelHTTPS
+		before.Metering, before.Monitor = st.Settings.Metering, st.Settings.Monitor
+		displayOnly = (in.EntryHost != nil || in.PanelHTTPS != nil || in.Metering != nil || in.Monitor != nil) && reflect.DeepEqual(before, st.Settings)
 		restart = changed
 		return err
 	})
