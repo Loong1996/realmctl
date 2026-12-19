@@ -261,6 +261,9 @@ func (s *Server) auditAction(w http.ResponseWriter, r *http.Request, next http.H
 	next(out, r)
 	route := r.URL.Path
 	if r.PathValue("operation") != "" {
+		// A write (even a response lost in transit) invalidates any cached
+		// overview before a user can navigate back to the global search.
+		s.fleetCache.invalidate(r.PathValue("id"))
 		return
 	}
 	if !strings.HasPrefix(route, "/api/peers") && route != "/api/ssh/jobs" && route != "/api/settings" && route != "/api/sync" && route != "/api/alerts" {

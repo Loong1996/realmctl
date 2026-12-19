@@ -1,5 +1,6 @@
 import { h, button, iconButton, sheet, errorLine, showError, busy, confirmAction } from "./ui.js";
 import { icon } from "./icons.js";
+import { policyPicker, openBatch } from "./changes.js";
 import { parsePorts, address, entryHost } from "./ports.js";
 
 function textField(name, label, value, placeholder, options = {}) {
@@ -28,6 +29,16 @@ export function targetEditor(ctx, target, append = false) {
   if (ctx.readOnly) return;
   const all = ctx.data.rules || [];
   const original = target ? all.filter(r => r.remote_host === target.host) : [];
+  const source = ctx.data.supports_policy && policyPicker(ctx.data.allows || [], original[0], !!original.length);
+  const consistent = original.every(r => r.policy === original[0].policy &&
+    JSON.stringify(r.source_ids) === JSON.stringify(original[0].source_ids));
+  function policyFor(rule) {
+    if (!source) return {};
+    const value = source.value();
+    if (value.policy || rule.id || !original.length) return value;
+    return consistent ? { policy: original[0].policy || "inherit", source_ids: original[0].source_ids || [] }
+      : { policy: "selected", source_ids: [] };
+  }
   const used = new Map(all.filter(r => r.remote_host !== target?.host).map(r => [r.listen_port, r.remote_host]));
   const listeners = new Set(original.map(r => r.listen_addr));
   const mixed = listeners.size > 1;
@@ -129,7 +140,7 @@ export function targetEditor(ctx, target, append = false) {
       seen.add(port);
       if (rule.id) ids.add(rule.id);
       return {
-        id: rule.id, name: service.value.trim(), remark: rule.remark || "", enabled: enabled.checked,
+        ...policyFor(rule), id: rule.id, name: service.value.trim(), remark: rule.remark || "", enabled: enabled.checked,
         listen_addr: listen.value.trim() || rule.listen_addr || "0.0.0.0", listen_port: port,
         remote_port: Number(remote.value || port), tcp: proto.value !== "udp", udp: proto.value !== "tcp",
       };
@@ -185,7 +196,9 @@ export function targetEditor(ctx, target, append = false) {
       h("span", {}, "服务名称"), h("span", {}, "监听端口"), h("span"), h("span", {}, "目标端口"), h("span", {}, "协议"), "启用"),
     h("p", { class: "mobile-mapping-hint hint" }, "每行按监听端口 → 目标端口填写，勾选即启用。"),
     table,
-    h("p", { class: "hint" }, "所有端口共用所选服务器的白名单。保存后统一同步，转发配置改变时 realm 会重启。"));
+    source && h("details", { class: "port-import policy-options" }, h("summary", {}, "来源策略 · " +
+      (original.some(r => r.policy === "selected") ? consistent ? "指定来源" : "各端口不同" : "继承全局")), source.node),
+    h("p", { class: "hint" }, "保存后统一同步，转发配置改变时 realm 会重启。"));
   const form = h("form", { onsubmit: save, oninput: update },
     h("div", { class: "target-scroll" }, controls), error,
     h("footer", { class: "sheet-actions" }, cancel, submit));
@@ -216,7 +229,7 @@ export function groupActions(ctx, target, members) {
     const deleting = enabled == null;
     const control = button(title, symbol, async () => {
       const detail = ctx.label + " 上指向 " + label + " 的全部 " + members.length + " 条规则都在操作范围内，包含筛选隐藏的端口。"
-        + (deleting ? "删除后无法恢复。" : "更改生效中的转发配置会重启 realm。");
+        + (deleting ? "可在配置历史中恢复。" : "更改生效中的转发配置会重启 realm。");
       if (!await confirmAction(title + "？", detail, title, deleting || !enabled)) return;
       dlg.setAttribute("aria-busy", "true");
       actions.inert = true;
@@ -230,6 +243,9 @@ export function groupActions(ctx, target, members) {
     control.disabled = disabled;
     actions.append(control);
   }
+  if (ctx.data.config_revision) actions.append(button("批量修改或迁移", "batch", () => {
+    dlg.close(); openBatch(ctx, members.map(r => r.id));
+  }, "secondary"));
   command("全部启用", "check", true, on === members.length);
   command("全部停用", "close", false, on === 0);
   command("删除整组", "trash", null, false);

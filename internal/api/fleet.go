@@ -51,9 +51,10 @@ type fleetNode struct {
 	Checked string `json:"checked"`
 }
 type frame struct {
-	At      string      `json:"at"`
-	Servers []fleetNode `json:"servers"`
-	Alerts  []Alert     `json:"alerts"`
+	Session model.Operator `json:"session"`
+	At      string         `json:"at"`
+	Servers []fleetNode    `json:"servers"`
+	Alerts  []Alert        `json:"alerts"`
 }
 type fleetCache struct {
 	mu      sync.Mutex
@@ -156,7 +157,8 @@ func (s *Server) samplePeer(ctx context.Context, peer model.LinkedServer, force 
 func (s *Server) fleetView(parent context.Context, who account, force bool) frame {
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
-	result := frame{At: model.Stamp(time.Now()), Servers: []fleetNode{}, Alerts: []Alert{}}
+	who.Hash = ""
+	result := frame{Session: who.Operator, At: model.Stamp(time.Now()), Servers: []fleetNode{}, Alerts: []Alert{}}
 	st := s.Engine.Store.Snapshot()
 	if who.sees("") {
 		own := s.summary(who.Role)
@@ -352,6 +354,16 @@ func (s *Server) Monitor(ctx context.Context) {
 			s.background.Unlock()
 			return
 		case <-ticker.C:
+		}
+	}
+}
+
+func (cache *fleetCache) invalidate(id string) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	for key := range cache.entries {
+		if strings.HasPrefix(key, id+"|") {
+			delete(cache.entries, key)
 		}
 	}
 }

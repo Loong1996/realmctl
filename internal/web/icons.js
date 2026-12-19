@@ -1,5 +1,15 @@
 // 24-point line symbols. All path data is local, separate from server values.
 const paths = {
+  grid: "M3 3.5h7v7H3zM14 3.5h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  traffic: "M3 3v17.5h18M5.5 14l4.2-5 4.4 2.6L21 4m-5.2 0H21v5",
+  bell: "M9 18.5H3.5l2.1-3.3V10a6.4 6.4 0 0 1 12.8 0v5.2l2 3.3H9M10 21a2.6 2.6 0 0 0 4 0M12 2v1.6",
+  team: "M12.5 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 20a6.5 6.5 0 0 1 13 0H2ZM16 4.5a3.6 3.6 0 0 1 0 7M17 14a5.5 5.5 0 0 1 5 6h-3",
+  up: "M12 20V4m-7 7 7-7 7 7",
+  download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+  terminal: "M4 4h16a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 4 4ZM6 8l4 4-4 4m7 0h5",
+  batch: "M4 4h16v16H4zM8 12l3 3 5-6",
+  chart: "M4 19v-7M12 19V4M20 19V8",
+  history: "M3 4v5h5M3 9a9.5 9.5 0 1 1 .3 7M12 7v5l4 2",
   more: "M5 12a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0Zm7.8 0a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0Zm7.8 0a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0Z",
   unfold: "m6 9 6-6 6 6m-12 6 6 6 6-6",
   down: "m5 9 7 7 7-7",

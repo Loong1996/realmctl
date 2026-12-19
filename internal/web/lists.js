@@ -1,4 +1,6 @@
 import { preference } from "./api.js";
+import { policyPicker } from "./changes.js";
+import { call, connectionCount, bytes, healthState, signalNames } from "./shared.js";
 import { address, entryHost, protocolName } from "./ports.js";
 import { groupActions, targetEditor } from "./targets.js";
 import { icon } from "./icons.js";
@@ -47,13 +49,13 @@ function allSources(item) {
 function onlySource(ctx, item) {
   if (ctx.ov.firewall_backend === "off" || !ctx.ov.rule_enabled || !item?.enabled) return false;
   const hasAddress = a => a.enabled && (a.kind !== "domain" || a.resolved?.length);
-  return hasAddress(item) && ctx.data.allows?.every(a => a.id === item.id || !hasAddress(a));
+  return !item.scoped && hasAddress(item) && ctx.data.allows?.every(a => a.scoped || a.id === item.id || !hasAddress(a));
 }
 
 function confirmAll(item) {
   const family = item.value.includes(":") ? "IPv6" : "IPv4";
   return confirmAction("允许所有 " + family + " 来源？",
-    "前缀长度为 0 的网段覆盖整个 " + family + " 地址空间。启用后，白名单将允许该协议的所有来源访问转发端口。", "允许全部来源");
+    "前缀长度为 0 的网段覆盖整个 " + family + " 地址空间。启用后，采用此来源的端口将允许该地址族的所有来源。", "允许全部来源");
 }
 
 function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
@@ -73,7 +75,7 @@ function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
     const problem = validate?.(body);
     if (problem) return showError(error, problem);
     if (resource === "allows") {
-      if (body.enabled && allSources(body) && (!item?.enabled || item.value !== body.value) && !(await confirmAll(body))) return;
+      if (body.enabled && allSources(body) && (!item?.enabled || item.value !== body.value || item.scoped && !body.scoped) && !(await confirmAll(body))) return;
       if (!body.enabled && onlySource(ctx, item) && !(await confirmLast())) return;
     }
     const path = "/api/" + resource + (item ? "/" + encodeURIComponent(item.id) : "");
@@ -104,7 +106,15 @@ function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
   dlg.showModal();
 }
 
-export function ruleEditor(ctx, item) {
+export async function ruleEditor(ctx, item) {
+  if (ctx.ov.supports_policy && !ctx.data.allows) {
+    try {
+      const data = await ctx.get("/api/rules");
+      if (!ctx.main.isConnected || ctx.signal.aborted || document.querySelector("dialog[open]")) return;
+      ctx.data.allows = data.allows;
+    } catch (e) { if (ctx.main.isConnected) toast(e.message, "warning"); return; }
+  }
+  const sources = ctx.ov.supports_policy && policyPicker(ctx.data.allows || [], item);
   const name = input("name", item?.name, "选填，默认使用监听端口", { maxlength: 64, autofocus: true });
   const addr = input("listen_addr", item?.listen_addr ?? "0.0.0.0", "本机 IP", { required: true });
   const lp = port("listen_port", item?.listen_port, "443");
@@ -118,12 +128,12 @@ export function ruleEditor(ctx, item) {
       field("名称", name),
       addressRow(addr, lp, "监听地址", "监听端口"),
       addressRow(host, rp, "下一跳主机", "下一跳端口"),
-      h("div", { class: "protocol-checks" }, "协议", tcp, udp),
+      h("div", { class: "protocol-checks" }, "协议", tcp, udp), sources && sources.node,
     ],
     read: () => ({
       name: name.value.trim(), listen_addr: addr.value.trim(), listen_port: Number(lp.value),
       remote_host: host.value.trim(), remote_port: Number(rp.value),
-      tcp: tcp.firstChild.checked, udp: udp.firstChild.checked,
+      tcp: tcp.firstChild.checked, udp: udp.firstChild.checked, ...(sources ? sources.value() : {}),
     }),
     validate: body => {
       if (!body.tcp && !body.udp) return "请至少选择一种协议。";
@@ -136,6 +146,7 @@ export function ruleEditor(ctx, item) {
 }
 
 export function allowEditor(ctx, item) {
+  const scoped = check("scoped", "仅供指定规则使用", !!item?.scoped);
   const kind = h("select", { name: "kind" }, Object.entries(kinds).map(([id, text]) =>
     h("option", { value: id, selected: id === item?.kind }, text)));
   const value = input("value", item?.value, "", { required: true, autofocus: true });
@@ -149,25 +160,25 @@ export function allowEditor(ctx, item) {
   kind.addEventListener("change", setKind);
   editor(ctx, {
     resource: "allows", item, title: item ? "编辑来源" : "添加来源",
-    fields: [field("来源类型", kind), valueField],
-    read: () => ({ kind: kind.value, value: value.value.trim() }),
-    hint: "白名单用于所有转发端口。来源域名会定期解析，解析失败时保留上次成功的地址。",
+    fields: [field("来源类型", kind), valueField, ctx.ov.supports_policy && scoped],
+    read: () => ({ kind: kind.value, value: value.value.trim(), scoped: scoped.firstChild.checked }),
+    hint: "仅指定规则使用的来源不会加入全局白名单。域名会定期解析，失败时保留上次成功的地址。",
   });
 }
 
 function confirmLast() {
-  return confirmAction("停用最后一个有效来源？", "白名单将没有可用地址。防火墙规则生效后，所有转发端口都会拒绝外部新连接。", "停用来源");
+  return confirmAction("停用最后一个有效来源？", "全局白名单将没有可用地址。继承全局策略的端口会拒绝外部新连接。", "停用来源");
 }
 
 function controls(ctx, item, isRule) {
-  if (ctx.readOnly) return h("span", { class: "readonly-state" + (item.enabled ? " enabled" : "") }, item.enabled ? "已启用" : "已停用");
+  if (ctx.readOnly && !(isRule && ctx.toggleOnly)) return h("span", { class: "readonly-state" + (item.enabled ? " enabled" : "") }, item.enabled ? "已启用" : "已停用");
   const label = isRule ? item.name : item.value;
   const url = (isRule ? "/api/rules/" : "/api/allows/") + encodeURIComponent(item.id);
   const edit = iconButton("编辑 " + label, "edit", () => isRule ? ruleEditor(ctx, item) : allowEditor(ctx, item));
   const remove = iconButton("删除 " + label, "trash", async () => {
     const extra = !isRule && onlySource(ctx, item) ? "这是最后一个有效来源，删除后将拒绝所有外部新连接。" : "";
     const detail = (ctx.server ? ctx.label + " · " : "") + (isRule ? listen(item) + " → " + remote(item) : (item.remark || item.value));
-    if (!await confirmAction("删除“" + label + "”？", detail + "。此操作无法撤销。" + extra, "删除")) return;
+    if (!await confirmAction("删除“" + label + "”？", detail + "。可在配置历史中查看修改前的版本。" + extra, "删除")) return;
     await run(remove, "DELETE", undefined, "已删除 " + label);
   }, "remove");
   async function run(control, method, body, note) {
@@ -198,7 +209,7 @@ function controls(ctx, item, isRule) {
       await run(toggle, "PUT", body, "已" + action + " " + label);
     },
   });
-  return h("div", { class: "controls" }, toggle, edit, remove);
+  return h("div", { class: "controls" }, toggle, !ctx.toggleOnly && edit, !ctx.toggleOnly && remove);
 }
 
 function nameCell(title, remark) {
@@ -221,7 +232,7 @@ function ruleList(ctx, rows, profiles) {
       h("span", {}, "名称"), h("span", {}, hasAccess ? "访问 / 监听" : ctx.server ? "被控端监听" : "本机监听"), h("span"), h("span", {}, "下一跳"),
       h("span", {}, "协议"), h("span", {}, "启用")),
     rows.map(r => h("div", { class: "rule-row" + (r.enabled ? "" : " disabled-row") },
-      nameCell(r.name, r.remark), sourceCell(ctx, r, profiles.get(r.remote_host)), icon("arrow", 17), endpoint(remote(r), "下一跳"),
+      nameCell(r.name, [r.policy === "selected" && "指定来源 " + (r.source_ids?.length || 0), r.remark].filter(Boolean).join(" · ")), sourceCell(ctx, r, profiles.get(r.remote_host)), icon("arrow", 17), endpoint(remote(r), "下一跳"),
       protocols(r), controls(ctx, r, true))));
 }
 
@@ -242,7 +253,7 @@ function allowList(ctx, rows) {
     h("div", { class: "allow-row list-heading", "aria-hidden": "true" },
       h("span", {}, "来源"), h("span", {}, "类型"), h("span", {}, "解析结果"), h("span", {}, "启用")),
     rows.map(a => h("div", { class: "allow-row" + (a.enabled ? "" : " disabled-row") },
-      nameCell(endpoint(a.value), a.remark),
+      nameCell(endpoint(a.value), [a.scoped && "仅指定规则", a.remark].filter(Boolean).join(" · ")),
       h("span", { class: "kind" }, icon({ ip: "monitor", domain: "globe", cidr: "network" }[a.kind], 17), kinds[a.kind]),
       resolution(a), controls(ctx, a, false))));
 }
@@ -285,7 +296,7 @@ export function listView(ctx) {
   return h("div", {}, filterList(page, entries, placeholder, choices, matches, draw, layout || undefined),
   isRule ? h("p", { class: "footnote" }, "每个监听端口只能配置一条规则。路径图展示保存的配置，展开连线可查看并复制完整地址。")
     : h("p", { class: "footnote" }, ov.domain_count + " 个已启用的域名　上次解析 ", formatTime(ov.last_resolve, true),
-        h("br"), "白名单用于所有转发端口。域名解析失败时，保留上次成功的地址。"));
+        h("br"), "标记为「仅指定规则」的来源只在勾选它的端口生效。域名解析失败时保留上次成功的地址。"));
 }
 
 function byHost(rules) {
@@ -337,6 +348,33 @@ function targetGroups(ctx, rows, profiles, map) {
     h("div", { class: "route-branches" }, cards));
 }
 
+export function checkButton(ctx, rule) {
+  const answer = h("span", { role: "status", class: "hint" });
+  const ctl = button("检查目标", "link", async () => {
+    busy(ctl, true);
+    answer.textContent = "检查中…";
+    try {
+      const result = await call(ctx.server, "/api/check", "POST", { id: rule.id }, ctx.data.revisions?.[rule.id], ctx.signal);
+      answer.textContent = result.message + (result.ms != null ? " · " + result.ms + " ms" : "");
+    } catch (e) { answer.textContent = e.message; }
+    finally { busy(ctl, false); }
+  }, "link");
+  return h("div", { class: "rule-check" }, !ctx.readOnly && rule.enabled && ctl, answer);
+}
+
+function ruleInfo(ctx, rule) {
+  const m = ctx.ov.live?.rules?.[rule.id];
+  const status = healthState(ctx.ov, rule);
+  const ids = new Set(rule.source_ids || []);
+  const policy = rule.policy === "selected" ? "指定来源 · " +
+    ((ctx.data.allows || []).filter(a => ids.has(a.id)).map(a => a.value + (a.enabled ? "" : "（停用）")).join("、") || "拒绝外部来源") : "全局白名单";
+  return h("div", { class: "rule-insight" },
+    h("div", { class: "hint" }, icon("shield", 14), policy),
+    h("p", { class: "hint" }, [signalNames[status] || "异常", m && connectionCount(m),
+      m?.available && ("收 " + bytes(m.total.rx) + " · 发 " + bytes(m.total.tx))].filter(Boolean).join(" · ")),
+    checkButton(ctx, rule));
+}
+
 function routeLines(ctx, target, group) {
   const lines = h("div", { class: "route-lines" });
   const access = entryHost(ctx, target);
@@ -355,14 +393,17 @@ function routeLines(ctx, target, group) {
         detail.hidden = !detail.hidden;
         connection.setAttribute("aria-expanded", String(!detail.hidden));
       },
-    }, h("span", { class: "ingress" }, h("strong", {}, rule.name), !rule.enabled && h("small", { class: "paused" }, "停用"), !common && h("bdi", { dir: "ltr" }, rule.listen_addr)),
+    }, h("span", { class: "ingress" }, h("strong", {}, ctx.ov.supports_policy && h("i", {
+      class: "health-dot", "data-state": healthState(ctx.ov, rule), "data-rule-health": rule.id,
+      title: signalNames[healthState(ctx.ov, rule)] || "同步异常",
+    }), rule.name), !rule.enabled && h("small", { class: "paused" }, "停用"), !common && h("bdi", { dir: "ltr" }, rule.listen_addr)),
     h("strong", { class: "source-port" }, rule.listen_port),
     h("span", { class: "route-wire" }, h("span", {}, protocolName(rule)), icon("next", 13)),
     h("strong", { class: "destination-port" }, rule.remote_port), icon("down", 14));
     const detail = h("div", { class: "route-detail", hidden: true },
       h("div", {}, access && h("div", {}, "访问 ", endpoint(ingress, "访问")),
         h("div", {}, "监听 ", endpoint(listen(rule))), h("div", {}, "目标 ", endpoint(remote(rule))),
-        rule.remark && h("p", { class: "hint" }, rule.remark)), controls(ctx, rule, true));
+        rule.remark && h("p", { class: "hint" }, rule.remark), ctx.ov.supports_policy && ruleInfo(ctx, rule)), controls(ctx, rule, true));
     lines.append(h("div", { class: "map-path" + (rule.enabled ? "" : " idle") }, connection, detail));
   }
   return lines;

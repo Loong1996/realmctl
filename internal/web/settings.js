@@ -1,4 +1,7 @@
 import { preference } from "./api.js";
+import { showTeam, openDeploy } from "./administration.js";
+import { roles } from "./shared.js";
+import { openHistory } from "./changes.js";
 import { icon } from "./icons.js";
 import { h, busy, button, confirmAction, showError, errorLine, themeSwitch } from "./ui.js";
 
@@ -51,6 +54,8 @@ export function settingsView(ctx) {
     value: (cfg.nameservers || []).join(" "), placeholder: "119.29.29.29 223.5.5.5" });
   const fw = select("firewall", [["auto", "自动选择"], ["nft", "nftables"], ["iptables", "iptables"], ["off", "关闭管理"]]);
   const level = select("log_level", [["warn", "警告"], ["info", "信息"], ["debug", "调试"], ["error", "错误"], ["off", "关闭"]]);
+  const toggle = name => h("select", { name, "data-switch": true },
+    h("option", { value: "off", selected: !cfg[name] }, "关闭"), h("option", { value: "on", selected: !!cfg[name] }, "开启"));
   const entry = text("entry_host", "选填，如 edge.example.com");
   entry.inputMode = "url";
   const legacy = cfg.legacy_entry_hosts || [];
@@ -73,17 +78,21 @@ export function settingsView(ctx) {
     section("server", "realm",
       row("程序路径", text("realm_bin", "使用程序目录里的 realm"), "留空时使用与 realmctl 同目录的程序。"),
       row("日志级别", level), row("TCP 超时（秒）", seconds("tcp_timeout", 1)), row("UDP 超时（秒）", seconds("udp_timeout", 1))),
+    cfg.metering !== undefined && section("traffic", "流量与告警",
+      row("端口流量计量", toggle("metering"), "用 Linux nftables 记录每条规则的客户端侧流量。仅计数，不改变放行策略。"),
+      row("后台离线监测", toggle("monitor"), "面板关闭后，每 30 秒检查一次已连接的服务器。")),
     section("monitor", "面板",
+      cfg.panel_https !== undefined && row("HTTPS", toggle("panel_https"), "下次启动面板时生效。默认使用独立自签名证书，也可用 --cert 和 --key 指定证书。"),
       row("监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。只允许本机访问可填 127.0.0.1:8686。")),
     h("div", { class: "settings-actions" }, revert));
   form.prepend(error);
-  if (ctx.server) {
+  if (ctx.server || !ctx.admin) {
     for (const item of form.elements) {
-      if (ctx.readOnly || ["realm_bin", "api_listen", "firewall"].includes(item.name)) item.disabled = true;
+      if (ctx.readOnly || ["realm_bin", "api_listen", "firewall", "metering", "monitor", "panel_https"].includes(item.name)) item.disabled = true;
     }
     form.prepend(h("p", { class: "hint remote-limit" }, ctx.readOnly
       ? "当前仅可查看服务器配置。外观设置仍可在本浏览器调整。"
-      : "程序路径、面板地址和防火墙模式仅能在被控端本机修改。"));
+      : "程序路径、面板、流量计量、后台监测和防火墙模式仅允许服务器本机管理员修改。"));
   }
   const controls = [...form.elements].filter(item => item.name && !item.disabled);
   const original = new Map(controls.map(control => [control, control.value]));
@@ -110,6 +119,7 @@ export function settingsView(ctx) {
     for (const control of changes()) {
       const value = control.value.trim();
       if (control.name === "nameservers") body.nameservers = value.split(/[\s,，]+/).filter(Boolean);
+      else if (control.hasAttribute("data-switch")) body[control.name] = value === "on";
       else body[control.name] = control.type === "number" ? Number(value) : value;
     }
     if (legacy.length && body.entry_host !== undefined && !await confirmAction(
@@ -132,7 +142,12 @@ export function settingsView(ctx) {
   });
   const exit = button("退出登录", "logout", ctx.signOut, "secondary");
   return h("div", { class: "settings" }, form, appearance(),
-    h("div", { class: "settings-links" }, button("服务器管理", "network", ctx.servers, "secondary")),
+    h("div", { class: "settings-links" }, button("服务器管理", "network", ctx.servers, "secondary"),
+      ctx.admin && button("账号管理", "team", () => showTeam(ctx), "secondary")),
+    !ctx.user.legacy && h("div", { class: "tool-line settings-extra" },
+      ov.supports_policy && button("历史与备份", "history", () => openHistory(ctx), "secondary"),
+      ctx.owner && button("SSH 批量安装", "terminal", () => openDeploy(ctx), "secondary"),
+      h("small", { class: "hint" }, ctx.user.name + " · " + roles[ctx.user.role])),
     h("div", { class: "about" }, h("div", {},
       h("strong", {}, ov.hostname || "本机"), h("p", { class: "hint" },
         "面板 " + buildVersion + "　服务 " + (ov.version || "未知"),

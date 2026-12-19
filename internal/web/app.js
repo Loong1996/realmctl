@@ -8,14 +8,21 @@ import { openServers, serverButton } from "./peers.js";
 import { targetEditor } from "./targets.js";
 import { settingsView } from "./settings.js";
 
+import { fleetPages, fleetHeader, fleetView } from "./fleet.js";
+import { startFeed, stopFeed, visibility } from "./live.js";
+import { openBatch, openHistory } from "./changes.js";
+import { roles } from "./shared.js";
+import { showTeam } from "./administration.js";
+
 const app = document.getElementById("app");
-const pages = {
+const devicePages = {
   "/": ["总览", "overview", "events", overviewView],
   "/rules": ["转发规则", "rules", "rules", listView],
   "/allow": ["白名单", "shield", "allows", listView],
   "/log": ["事件记录", "log", "events", logView],
   "/settings": ["设置", "settings", "settings", settingsView],
 };
+const pages = { ...devicePages, ...fleetPages };
 function route() {
   const [path, query] = location.hash.slice(1).split("?");
   const params = new URLSearchParams(query);
@@ -32,12 +39,15 @@ function isCurrent(ctx) {
   return !!ctx && ctx.page === page && ctx.server === server;
 }
 let active;
+let pendingRule;
 let loading;
 let saving = false;
 
 function showLogin(expired) {
+  stopFeed(true);
   loading?.abort();
   active = null;
+  pendingRule = null;
   clearFilters();
   document.querySelectorAll("dialog").forEach(dlg => dlg.close());
   document.getElementById("toast").replaceChildren();
@@ -45,7 +55,7 @@ function showLogin(expired) {
   const error = errorLine();
   if (expired) error.textContent = "本次登录已失效，请使用终端中的新密码。";
   const password = h("input", {
-    name: "password", type: "password", required: true, placeholder: "面板密码",
+    name: "password", type: "password", required: true, placeholder: "面板密码或个人访问码",
     "aria-label": "面板密码", autocomplete: "current-password", autocapitalize: "none", spellcheck: "false",
   });
   const reveal = iconButton("显示密码", "eye", () => {
@@ -78,7 +88,7 @@ function showLogin(expired) {
     h("form", { class: "login glass", onsubmit: signIn },
       logo(86), h("h1", {}, "realmctl"), h("p", { class: "login-title" }, "端口转发控制台"),
       h("div", { class: "password" }, icon("lock", 19), password, reveal), error, submit,
-      h("p", { class: "login-note" }, "密码显示在启动面板的终端中。", h("br"), "关闭面板后，本次密码失效。"),
+      h("p", { class: "login-note" }, "使用终端中的本次密码，", h("br"), "或管理员分配的个人访问码。"),
       !window.isSecureContext && location.protocol === "http:" &&
         h("p", { class: "connection-note" }, "此 HTTP 连接未加密，建议通过 SSH 隧道或 HTTPS 访问。"),
       h("span", { class: "ver" }, buildVersion))));
@@ -86,9 +96,20 @@ function showLogin(expired) {
 }
 
 // Keep the navigation surface in place across page changes.
+function scopeLink(ctx) {
+  if (ctx.user?.legacy) return null;
+  const back = ctx.server || ctx.local ? ctx.server : ctx.data?.servers?.[0]?.id;
+  return ctx.global && !back && !ctx.local
+    ? button("选择服务器", "server", ctx.servers, "scope-link")
+    : h("a", { class: "scope-link btn", href: ctx.global ? link("/", back) : ctx.link("/fleet") },
+      icon(ctx.global ? "server" : "grid", 18), ctx.global ? "单机视图" : "全局视图");
+}
+function mobilePicker(ctx) { return h("div", { class: "mobile-picker" }, serverButton(ctx), scopeLink(ctx)); }
+
 function sidebar() {
   const nav = h("nav", { "aria-label": "主导航" });
-  const links = Object.entries(pages).map(([path, [name, symbol]]) => {
+  let globalMode, links = [];
+  const build = items => Object.entries(items).map(([path, [name, symbol]]) => {
     const count = h("span", { class: "count" });
     const link = h("a", { href: "#" + path }, icon(symbol, 21), h("span", {}, name), count);
     nav.append(link);
@@ -97,22 +118,30 @@ function sidebar() {
   const version = h("span", { class: "ver", title: "面板版本 " + buildVersion });
   const picker = h("div", { class: "desktop-picker" });
   const brand = h("a", { class: "brand", href: "#/" }, logo(40), h("span", {}, "realmctl", version));
+  const admin = button("账号管理", "team", () => showTeam(active), "servers-entry");
   const node = h("aside", { class: "side glass" }, brand, picker, nav,
-    h("div", { class: "side-foot" },
+    h("div", { class: "side-foot" }, admin,
       button("服务器管理", "network", () => active?.servers(), "servers-entry"),
       h("div", { class: "appearance" }, themeSwitch(), iconButton("退出登录", "logout", signOut))));
   function update(ctx) {
     const { page, ov } = ctx;
+    if (globalMode !== ctx.global) {
+      globalMode = ctx.global;
+      nav.replaceChildren();
+      links = build(ctx.global ? fleetPages : devicePages);
+    }
     version.textContent = buildVersion;
+    admin.hidden = !ctx.admin;
     brand.href = ctx.link("/");
     picker.replaceChildren(serverButton(ctx));
+    if (!ctx.user?.legacy) picker.append(scopeLink(ctx));
     links.forEach(({ path, link, count }, i) => {
       link.href = ctx.link(path);
       if (page === path) {
         link.setAttribute("aria-current", "page");
         nav.style.setProperty("--index", i);
       } else link.removeAttribute("aria-current");
-      const total = path === "/rules" ? ov.rule_count : path === "/allow" ? ov.allow_count : null;
+      const total = path === "/alerts" ? ctx.data?.alerts?.filter(a => !a.read).length || null : path === "/rules" ? ov.rule_count : path === "/allow" ? ov.allow_count : null;
       count.textContent = total ?? "";
       count.hidden = total == null;
       if (total != null) count.title = "共 " + total + " 条，含已停用";
@@ -151,7 +180,7 @@ function header(ctx) {
   const tools = h("div", { class: "tools" });
   const reload = iconButton("刷新数据", "reload", () => refresh(ctx), "glass");
   tools.append(reload);
-  if (!ctx.readOnly && (page === "/" || page === "/allow")) {
+  if ((!ctx.readOnly || ctx.toggleOnly) && (page === "/" || page === "/allow")) {
     const sync = button("立即同步", "sync", async () => {
       if (saving) return;
       const ok = await confirmAction("立即同步？", "重新解析来源域名，并按已保存的配置更新防火墙和 realm。转发配置有变化时，realm 会重启。", "立即同步", false);
@@ -167,17 +196,19 @@ function header(ctx) {
     tools.append(sync);
   }
   if (!ctx.readOnly && page === "/rules" && Array.isArray(ctx.data.targets)) {
+    if (ctx.data.config_revision) tools.append(iconButton("批量操作", "batch", () => openBatch(ctx), "glass"));
     tools.append(button("多端口配置", "layers", () => targetEditor(ctx), "glass bulk-open"));
   }
   if (!ctx.readOnly && (page === "/" || page === "/rules")) {
     tools.append(button("添加转发", "plus", () => ruleEditor(ctx), "primary"));
   }
   if (!ctx.readOnly && page === "/allow") tools.append(button("添加来源", "plus", () => allowEditor(ctx), "primary"));
+  if (page === "/log" && ov.supports_policy) tools.append(button("配置历史", "history", () => openHistory(ctx), "glass"));
   if (!ctx.readOnly && page === "/settings") {
     tools.append(h("button", { class: "btn primary", type: "submit", form: "settings", id: "save", disabled: true }, "保存设置"));
   }
   return h("header", { class: "toolbar" },
-    h("div", { class: "mobile-picker" }, serverButton(ctx)),
+    mobilePicker(ctx),
     h("h1", {}, pages[page][0]),
     page === "/" && h("span", { class: "health " + tone }, message), tools);
 }
@@ -193,7 +224,7 @@ async function refresh(ctx) {
 }
 
 async function change(ctx, path, method, body, success, revision) {
-  if (ctx.readOnly) throw new Error("当前服务器仅授予只读权限");
+  if (ctx.readOnly && !(ctx.toggleOnly && (method === "PATCH" || path === "/api/sync"))) throw new Error("当前服务器仅授予只读权限");
   if (saving || active !== ctx || !isCurrent(ctx)) return;
   saving = true;
   try {
@@ -235,12 +266,16 @@ async function load({ preserve = false } = {}) {
   const apiPath = path => server ? "/api/peers/servers/" + encodeURIComponent(server) + path.slice(4) : path;
   const ctx = {
     page, server, main, signOut, apiPath, sidebar: last?.sidebar || sidebar(),
+    signal, global: Object.hasOwn(fleetPages, page), reload: () => active === ctx && load({ preserve: true }),
+    openRule: (id, rule) => { pendingRule = { server: id === "local" ? "" : id, rule }; ctx.go("/rules", id); },
+    go: (where, id = server) => { if (!saving && active === ctx) location.hash = link(where, id === "local" ? "" : id); },
     link: path => link(path, server),
     get: path => request(apiPath(path), "GET", undefined, signal),
     change: (...args) => change(ctx, ...args),
     select: id => {
       if (saving || active !== ctx) return;
-      if (id === server) refresh(ctx);
+      if (ctx.global) ctx.go("/", id);
+      else if (id === server) refresh(ctx);
       else location.hash = link(page, id);
     },
     servers: () => { if (!saving && active === ctx) openServers(ctx); },
@@ -254,6 +289,28 @@ async function load({ preserve = false } = {}) {
     last.main.inert = true;
   }
   try {
+    const user = await request("/api/session", "GET", undefined, signal).catch(e => {
+      if (e.status === 404) return { id: "owner", name: "本机管理员", role: "admin", legacy: true };
+      throw e;
+    });
+    if (signal.aborted || !authenticated()) return;
+    ctx.user = user;
+    ctx.admin = user.role === "admin";
+    ctx.owner = user.id === "owner";
+    ctx.local = ctx.admin || user.servers?.includes("local");
+    if (!ctx.global && !server && !ctx.local) {
+      history.replaceState(null, "", link("/fleet", ""));
+      return load();
+    }
+    if (ctx.global) {
+      const frame = await request("/api/fleet" + (preserve ? "?refresh=1" : ""), "GET", undefined, signal);
+      if (signal.aborted || !authenticated()) return;
+      const online = frame.servers.filter(n => n.online).length;
+      Object.assign(ctx, { data: frame, ov: {}, label: "全部服务器", health: [online === frame.servers.length ? "good" : "bad", online + " / " + frame.servers.length + " 在线"] });
+      main.classList.add("fleet-view");
+      main.append(fleetHeader(ctx, mobilePicker(ctx)), fleetView(ctx));
+      document.title = title + " · realmctl";
+    } else {
     if (server) {
       const directory = await request("/api/peers", "GET", undefined, signal);
       ctx.peer = directory.servers.find(item => item.id === server);
@@ -267,21 +324,23 @@ async function load({ preserve = false } = {}) {
     if (signal.aborted || !authenticated()) return;
     if (server && !ov.remote) throw new Error("未能确认远程服务器身份，请重新配对。");
     Object.assign(ctx, {
-      ov, data, readOnly: !!server && ov.access_role !== "manage",
+      ov, data, readOnly: ["read", "operate"].includes(user.role) || !!server && ov.access_role !== "manage",
+      toggleOnly: user.role === "operate" && (!server || ov.access_role === "manage"),
       label: ctx.peer?.name || ov.hostname || "本机", health: health(ov),
     });
     const toolbar = header(ctx);
     const view = render(ctx);
     const banner = server && h("div", { class: "remote-context" },
       icon("link", 17), h("span", {}, "正在管理 ", h("strong", {}, ctx.label), "　" + ctx.peer.address),
-      h("span", { class: "permission" }, ctx.readOnly ? "只读" : "可管理"),
-      button("回到本机", null, () => ctx.select(""), "link"));
+      h("span", { class: "permission" }, ctx.toggleOnly ? "仅启停" : ctx.readOnly ? "只读" : "可管理"),
+      ctx.local && button("回到本机", null, () => ctx.select(""), "link"));
     ctx.updates = h("div", { class: "notice update-notice", role: "status", hidden: true });
     main.append(toolbar, h("div", { class: "view" }, banner, ctx.updates, warnings(ctx), view));
     main.querySelectorAll('a[href^="#/"]').forEach(a => {
-      a.href = ctx.link(a.getAttribute("href").slice(1));
+      if (!a.getAttribute("href").includes("?")) a.href = ctx.link(a.getAttribute("href").slice(1));
     });
     document.title = title + " · " + ctx.label + " · realmctl " + (ov.version || buildVersion);
+    }
   } catch (e) {
     if (signal.aborted || !authenticated()) return;
     ctx.failed = true;
@@ -289,12 +348,14 @@ async function load({ preserve = false } = {}) {
     ctx.health = ["bad", "连接失败"];
     ctx.label = ctx.peer?.name || (server ? "远程服务器" : "本机");
     document.title = "连接失败 · " + ctx.label + " · realmctl";
-    main.append(h("header", { class: "toolbar" }, h("div", { class: "mobile-picker" }, serverButton(ctx)), h("h1", {}, title)),
+    main.append(h("header", { class: "toolbar" }, mobilePicker(ctx), h("h1", {}, title)),
       empty("warning", server ? "无法读取 " + ctx.label : "无法读取数据", e.message,
         h("div", { class: "retry-actions" }, button("重新加载", "reload", () => load(), "primary"),
-          server && button("回到本机", null, () => ctx.select(""), "secondary"))));
+          server && ctx.local && button("回到本机", null, () => ctx.select(""), "secondary"),
+          !ctx.local && button("退出登录", "logout", signOut, "secondary"))));
   }
   active = ctx;
+  if (!ctx.user?.legacy) startFeed(acceptFrame);
   ctx.sidebar.update(ctx);
   if (last) last.main.replaceWith(main);
   else app.replaceChildren(h("div", { class: "window" }, ctx.sidebar.node, main));
@@ -302,8 +363,17 @@ async function load({ preserve = false } = {}) {
   main.addEventListener("scroll", updateEdge, { passive: true });
   main.scrollTop = scroll;
   updateEdge();
+  if (pendingRule) {
+    const pending = pendingRule;
+    pendingRule = null;
+    if (page === "/rules" && pending.server === server && !ctx.failed && !ctx.readOnly) {
+      const rule = ctx.data.rules.find(r => r.id === pending.rule);
+      if (rule) ruleEditor(ctx, rule);
+      else toast("这条规则已被移除。", "warning");
+    }
+  }
   if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
-  else if (!preserve && last) main.focus({ preventScroll: true });
+  else if (!preserve && last && !document.querySelector("dialog[open]")) main.focus({ preventScroll: true });
   return ctx;
 }
 
@@ -335,11 +405,53 @@ load();
 
 // A second controller can update this server at any time. Notify instead of
 // replacing the form or the list under the operator's pointer.
+function acceptFrame(frame) {
+  const ctx = active;
+  if (!ctx || !isCurrent(ctx) || saving || ctx.main.inert || ctx.failed) return;
+  if (!frame) {
+    ctx.feedState?.(false);
+    return;
+  }
+  if (frame.session && (frame.session.role !== ctx.user.role || frame.session.name !== ctx.user.name ||
+    JSON.stringify(frame.session.servers) !== JSON.stringify(ctx.user.servers))) {
+    document.querySelectorAll("dialog[open]").forEach(dlg => dlg.close());
+    load({ preserve: true });
+    return;
+  }
+  if (ctx.global) {
+    ctx.feedState?.(true);
+    ctx.data = frame;
+    ctx.accept?.(frame);
+    const online = frame.servers.filter(n => n.online).length;
+    const msg = online + " / " + frame.servers.length + " 在线";
+    const alerts = frame.alerts.filter(a => !a.read).length;
+    if (ctx.health[1] !== msg || ctx.unread !== alerts) {
+      ctx.unread = alerts;
+      ctx.health = [online === frame.servers.length ? "good" : "bad", msg];
+      ctx.sidebar.update(ctx);
+      ctx.main.querySelector(".mobile-picker .peer-identity small").textContent = msg;
+    }
+    return;
+  }
+  const item = frame.servers.find(n => n.id === (ctx.server || "local"));
+  if (!item || !item.online) {
+    if (ctx.server) checkSharedView();
+    return;
+  }
+  ctx.ov.live = item.live;
+  ctx.main.querySelectorAll("[data-rule-health]").forEach(el => {
+    const status = item.live?.rules?.[el.dataset.ruleHealth]?.listen;
+    if (status) el.dataset.state = status;
+  });
+  if ((ctx.server && item.role !== ctx.ov.access_role && ["admin", "manage"].includes(ctx.user.role)) || item.revision !== ctx.ov.config_revision) {
+    checkSharedView();
+  }
+}
 async function checkSharedView() {
   const ctx = active;
   const idle = () => ctx && ctx === active && isCurrent(ctx) && !saving &&
     !ctx.main.inert && !document.hidden && !document.querySelector("dialog[open]");
-  if (!idle() || !ctx.ov.shared || ctx.checking || ctx.failed) return;
+  if (!idle() || ctx.global || ctx.checking || ctx.failed) return;
   ctx.checking = true;
   try {
     const latest = await ctx.get("/api/overview");
@@ -368,5 +480,5 @@ async function checkSharedView() {
     if (ctx.main.scrollTop > 120) toast(message, "warning");
   }
 }
-document.addEventListener("visibilitychange", checkSharedView);
-setInterval(checkSharedView, 20000);
+document.addEventListener("visibilitychange", () => { if (authenticated()) { visibility(acceptFrame); checkSharedView(); } });
+setInterval(() => { if (active?.ov.shared) checkSharedView(); }, 20000);

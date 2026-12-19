@@ -78,6 +78,10 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请检查服务器名称和配对码")
 		return
 	}
+	if body.SSH != "" && operator(r).ID != "owner" {
+		writeErr(w, 403, "SSH 主机配对仅限本机面板所有者")
+		return
+	}
 	server, err := s.Peers.ConnectSSH(r.Context(), body.Code, body.Name, body.SSH)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())

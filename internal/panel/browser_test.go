@@ -62,6 +62,11 @@ func TestPanelBrowser(t *testing.T) {
 }
 
 func browserPanel(t *testing.T, seed func(*model.State)) string {
+	addr, _ := browserNode(t, seed)
+	return addr
+}
+
+func browserNode(t *testing.T, seed func(*model.State)) (string, *api.Server) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -109,5 +114,63 @@ func browserPanel(t *testing.T, seed func(*model.State)) string {
 	panel := httptest.NewServer(handler("test-panel", proxy))
 	t.Cleanup(panel.Close)
 
-	return panel.URL
+	return panel.URL, service
+}
+
+// Dedicated fleet fixture. Real state, panel authorization, mTLS and HTTP
+// requests; no OS firewall changes, external DNS, SSH or traffic collection.
+func fleetPanel(t *testing.T) string {
+	t.Helper()
+	root, a := browserNode(t, func(s *model.State) {
+		s.Settings.EntryHost = "hk.example.com"
+		s.Allows = []model.Allow{{ID: "home", Kind: "ip", Value: "192.0.2.19", Enabled: true, Remark: "家庭网络"}, {ID: "office", Kind: "ip", Value: "198.51.100.18", Enabled: true, Remark: "办公室", Scoped: true}}
+		s.Rules = []model.Rule{
+			{ID: "rulea", Name: "文件同步", Enabled: true, ListenAddr: "0.0.0.0", ListenPort: 22000, RemoteHost: "jp.example.com", RemotePort: 22001, TCP: true},
+			{ID: "ruleb", Name: "家庭相册", Enabled: true, ListenAddr: "0.0.0.0", ListenPort: 443, RemoteHost: "10.0.0.11", RemotePort: 8080, TCP: true},
+			{ID: "rulec", Name: "会议", Enabled: false, ListenAddr: "0.0.0.0", ListenPort: 3478, RemoteHost: "10.0.0.17", RemotePort: 3478, UDP: true},
+		}
+		s.Targets = map[string]model.Target{"jp.example.com": {Name: "东京接入"}, "10.0.0.11": {Name: "家庭 NAS"}, "10.0.0.17": {Name: "会议主机"}}
+	})
+	for i, name := range []string{"东京中转", "杭州边缘"} {
+		_, peer := browserNode(t, func(s *model.State) {
+			s.Settings.EntryHost = []string{"jp.example.com", "hz.example.com"}[i]
+			s.Allows = []model.Allow{{ID: "src", Kind: "ip", Value: "192.0.2.9", Enabled: true}}
+			s.Rules = []model.Rule{{ID: "files", Name: "归档", Enabled: true, ListenAddr: "0.0.0.0", ListenPort: 22001 + i, RemoteHost: "10.9.0.1", RemotePort: 22000, TCP: true}}
+		})
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := ln.Addr().String()
+		ln.Close()
+		if err = peer.Peers.Listen(address); err != nil {
+			t.Fatal(err)
+		}
+		role := []string{"manage", "read"}[i]
+		code, err := peer.Peers.Invite("", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, err := a.Peers.Connect(context.Background(), code.Code, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.Peers.Group(server.ID, []string{"东亚", "华东"}[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+func TestFleetBrowser(t *testing.T) {
+	browser := os.Getenv("REALMCTL_TEST_BROWSER")
+	if browser == "" {
+		t.Skip("set REALMCTL_TEST_BROWSER to run Playwright")
+	}
+	url := fleetPanel(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "testdata/fleet.py", url, browser)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", browser, err, out)
+	}
 }

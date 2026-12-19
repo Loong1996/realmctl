@@ -52,7 +52,7 @@ export async function request(path, method = "GET", body, signal, revision) {
     });
     if (response.status === 401) {
       if (session && session === token) logout(true);
-      throw new Error("密码不正确，请使用启动面板的终端中显示的密码。");
+      throw new Error("密码不正确，请核对面板密码或个人访问码。");
     }
     const data = await response.json().catch(() => null);
     if (!response.ok) {
@@ -73,5 +73,40 @@ export async function request(path, method = "GET", body, signal, revision) {
   } finally {
     clearTimeout(timeout);
     signal?.removeEventListener("abort", cancel);
+  }
+}
+
+// A streamed fetch keeps the bearer out of URLs and browser history. Each
+// stream is bounded by the server, then renewed while the panel is active.
+export async function subscribe(signal, receive) {
+  const session = token;
+  let retry = 900;
+  while (!signal.aborted && session && session === token) {
+    try {
+      const res = await fetch("/api/live", { headers: { Authorization: "Bearer " + session },
+        cache: "no-store", signal });
+      if (res.status === 401) { if (session === token) logout(true); return; }
+      if (res.status === 404) return;
+      if (!res.ok || !res.body) throw new Error("实时连接不可用");
+      const reader = res.body.getReader(), decoder = new TextDecoder();
+      let line = "";
+      while (!signal.aborted) {
+        const frame = await reader.read();
+        if (frame.done) break;
+        const lines = (line + decoder.decode(frame.value, { stream: true })).split("\n");
+        line = lines.pop();
+        for (const part of lines) {
+          if (part.startsWith("data: ") && session === token && !signal.aborted) {
+            receive(JSON.parse(part.slice(6)));
+            retry = 900;
+          }
+        }
+      }
+    } catch {
+      if (signal.aborted) return;
+      receive(null);
+      retry = Math.min(retry * 2, 16000);
+    }
+    if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, retry));
   }
 }

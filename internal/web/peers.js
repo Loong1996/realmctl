@@ -1,19 +1,22 @@
 import { request } from "./api.js";
+import { openDeploy, receiveServer, reverseConnect } from "./administration.js";
+import { line, pick, roles } from "./shared.js";
 import { icon } from "./icons.js";
 import { h, button, iconButton, segment, sheet, errorLine, showError, busy, confirmAction, copyText, empty } from "./ui.js";
 
-const roleName = role => role === "manage" ? "可管理" : "只读";
+const roleName = role => roles[role] || "只读";
 const shortID = id => id.slice(0, 12);
 const identity = (name, extra) => h("span", { class: "peer-identity" }, h("strong", {}, name), h("small", {}, extra));
 const peerIcon = name => h("span", { class: "peer-icon" }, icon(name, 20));
 
 export function serverButton(ctx) {
   const [tone, message] = ctx.health;
-  const status = ctx.server ? (ctx.failed ? message : "远程 · " + roleName(ctx.ov.access_role)) : "本机 · " + message;
+  const status = ctx.global ? message : ctx.failed ? message : ctx.server
+    ? "远程 · " + (ctx.toggleOnly ? "仅启停" : ctx.readOnly ? "只读" : roleName(ctx.ov.access_role)) : "本机 · " + message;
   return h("button", {
     type: "button", class: "server-picker " + tone, title: "切换或管理服务器", "aria-haspopup": "dialog",
     "aria-label": "服务器管理 " + ctx.label + " " + status, onclick: ctx.servers,
-  }, peerIcon(ctx.server ? "server" : "monitor"), identity(ctx.label, status), icon("unfold", 16));
+  }, peerIcon(ctx.global ? "grid" : ctx.server ? "server" : "monitor"), identity(ctx.label, status), icon("unfold", 16));
 }
 
 function field(label, input, hint) {
@@ -45,6 +48,7 @@ export function openServers(ctx) {
   dlg.querySelector(".sheet-head").insertBefore(reloadButton, dlg.querySelector(".sheet-head .icon-btn"));
   dlg.append(h("div", { class: "peer-content" }, owner, tabs, body, error));
   dlg.addEventListener("close", () => tasks.abort(), { once: true });
+  tabs.hidden = !ctx.admin;
   tabs.inert = true;
   dlg.showModal();
 
@@ -111,7 +115,7 @@ export function openServers(ctx) {
   function permission(server) {
     const badge = h("span", { class: "permission" }, server ? "核对中" : "本机");
     if (server) overview(server).then(ov => {
-      badge.textContent = roleName(ov.access_role);
+      badge.textContent = roleName(ctx.user.role === "read" ? "read" : ctx.user.role === "operate" && ov.access_role === "manage" ? "operate" : ov.access_role);
     }).catch(e => {
       badge.textContent = e.status === 403 ? "未授权" : "未连接";
       badge.title = e.message;
@@ -124,15 +128,15 @@ export function openServers(ctx) {
     const id = server?.id || "";
     const name = server?.name || directory.hostname;
     const detail = h("small", { class: "peer-status" }, "正在连接…");
-    const current = id === ctx.server;
+    const current = !ctx.global && id === ctx.server;
     const choose = h("button", {
       type: "button", class: "choose-peer", onclick: () => select(id),
       title: local ? "管理本机" : server.address + " · " + shortID(id),
     }, h("span", { class: "sr-only" }, "切换到 "), peerIcon(local ? "monitor" : "server"),
     h("span", { class: "peer-identity" },
       h("strong", {}, name, current && icon("check", 15)),
-      !local && h("small", {}, server.address), detail), permission(server), icon("next", 15));
-    const edit = !local && iconButton("编辑连接 " + name, "more", () => editServerForm(server));
+      !local && h("small", {}, [server.group, server.ssh ? "SSH · " + server.ssh : server.address].filter(Boolean).join(" · ")), detail), permission(server), icon("next", 15));
+    const edit = ctx.admin && !local && iconButton("编辑连接 " + name, "more", () => editServerForm(server));
     overview(server).then(ov => {
       const state = ov.realm_error || ov.firewall_error ? "同步异常" :
         ov.realm_running ? "转发运行中" : ov.rule_enabled ? "转发未运行" : "在线";
@@ -146,10 +150,16 @@ export function openServers(ctx) {
   }
 
   function serverList() {
-    const pair = button("连接服务器", "plus", connectForm, "primary");
+    const pair = ctx.admin && button("连接服务器", "plus", connectForm, "primary");
     return h("div", {}, h("div", { class: "peer-heading" }, h("h3", {}, "可切换的服务器"), pair),
-      h("ul", { class: "group peer-list" }, serverRow(), directory.servers.map(serverRow)),
-      h("p", { class: "hint" }, "只需当前管理端能连接对端的管理地址。浏览器始终连接当前面板。"));
+      h("ul", { class: "group peer-list" }, ctx.local && serverRow(), directory.servers.map(serverRow)),
+      ctx.admin && !ctx.user.legacy && line(
+        ctx.owner && button("SSH 批量安装", "terminal", () => openDeploy(ctx, reload), "secondary"),
+        button("接收主动连入", "link", () => {
+          if (directory.running) receiveServer(directory.listen, reload);
+          else { tabs.lastChild.click(); showError(error, "请先开启本机管理监听，再为被控端生成接收码。"); }
+        }, "secondary")),
+      h("p", { class: "hint" }, "浏览器始终连接当前面板。点击服务器名称切换操作对象。"));
   }
 
   function relationGraph() {
@@ -176,7 +186,7 @@ export function openServers(ctx) {
           h("img", { src: "relay.svg", alt: "", width: 72, height: 68 }), h("strong", {}, hostname), h("small", {}, "当前管理端")),
         arrow(), side(servers, false)),
       h("p", { class: "hint" }, "箭头从管理端指向被控端，只展示本机的直接关系。授权不会传递。点击被控服务器可切换操作对象。"),
-      !directory.running && controllers.length > 0 && h("p", { class: "hint" }, "本机监听已关闭，已授权的管理端暂时无法连接。"));
+      !directory.running && controllers.some(c => !c.reverse) && h("p", { class: "hint" }, "本机监听已关闭，直接连入的管理端暂时无法连接。"));
   }
 
   function editServerForm(server) {
@@ -184,6 +194,10 @@ export function openServers(ctx) {
     const path = "/api/peers/servers/" + server.id;
     const name = h("input", { type: "text", value: server.name, required: true, maxlength: 64 });
     const address = addressInput(server.address);
+    address.disabled = !!server.reverse;
+    const group = h("input", { value: server.group, placeholder: "选填，如华东机房", maxlength: 64, list: "peer-groups" });
+    const groups = h("datalist", { id: "peer-groups" },
+      [...new Set(directory.servers.map(s => s.group).filter(Boolean))].map(value => h("option", { value })));
     const submit = h("button", { type: "submit", class: "btn primary" }, "保存连接");
     const remove = button("移除连接", "disconnect", async () => {
       if (!await confirmAction("移除“" + server.name + "”？", "仅移除本机保存的连接，不会删除转发。要撤销本机的访问权限，请在对端的「谁能管理本机」中撤销授权。", "移除")) return;
@@ -199,13 +213,17 @@ export function openServers(ctx) {
       event.preventDefault();
       action(submit, async () => {
         directory = await request(path, "PUT", { name: name.value.trim(), address: address.value.trim() });
+        if (group.value.trim() !== (server.group || "")) {
+          directory = await request(path + "/group", "PUT", { group: group.value.trim() });
+        }
         if (!dlg.open) return;
         if (ctx.server === server.id) {
           dlg.close();
           ctx.select(server.id);
         } else render();
       });
-    } }, h("h3", {}, "编辑连接"), field("服务器名称", name), field("连接地址", address),
+    } }, h("h3", {}, "编辑连接"), field("服务器名称", name), !ctx.user.legacy && field("服务器分组", group), groups,
+    field(server.ssh ? "SSH 回环地址" : "连接地址", address, server.ssh && "SSH 主机 " + server.ssh),
     h("p", { class: "hint" }, "服务器身份 " + shortID(server.id) + "。更改地址时会先核对原服务器证书与授权，验证失败则保留现有连接。"),
     h("div", { class: "peer-actions" }, remove, button("取消", null, render, "secondary"), submit)));
     name.focus();
@@ -213,6 +231,10 @@ export function openServers(ctx) {
 
   function connectForm() {
     reloadButton.hidden = true;
+    const route = pick("连接方式", [["", "直连 · 双向 TLS"]], "");
+    if (ctx.owner) request("/api/ssh", "GET", undefined, tasks.signal).then(result => {
+      for (const value of result.hosts) route.append(h("option", { value }, "SSH · " + value));
+    }).catch(() => {});
     const name = h("input", { type: "text", placeholder: "选填，默认使用对端主机名", maxlength: 64, autocomplete: "off" });
     const code = h("textarea", { name: "pair_code", required: true, rows: 4, maxlength: 8192, autocomplete: "off", spellcheck: "false",
       placeholder: "realmctl-v1.…", autocapitalize: "none" });
@@ -221,7 +243,7 @@ export function openServers(ctx) {
     body.replaceChildren(h("form", { class: "peer-form", onsubmit: event => {
       event.preventDefault();
       action(submit, async () => {
-        const server = await request("/api/peers/servers", "POST", { name: name.value.trim(), code: code.value.trim() });
+        const server = await request("/api/peers/servers", "POST", { name: name.value.trim(), code: code.value.trim(), ssh: route.value });
         code.value = "";
         if (!dlg.open) return;
         dlg.close();
@@ -229,6 +251,8 @@ export function openServers(ctx) {
       });
     } }, h("h3", {}, "连接服务器"),
     h("p", { class: "hint" }, "在被控端的「谁能管理本机」中生成配对码，或在被控端终端执行 realmctl peer invite。只使用来自可信管理员的配对码。"),
+    ctx.owner && !ctx.user.legacy && field("连接方式", route,
+      "SSH 仅连接清单主机的回环地址，请使用 127.0.0.1 管理监听生成的配对码。新主机可直接选「SSH 批量安装」。"),
     field("服务器名称", name), field("一次性配对码", code),
     h("div", { class: "peer-actions" }, button("取消", null, render, "secondary"), submit)));
     code.focus();
@@ -253,7 +277,7 @@ export function openServers(ctx) {
       });
     }, "link remove");
     return h("li", { class: "peer-row grant" }, peerIcon("monitor"),
-      identity(grant.name, shortID(grant.id) + " · " + roleName(grant.role)), edit, revoke);
+      identity(grant.name, shortID(grant.id) + " · " + roleName(grant.role) + (grant.reverse ? " · 主动连接" : "")), edit, revoke);
   }
 
   function accessList() {
@@ -271,7 +295,7 @@ export function openServers(ctx) {
       render();
     }), "primary");
     const stop = button("关闭监听", null, async () => {
-      if (!await confirmAction("关闭远程管理？", "所有管理端将暂时无法操作 " + directory.hostname + "，未使用的配对码随即失效。现有转发和已保存的授权保留。", "关闭监听")) return;
+      if (!await confirmAction("关闭远程管理？", "所有直接连入的管理端将暂时无法操作 " + directory.hostname + "，未使用的配对码随即失效。主动连出的授权、转发和已保存的配对保留。", "关闭监听")) return;
       await action(stop, async () => {
         directory = await request("/api/peers/listen", "PUT", { listen: "" });
         render();
@@ -287,6 +311,8 @@ export function openServers(ctx) {
         : "建议使用管理端可达的内网 IP。开启后随 serve 常驻，未配对的服务器无权读取或修改配置。"),
       directory.error && h("p", { class: "error" }, directory.error),
       running && invitationForm(),
+      !ctx.user.legacy && line(button("主动连接管理端", "link", () => reverseConnect(reload), "secondary"),
+        running && button("生成接收码", "terminal", () => receiveServer(listen, reload), "link")),
       h("div", { class: "peer-heading" }, h("h3", {}, "已授权的管理端（" + controllers.length + "）")),
       controllers.length ? h("ul", { class: "group peer-list" }, controllers.map(grantRow)) :
         h("p", { class: "hint" }, "暂无授权。每个管理端使用自己的配对码，权限互相独立。"));

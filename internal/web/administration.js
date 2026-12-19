@@ -1,0 +1,181 @@
+import { request } from "./api.js";
+import { h, button, iconButton, copyText, confirmAction, empty, toast } from "./ui.js";
+import { icon } from "./icons.js";
+import { roles, field, pick, check, checked, selection, hint, line, workSheet } from "./shared.js";
+
+const text = (value, placeholder) => h("input", { type: "text", value, placeholder, autocomplete: "off", maxlength: 64, spellcheck: "false" });
+const level = () => pick("授权范围", [["read", "只读"], ["manage", "可管理"]], "read");
+
+function codeBox(code, title) {
+  const box = h("textarea", { "aria-label": title, rows: 3, readonly: true, spellcheck: "false", onclick: e => e.currentTarget.select() }, code);
+  const copy = button("复制", "copy", () => copyText(code, copy), "secondary");
+  return h("div", { class: "pair-code" }, box, copy);
+}
+
+export function showTeam(ctx) {
+  if (!ctx.admin) return;
+  const work = workSheet("账号管理", "users-sheet");
+  const { body, signal, actions, run } = work;
+  let directory;
+  async function list() {
+    work.loading();
+    const [result, peers] = await Promise.all(["/api/users", "/api/peers"].map(path => request(path, "GET", undefined, signal)));
+    directory = [{ id: "local", name: peers.hostname + "（本机）" }, ...peers.servers];
+    const rows = result.users.map(user => {
+      const own = user.id === ctx.user.id;
+      const access = user.role === "admin" ? "全部服务器" : (user.servers || []).map(id =>
+        directory.find(n => n.id === id)?.name || "已移除的服务器").join("、");
+      return h("li", { class: "actor-row" }, icon("team"),
+        h("div", {}, h("strong", {}, user.name, own && "（当前）"), hint(roles[user.role] + " · " + access)),
+        !own && iconButton("编辑账号 " + user.name, "edit", () => edit(user)),
+        !own && iconButton("撤销账号 " + user.name, "trash", e => {
+          const control = e.currentTarget;
+          run(async () => {
+            if (!await confirmAction("撤销账号？", user.name + " 的个人访问码将立即失效。", "撤销账号")) return;
+            await request("/api/users/" + user.id, "DELETE");
+            await list();
+          }, control, true);
+        }, "remove"));
+    });
+    body.replaceChildren(hint("个人访问码只在面板运行时可用。可按服务器分配权限，变更历史会记录账号。"),
+      rows.length ? h("ul", { class: "group actor-list" }, rows) : empty("team", "还没有个人账号", "可为其他管理员或只读成员创建独立的访问码。"));
+    actions(button("新增账号", "plus", () => edit(), "primary"));
+  }
+  function showKey(result) {
+    body.replaceChildren(h("h3", {}, result.user.name + " · " + roles[result.user.role]), codeBox(result.key, "个人访问码"),
+      hint("访问码只显示这一次。请通过可信渠道交给本人，登录时填在密码栏。如有遗失，请重置访问码。"));
+    actions(button("返回账号列表", null, () => run(list), "primary"));
+  }
+  function edit(user) {
+    const name = text(user?.name, "例如 运维值班");
+    name.maxLength = 40;
+    name.required = true;
+    const role = pick("账号权限", [["read", "只读"], ["operate", "启停转发与同步"], ["manage", "管理规则和来源"], ["admin", "管理员"]], user?.role || "read");
+    const scope = selection("可用服务器", directory.map(n => check(n.name, n.id, user?.servers?.includes(n.id))));
+    const note = hint();
+    const reflect = () => {
+      scope.hidden = role.value === "admin";
+      note.textContent = ({
+        admin: "管理所有服务器、授权和账号。SSH 安装仅限本机启动面板时的管理员。",
+        read: "可查看状态和配置，无法修改。",
+        operate: "可启停单条转发、立即同步，无法编辑规则内容。",
+        manage: "可管理转发、白名单、备份和运行参数，受各服务器授权限制。",
+      })[role.value];
+    };
+    role.onchange = reflect;
+    reflect();
+    const save = button(user ? "保存账号" : "创建访问码", null, () => run(async () => {
+      if (!name.reportValidity()) return;
+      if (role.value === "admin" && user?.role !== "admin" &&
+        !await confirmAction("授予管理员权限？", "此账号可以管理其他账号、系统设置和服务器授权。", "授予权限")) return;
+      const result = await request("/api/users" + (user ? "/" + user.id : ""), user ? "PUT" : "POST",
+        { name: name.value.trim(), role: role.value, servers: checked(scope) });
+      if (result.key) showKey(result); else await list();
+    }, save, true), "primary");
+    const rotate = user && button("重置访问码", "sync", () => run(async () => {
+      if (await confirmAction("重置访问码？", "旧访问码会立即失效，其他成员不受影响。", "重置")) {
+        showKey(await request("/api/users/" + user.id + "/rotate", "POST", {}));
+      }
+    }, rotate, true), "link");
+    body.replaceChildren(field("账号名称", name), field("权限", role), note, scope);
+    actions(rotate || "", button("返回", null, () => run(list), "secondary"), save);
+    name.focus();
+  }
+  run(list);
+}
+
+export function openDeploy(ctx, onDone) {
+  if (!ctx.owner) return;
+  const w = workSheet("SSH 批量安装", "deploy-sheet");
+  const { body, actions, run, dlg, signal } = w;
+  const report = h("div", { class: "report", role: "status" });
+  let poll, selected, permissions, runInstall, inspect;
+  const update = job => {
+    if (!dlg.open) return;
+    const pending = !job.done;
+    const complete = job.items.filter(row => row.server).length;
+    report.replaceChildren(h("h3", {}, pending ? "正在处理…" : job.install ? "已配对 " + complete + " / " + job.items.length : "检查结果"),
+      h("ul", { class: "group" }, job.items.map(row => h("li", { class: "job-row" },
+        h("strong", {}, row.host), h("span", { class: row.error ? "error" : "hint" }, row.error || row.stage),
+        row.server && button("打开", "next", () => { dlg.close(); ctx.select(row.server); }, "link")))));
+    selected.disabled = permissions.disabled = inspect.disabled = runInstall.disabled = pending;
+    if (pending) {
+      clearTimeout(poll);
+      poll = setTimeout(async () => {
+        try { update(await request("/api/ssh/jobs/" + job.id, "GET", undefined, signal)); }
+        catch (e) { if (dlg.open) w.error.textContent = e.message + " 请重新打开安装窗口核对。"; }
+      }, 1100);
+    } else if (job.install && complete) onDone?.();
+  };
+  async function start(install) {
+    const hosts = checked(selected);
+    if (!hosts.length) throw new Error("请先勾选清单中的目标机。");
+    if (install && !await confirmAction("安装并配对 " + hosts.length + " 台服务器？",
+      "将在 " + hosts.join("、") + " 上安装 realmctl 和 realm，启用 systemd 服务并授予本机" + roles[permissions.value] +
+      "权限。已有的托管安装将保留规则并重新授权。", "安装并配对", false)) return;
+    const job = await request("/api/ssh/jobs", "POST", { hosts, role: permissions.value, install });
+    update(job);
+  }
+  function load() {
+    return run(async () => {
+      w.loading();
+      const { hosts, job } = await request("/api/ssh", "GET", undefined, signal);
+      const add = h("details", { class: "work-help", open: !hosts.length },
+        h("summary", {}, "如何授权 SSH 主机"),
+        hint("在管理端使用运行 serve 的系统用户，先核对目标 SSH 主机密钥并配置密钥登录，再一次加入清单。可直接使用 SSH 别名。"),
+        h("pre", {}, "sudo ./realmctl ssh allow edge-b ops@edge-c:2222"),
+        hint("也可从文件逐行读取。使用前请替换示例主机名。"),
+        h("pre", {}, "sudo ./realmctl ssh allow - < hosts.txt"));
+      permissions = level();
+      selected = selection("SSH 安装目标", hosts.map(host => check(host, host)));
+      const all = button("全选", null, () => {
+        const want = checked(selected).length < hosts.length;
+        selected.querySelectorAll("input").forEach(el => el.checked = want);
+        all.textContent = want ? "取消全选" : "全选";
+      }, "link");
+      inspect = button("检查环境", "check", () => run(() => start(false), null, true), "secondary");
+      runInstall = button("安装并配对", "terminal", () => run(() => start(true), null, true), "primary");
+      actions(...(hosts.length ? [inspect, runInstall] : [button("刷新清单", "reload", load, "primary")]));
+      const parts = [hint("仅需目标 SSH 端口。目标机需 Linux、systemd、root 或免交互 sudo。管理服务只监听回环地址，连接时验证双向证书。"),
+        add, line(h("h3", {}, "已授权主机 · " + hosts.length), hosts.length && all || ""), selected,
+        field("配对后权限", permissions), hint("关闭窗口不影响任务。重开可查看最近一次结果。"), report];
+      body.replaceChildren(...(hosts.length ? parts : [parts[0], add, hint("清单为空。授权后点「刷新清单」。")]));
+      if (job) update(job);
+    });
+  }
+  dlg.addEventListener("close", () => clearTimeout(poll), { once: true });
+  load();
+}
+
+export function reverseConnect(done) {
+  const w = workSheet("主动连接管理端");
+  const name = text("", "对方看到的本机名称，可留空");
+  const code = h("textarea", { required: true, rows: 3, placeholder: "粘贴管理端生成的接收码", spellcheck: "false", autocomplete: "off" });
+  const role = level();
+  const submit = button("授权并连接", "link", () => w.run(async () => {
+    if (!code.reportValidity()) return;
+    if (!await confirmAction("允许对方管理本机？", "本机将持续主动联系该管理端，授予" + roles[role.value] + "权限，重启后自动恢复。可在「谁能管理本机」中撤销。", "确认授权", false)) return;
+    await request("/api/peers/reverse", "POST", { name: name.value.trim(), role: role.value, code: code.value.trim() });
+    code.value = "";
+    w.dlg.close();
+    done();
+    toast("已建立主动连接");
+  }, submit, true), "primary");
+  w.body.replaceChildren(hint("适合本机没有可用入站管理端口的网络。请核实接收码确实来自要授权的管理员。"),
+    field("接收码", code), field("本机名称", name), field("授予对方", role));
+  w.actions(submit);
+}
+export function receiveServer(listen, done) {
+  const w = workSheet("接收主动连入");
+  const address = text(listen, "本机可达地址和端口");
+  const out = h("div");
+  const create = button("生成接收码", "link", () => w.run(async () => {
+    const inv = await request("/api/peers/receive", "POST", { address: address.value.trim() });
+    out.replaceChildren(codeBox(inv.code, "接收码"), hint("一次有效，" + new Date(inv.expires).toLocaleTimeString("zh-CN") + " 过期。在被控端「谁能管理本机」选择「主动连接管理端」。"));
+    create.hidden = true;
+    done();
+  }, create, true), "primary");
+  w.body.replaceChildren(hint("由对方主动连接本机，并决定授予本机的权限。接收码不会授予对方管理本机的权限。"),
+    field("对方连接本机的地址", address), out);
+  w.actions(create);
+}
