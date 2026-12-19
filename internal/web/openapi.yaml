@@ -1,0 +1,2282 @@
+openapi: 3.1.1
+info:
+  title: realmctl Open API
+  version: 1.0.0
+  description: 仅适用于已集成 Open API 的 realmctl。默认同机接入。远程部署请替换为专用 HTTPS 接口地址。无需开启面板。禁止将应用令牌放入 URL。写入前请获取强 ETag。
+servers:
+- url: http://127.0.0.1:8687
+  description: 本机常驻接口。远程请替换为已配置的 HTTPS 源。
+paths:
+  /api/v1/capabilities:
+    get:
+      operationId: getCapabilities
+      summary: 发现应用权限与版本
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+      x-required-scopes:
+      - servers:read
+      description: 声明应用权限上限，节点和规则操作仍按各自授权判断。
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Capabilities'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers:
+    get:
+      operationId: listServers
+      summary: 列出授权节点
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+      x-required-scopes:
+      - servers:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Servers'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/alerts:
+    get:
+      operationId: listAlerts
+      summary: 查看当前告警
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - alerts:read
+      x-required-scopes:
+      - servers:read
+      - alerts:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alerts'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers/{serverId}/metrics:
+    parameters:
+    - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: getMetrics
+      summary: 读取节点与授权规则流量
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - metrics:read
+      x-required-scopes:
+      - servers:read
+      - metrics:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Metrics'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/stream:
+    get:
+      operationId: streamSnapshots
+      summary: 订阅状态快照
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - events:read
+      x-required-scopes:
+      - servers:read
+      - events:read
+      description: 每条事件名为 snapshot，授权 metrics:read 时含流量采样。约每 4 秒重发，连接约 42 秒，断开后退避重连。无游标和离线补发。
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              x-event-data-schema:
+                $ref: '#/components/schemas/Snapshot'
+              example: 'event: snapshot
+
+                data: {"at":"2026-12-19T12:00:00Z","items":[]}
+
+
+                '
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers/{serverId}/rules:
+    parameters:
+    - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: listRules
+      summary: 列出可见规则
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      description: ETag 用于新增与批量操作。
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rules'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+    post:
+      operationId: createRule
+      summary: 新增规则
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - targets:read
+        - rules:toggle
+        - rules:write
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      - targets:read
+      - rules:toggle
+      - rules:write
+      description: 需具备该节点的全部规则写入权限。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleInput'
+      responses:
+        '200':
+          description: 请按 status 判断实际结果。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '202':
+          description: 同一操作正在执行。按 Location 查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers/{serverId}/rules/{ruleId}:
+    parameters:
+    - $ref: '#/components/parameters/ServerId'
+    - $ref: '#/components/parameters/RuleId'
+    get:
+      operationId: getRule
+      summary: 查看单条规则及版本
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      description: 单条 ETag 用于启停、替换和删除。
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+    put:
+      operationId: updateRule
+      summary: 更新规则
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - targets:read
+        - rules:toggle
+        - rules:write
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      - targets:read
+      - rules:toggle
+      - rules:write
+      description: 保留来源策略及备注。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleInput'
+      responses:
+        '200':
+          description: 请按 status 判断实际结果。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '202':
+          description: 同一操作正在执行。按 Location 查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+    patch:
+      operationId: toggleRule
+      summary: 启停单条规则
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - rules:toggle
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      - rules:toggle
+      description: 仅允许一项 enabled 布尔字段。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Toggle'
+      responses:
+        '200':
+          description: 请按 status 判断实际结果。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '202':
+          description: 同一操作正在执行。按 Location 查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+    delete:
+      operationId: deleteRule
+      summary: 删除规则
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - targets:read
+        - rules:toggle
+        - rules:write
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      - targets:read
+      - rules:toggle
+      - rules:write
+      description: 请勿携带请求体。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      responses:
+        '200':
+          description: 请按 status 判断实际结果。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '202':
+          description: 同一操作正在执行。按 Location 查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers/{serverId}/changes/preview:
+    parameters:
+    - $ref: '#/components/parameters/ServerId'
+    post:
+      operationId: previewChanges
+      summary: 预览批量更改
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - rules:toggle
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      - rules:toggle
+      description: 使用规则列表 ETag。创建、更新或删除还需 rules:write 和 targets:read。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleEdits'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preview'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers/{serverId}/changes:
+    parameters:
+    - $ref: '#/components/parameters/ServerId'
+    post:
+      operationId: commitChanges
+      summary: 提交批量更改
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - rules:toggle
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      - rules:toggle
+      description: 复用预览时的列表 ETag 和请求体。各子动作逐个授权。创建、更新或删除还需 rules:write 和 targets:read。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      - $ref: '#/components/parameters/Preview'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleEdits'
+      responses:
+        '200':
+          description: 请按 status 判断实际结果。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '202':
+          description: 同一操作正在执行。按 Location 查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/operations/{operationId}:
+    parameters:
+    - $ref: '#/components/parameters/OperationId'
+    get:
+      operationId: getOperation
+      summary: 查询操作回执
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - rules:toggle
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      - rules:toggle
+      description: 需要原写入权限。保留 24 小时。结果未知时尝试向节点查单，不会重发变更。
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /.well-known/oauth-authorization-server:
+    get:
+      operationId: oauthMetadata
+      summary: 查询 OAuth 元数据
+      security: []
+      responses:
+        '200':
+          description: 授权服务器端点和能力。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Metadata'
+  /oauth/authorize:
+    get:
+      operationId: beginAuthorization
+      summary: 在用户浏览器打开授权页
+      security: []
+      description: 仅支持登记过的固定 URI。用户在可信管理端确认授权码后返回第三方回调。
+      parameters:
+      - in: query
+        name: response_type
+        schema:
+          type: string
+          enum:
+          - code
+        description: 授权码模式。
+        required: true
+      - in: query
+        name: client_id
+        schema:
+          type: string
+          pattern: ^[a-f0-9]{32}$
+        description: 应用 ID。
+        required: true
+      - in: query
+        name: redirect_uri
+        schema:
+          type: string
+          format: uri
+        description: 精确匹配预登记的回调地址。
+        required: true
+      - in: query
+        name: code_challenge_method
+        schema:
+          type: string
+          enum:
+          - S256
+        description: 要求 PKCE S256。
+        required: true
+      - in: query
+        name: code_challenge
+        schema:
+          type: string
+          minLength: 43
+          maxLength: 43
+        description: Base64URL 编码，不带填充。
+        required: true
+      - in: query
+        name: state
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+        description: 客户端生成并绑定用户会话的随机值。
+        required: true
+      - in: query
+        name: scope
+        schema:
+          type: string
+        description: 空格分隔权限。
+        required: false
+      - in: query
+        name: resource
+        schema:
+          type: string
+        description: 目标实例的 /api/v1 地址。
+        required: false
+      responses:
+        '200':
+          description: 人工批准页面。
+          content:
+            text/html:
+              schema:
+                type: string
+        default:
+          description: 请求错误。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+  /oauth/device_authorization:
+    post:
+      operationId: requestDeviceCode
+      summary: 申请设备码
+      description: 由持有客户端密钥的可信后端申请，遵守 interval。
+      security:
+      - clientSecret: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeviceRequest'
+      responses:
+        '200':
+          description: 成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        default:
+          description: OAuth 错误。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+  /oauth/token:
+    post:
+      operationId: exchangeToken
+      summary: 换取访问令牌或刷新
+      description: 刷新后原令牌失效，使用新的一对访问令牌和刷新令牌。
+      security:
+      - clientSecret: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: 成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        default:
+          description: OAuth 错误。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+  /oauth/revoke:
+    post:
+      operationId: revokeToken
+      summary: 撤销会话
+      description: 提交访问令牌或刷新令牌。
+      security:
+      - clientSecret: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RevocationRequest'
+      responses:
+        '200':
+          description: 成功。
+        default:
+          description: OAuth 错误。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+webhooks:
+  notification:
+    post:
+      operationId: receiveEvent
+      summary: 服务器事件投递
+      description: 签名使用 HMAC-SHA256，签名内容为时间戳、点、投递 ID、点和原始请求体，详见开发指南。
+      security: []
+      parameters:
+      - in: header
+        name: X-Realmctl-Delivery
+        schema:
+          type: string
+        description: 投递 ID
+        required: true
+      - in: header
+        name: X-Realmctl-Timestamp
+        schema:
+          type: string
+        description: Unix 秒
+        required: true
+      - in: header
+        name: X-Realmctl-Signature
+        schema:
+          type: string
+        description: sha256= 后接十六进制签名
+        required: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Event'
+      responses:
+        '204':
+          description: 已接收。连接器当前无需处理新任务。
+        2XX:
+          description: 已接收。
+  connector:
+    post:
+      operationId: receiveConnectorPoll
+      summary: 连接器出站轮询
+      description: 签名使用 HMAC-SHA256，签名内容为时间戳、点、投递 ID、点和原始请求体，详见开发指南。
+      security: []
+      parameters:
+      - in: header
+        name: X-Realmctl-Delivery
+        schema:
+          type: string
+        description: 投递 ID
+        required: true
+      - in: header
+        name: X-Realmctl-Timestamp
+        schema:
+          type: string
+        description: Unix 秒
+        required: true
+      - in: header
+        name: X-Realmctl-Signature
+        schema:
+          type: string
+        description: sha256= 后接十六进制签名
+        required: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectorPoll'
+      responses:
+        '204':
+          description: 已接收。连接器当前无需处理新任务。
+        '200':
+          description: 原始 JSON 使用单独的响应签名，绑定本次 nonce。
+          headers:
+            X-Realmctl-Signature:
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectorAction'
+components:
+  securitySchemes:
+    appKey:
+      type: http
+      scheme: bearer
+      bearerFormat: Opaque
+      description: 服务应用令牌 rci_ 或 OAuth 访问令牌 rca_。仅服务端保存。
+    clientSecret:
+      type: http
+      scheme: basic
+      description: OAuth 客户端 ID 和客户端密钥。
+    OAuth:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: /oauth/authorize
+          tokenUrl: /oauth/token
+          refreshUrl: /oauth/token
+          scopes:
+            servers:read: 节点状态
+            rules:read: 读取规则
+            targets:read: 查看目标、监听地址
+            metrics:read: 读取流量
+            alerts:read: 读取告警
+            events:read: 订阅快照及事件
+            rules:toggle: 按授权启停
+            rules:write: 按授权新增、修改和删除规则
+  parameters:
+    ServerId:
+      in: path
+      name: serverId
+      schema:
+        $ref: '#/components/schemas/ServerId'
+      description: 直接授权的节点。
+      required: true
+    RuleId:
+      in: path
+      name: ruleId
+      schema:
+        $ref: '#/components/schemas/RuleId'
+      description: 节点内的规则 ID。
+      required: true
+    OperationId:
+      in: path
+      name: operationId
+      schema:
+        $ref: '#/components/schemas/OperationId'
+      description: 本应用的操作 ID。
+      required: true
+    Match:
+      in: header
+      name: If-Match
+      schema:
+        $ref: '#/components/schemas/ETag'
+      description: 以读取的 ETag 原样填写，禁止弱标签和通配符。
+      required: true
+    Key:
+      in: header
+      name: Idempotency-Key
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9._-]{16,100}$
+      description: 每个新意图生成独立随机键。原请求重试保留键、版本、路径和负载。24 小时内有效。
+      required: true
+    Preview:
+      in: header
+      name: X-Preview-ID
+      schema:
+        type: string
+        pattern: ^[a-f0-9]{64}$
+      description: 预览返回的 preview_id。
+      required: true
+  schemas:
+    ServerId:
+      type: string
+      pattern: ^(local|[0-9a-f]{64})$
+      examples:
+      - local
+      description: 管理端自己为 local，远端为其目录中的完整节点 ID。
+    RuleId:
+      type: string
+      pattern: ^[a-zA-Z0-9_-]{1,64}$
+      examples:
+      - f0417b03
+    OperationId:
+      type: string
+      pattern: ^[a-f0-9]{32}$
+    RequestId:
+      type: string
+      pattern: ^[0-9a-f]{24}$
+    ETag:
+      type: string
+      pattern: ^"[a-f0-9]{64}"$
+      description: 完整强校验值，含双引号。绑定当前节点配置、应用权限与资源。
+    Scope:
+      type: string
+      enum:
+      - servers:read
+      - rules:read
+      - targets:read
+      - metrics:read
+      - alerts:read
+      - events:read
+      - rules:toggle
+      - rules:write
+    Capabilities:
+      type: object
+      additionalProperties: false
+      required:
+      - app_id
+      - version
+      - tenant
+      - expires_at
+      - scopes
+      - receipt_ttl_seconds
+      - max_batch_size
+      properties:
+        app_id:
+          type: string
+          pattern: ^[a-f0-9]{32}$
+        version:
+          type: string
+          enum:
+          - v1
+        tenant:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        scopes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scope'
+          uniqueItems: true
+        receipt_ttl_seconds:
+          type: integer
+          minimum: 1
+        max_batch_size:
+          type: integer
+          minimum: 1
+    Server:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - online
+      properties:
+        id:
+          $ref: '#/components/schemas/ServerId'
+        name:
+          type: string
+        online:
+          type: boolean
+        realm_running:
+          type: boolean
+        rules_revision:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        can_create:
+          type: boolean
+        alert:
+          type: string
+          enum:
+          - ''
+          - offline
+          - realm
+          - listener
+          - firewall
+          - meter
+        metrics:
+          $ref: '#/components/schemas/Metrics'
+      description: 离线时省略进程和权限。rules_revision 用于判断可见规则是否有变化，不可当成 If-Match。
+    Servers:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Server'
+    Snapshot:
+      type: object
+      additionalProperties: false
+      required:
+      - at
+      - items
+      properties:
+        at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Server'
+    Alert:
+      type: object
+      additionalProperties: false
+      required:
+      - server_id
+      - kind
+      - level
+      - at
+      properties:
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        kind:
+          type: string
+          enum:
+          - offline
+          - realm
+          - listener
+          - firewall
+          - meter
+        level:
+          type: string
+          enum:
+          - error
+        at:
+          type: string
+          format: date-time
+    Alerts:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alert'
+      description: 每个告警节点一条当前问题。
+    Target:
+      type: object
+      additionalProperties: false
+      required:
+      - host
+      - port
+      properties:
+        host:
+          type: string
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+    Rule:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - listen_port
+      - protocols
+      - enabled
+      - can_toggle
+      - can_edit
+      properties:
+        id:
+          $ref: '#/components/schemas/RuleId'
+        name:
+          type: string
+        listen_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        protocols:
+          type: array
+          items:
+            type: string
+            enum:
+            - tcp
+            - udp
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+        enabled:
+          type: boolean
+        can_toggle:
+          type: boolean
+        can_edit:
+          type: boolean
+        listen_addr:
+          type: string
+        target:
+          $ref: '#/components/schemas/Target'
+      description: 配置状态与可用操作。仅授予 targets:read 才返回 listen_addr 和 target。
+    Rules:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - can_create
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Rule'
+        can_create:
+          type: boolean
+    RuleInput:
+      type: object
+      additionalProperties: false
+      required:
+      - listen_addr
+      - listen_port
+      - remote_host
+      - remote_port
+      - tcp
+      - udp
+      - enabled
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        listen_addr:
+          type: string
+          minLength: 1
+        listen_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        remote_host:
+          type: string
+          minLength: 1
+        remote_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        tcp:
+          type: boolean
+        udp:
+          type: boolean
+        enabled:
+          type: boolean
+      description: TCP、UDP 至少启用一种。新增沿用默认来源策略，更新保留原来源策略及备注。
+      examples:
+      - name: 网站
+        listen_addr: 127.0.0.1
+        listen_port: 18443
+        remote_host: 192.0.2.8
+        remote_port: 443
+        tcp: true
+        udp: false
+        enabled: false
+    Toggle:
+      type: object
+      additionalProperties: false
+      required:
+      - enabled
+      properties:
+        enabled:
+          type: boolean
+      description: 只允许一个布尔值。
+    RuleEdit:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - action
+        - rule
+        properties:
+          action:
+            type: string
+            enum:
+            - create
+          rule:
+            $ref: '#/components/schemas/RuleInput'
+      - type: object
+        additionalProperties: false
+        required:
+        - action
+        - id
+        - rule
+        properties:
+          action:
+            type: string
+            enum:
+            - update
+          id:
+            $ref: '#/components/schemas/RuleId'
+          rule:
+            $ref: '#/components/schemas/RuleInput'
+      - type: object
+        additionalProperties: false
+        required:
+        - action
+        - id
+        properties:
+          action:
+            type: string
+            enum:
+            - enable
+            - disable
+            - delete
+          id:
+            $ref: '#/components/schemas/RuleId'
+    RuleEdits:
+      type: object
+      additionalProperties: false
+      required:
+      - changes
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleEdit'
+          minItems: 1
+          maxItems: 128
+      description: 单台节点的原子变更，同一规则只允许出现一次。
+    Diff:
+      type: object
+      additionalProperties: false
+      required:
+      - action
+      properties:
+        action:
+          type: string
+          enum:
+          - create
+          - update
+          - delete
+          - enable
+          - disable
+        id:
+          $ref: '#/components/schemas/RuleId'
+        before:
+          $ref: '#/components/schemas/Rule'
+        rule:
+          $ref: '#/components/schemas/RuleInput'
+    Preview:
+      type: object
+      additionalProperties: false
+      required:
+      - preview_id
+      - changed
+      - items
+      properties:
+        preview_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        changed:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diff'
+    RuleMetrics:
+      type: object
+      additionalProperties: false
+      required:
+      - rule_id
+      - available
+      - listen
+      - tcp_connections
+      properties:
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        available:
+          type: boolean
+        listen:
+          type: string
+        tcp_connections:
+          type: integer
+        udp_flows:
+          type: integer
+        rx_bytes_per_second:
+          type: number
+          minimum: 0
+        tx_bytes_per_second:
+          type: number
+          minimum: 0
+    Metrics:
+      type: object
+      additionalProperties: false
+      required:
+      - server_id
+      - available
+      properties:
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        available:
+          type: boolean
+        at:
+          type: string
+          format: date-time
+        rx_bytes_per_second:
+          type: number
+          minimum: 0
+        tx_bytes_per_second:
+          type: number
+          minimum: 0
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleMetrics'
+      description: 主机速率以 B/s 表达。规则采样需要 rules:read，且仅限已授权规则。
+    Receipt:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - server_id
+      - action
+      - changed
+      - created_at
+      - status
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/OperationId'
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        action:
+          type: string
+          enum:
+          - enable
+          - disable
+          - update
+          - create
+          - delete
+          - batch
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        rule_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleId'
+        enabled:
+          type: boolean
+        changed:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        revision:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        status:
+          type: string
+          enum:
+          - applied
+          - unchanged
+          - saved_with_errors
+          - pending
+          - outcome_unknown
+          - rejected
+      description: applied 表示保存和同步未报告错误。unchanged 未触发同步。saved_with_errors 已保存但同步报错。结果未知时先查单并回读配置。
+    Problem:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - title
+      - status
+      - code
+      - request_id
+      properties:
+        type:
+          type: string
+          enum:
+          - about:blank
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+        request_id:
+          $ref: '#/components/schemas/RequestId'
+        operation_id:
+          $ref: '#/components/schemas/OperationId'
+      description: RFC 9457。使用 code 判断，不识别的错误回退到 HTTP 状态。
+    OAuthError:
+      type: object
+      additionalProperties: false
+      required:
+      - error
+      properties:
+        error:
+          type: string
+    Token:
+      type: object
+      additionalProperties: false
+      required:
+      - token_type
+      - access_token
+      - refresh_token
+      - scope
+      - expires_in
+      properties:
+        token_type:
+          type: string
+          enum:
+          - Bearer
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        scope:
+          type: string
+        expires_in:
+          type: integer
+          minimum: 1
+    Device:
+      type: object
+      additionalProperties: false
+      required:
+      - device_code
+      - user_code
+      - verification_uri
+      - expires_in
+      - interval
+      properties:
+        device_code:
+          type: string
+        user_code:
+          type: string
+        verification_uri:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+          minimum: 1
+        interval:
+          type: integer
+          minimum: 1
+    TokenRequest:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - grant_type
+        - code
+        - redirect_uri
+        - code_verifier
+        properties:
+          grant_type:
+            type: string
+            enum:
+            - authorization_code
+          code:
+            type: string
+          redirect_uri:
+            type: string
+            format: uri
+          code_verifier:
+            type: string
+            pattern: ^[A-Za-z0-9._~-]{43,128}$
+          resource:
+            type: string
+      - type: object
+        additionalProperties: false
+        required:
+        - grant_type
+        - refresh_token
+        properties:
+          grant_type:
+            type: string
+            enum:
+            - refresh_token
+          refresh_token:
+            type: string
+          scope:
+            type: string
+          resource:
+            type: string
+      - type: object
+        additionalProperties: false
+        required:
+        - grant_type
+        - device_code
+        properties:
+          grant_type:
+            type: string
+            enum:
+            - urn:ietf:params:oauth:grant-type:device_code
+          device_code:
+            type: string
+          resource:
+            type: string
+    Metadata:
+      type: object
+      additionalProperties: true
+      properties:
+        issuer:
+          type: string
+          format: uri
+        authorization_endpoint:
+          type: string
+          format: uri
+        token_endpoint:
+          type: string
+          format: uri
+        revocation_endpoint:
+          type: string
+          format: uri
+        device_authorization_endpoint:
+          type: string
+          format: uri
+    DeviceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        scope:
+          type: string
+        resource:
+          type: string
+    RevocationRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - token
+      properties:
+        token:
+          type: string
+        token_type_hint:
+          type: string
+    Event:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - type
+      - at
+      - app_id
+      - server_id
+      properties:
+        id:
+          type: string
+          pattern: ^[a-f0-9]{32}$
+        type:
+          type: string
+          enum:
+          - server.online
+          - server.offline
+          - server.status
+          - rules.changed
+          - alert.raised
+          - alert.resolved
+          - test
+        at:
+          type: string
+          format: date-time
+        app_id:
+          type: string
+          pattern: ^[a-f0-9]{32}$
+        server_id:
+          type: string
+        online:
+          type: boolean
+        realm_running:
+          type: boolean
+        alert:
+          type: string
+        revision:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    ConnectorReply:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - status
+      - request_id
+      - body
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9._-]{16,100}$
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+        request_id:
+          type: string
+        etag:
+          type: string
+          pattern: ^"[a-f0-9]{64}"$
+        body:
+          type: object
+    ConnectorPoll:
+      type: object
+      additionalProperties: false
+      required:
+      - app_id
+      - tenant
+      - version
+      - nonce
+      properties:
+        app_id:
+          type: string
+          pattern: ^[a-f0-9]{32}$
+        tenant:
+          type: string
+        version:
+          type: string
+          enum:
+          - v1
+        nonce:
+          type: string
+          pattern: ^[a-f0-9]{32}$
+        reply:
+          $ref: '#/components/schemas/ConnectorReply'
+    ConnectorAction:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - action
+      - expires_at
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9._-]{16,100}$
+        action:
+          type: string
+          enum:
+          - capabilities
+          - servers
+          - alerts
+          - metrics
+          - rules
+          - rule
+          - toggle
+          - create
+          - update
+          - delete
+          - preview
+          - commit
+          - operation
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        operation_id:
+          type: string
+          pattern: ^[a-f0-9]{32}$
+        if_match:
+          type: string
+          pattern: ^"[a-f0-9]{64}"$
+        preview_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        body:
+          type: object
+        expires_at:
+          type: string
+          format: date-time
+      description: 有效期不超过 120 秒。id 作为写入幂等键。动作所需条件与 v1 路由一致。
+  responses:
+    Error400:
+      description: 请求格式、动作、预览或条件头无效。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error401:
+      description: 应用令牌无效、已撤销或已过期。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+        WWW-Authenticate:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error403:
+      description: 缺少动作权限或节点降权。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error404:
+      description: 资源不可见、不存在或已过期。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error405:
+      description: 方法不支持。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error409:
+      description: 幂等键复用或需要升级被控端。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error412:
+      description: 版本冲突，重新读取并人工核对。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error413:
+      description: 请求体过大。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error415:
+      description: 要求未压缩的 JSON。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error428:
+      description: 缺少 If-Match。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error429:
+      description: 同时请求数、频率或回执容量受限。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error502:
+      description: 被控端异常或结果未知，先查询回执并回读规则。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error503:
+      description: 节点不可达、授权不可核验或持久化服务异常。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'

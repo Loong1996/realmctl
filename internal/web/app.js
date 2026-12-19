@@ -1,3 +1,4 @@
+import { showApps } from "./integrations.js";
 import { authenticated, login, logout, request } from "./api.js";
 import { lens } from "./glass.js";
 import { icon } from "./icons.js";
@@ -42,6 +43,7 @@ let active;
 let pendingRule;
 let loading;
 let saving = false;
+let requestedPage = null;
 
 function showLogin(expired) {
   stopFeed(true);
@@ -118,9 +120,10 @@ function sidebar() {
   const version = h("span", { class: "ver", title: "面板版本 " + buildVersion });
   const picker = h("div", { class: "desktop-picker" });
   const brand = h("a", { class: "brand", href: "#/" }, logo(40), h("span", {}, "realmctl", version));
+  const apps = button("应用接入", "code", () => showApps(active), "servers-entry");
   const admin = button("账号管理", "team", () => showTeam(active), "servers-entry");
   const node = h("aside", { class: "side glass" }, brand, picker, nav,
-    h("div", { class: "side-foot" }, admin,
+    h("div", { class: "side-foot" }, apps, admin,
       button("服务器管理", "network", () => active?.servers(), "servers-entry"),
       h("div", { class: "appearance" }, themeSwitch(), iconButton("退出登录", "logout", signOut))));
   function update(ctx) {
@@ -132,6 +135,7 @@ function sidebar() {
     }
     version.textContent = buildVersion;
     admin.hidden = !ctx.admin;
+    apps.hidden = !!ctx.user?.legacy;
     brand.href = ctx.link("/");
     picker.replaceChildren(serverButton(ctx));
     if (!ctx.user?.legacy) picker.append(scopeLink(ctx));
@@ -232,10 +236,12 @@ async function change(ctx, path, method, body, success, revision) {
   if (ctx.readOnly && !(ctx.toggleOnly && (method === "PATCH" || path === "/api/sync"))) throw new Error("当前服务器仅授予只读权限");
   if (saving || active !== ctx || !isCurrent(ctx)) return;
   saving = true;
+  let saved = false;
   try {
     ctx.main.inert = true;
     const result = await request(ctx.apiPath(path), method, body, undefined, revision);
     if (!authenticated()) return;
+    saved = true;
     ctx.dirty = null;
     document.querySelectorAll("dialog[open]").forEach(dlg => dlg.close());
     const next = await load({ preserve: true });
@@ -251,6 +257,11 @@ async function change(ctx, path, method, body, success, revision) {
   } finally {
     ctx.main.inert = false;
     saving = false;
+    // Honor a navigation click made during the write only after a successful
+    // save. Failed saves stay on the form with the user's input intact.
+    const destination = requestedPage;
+    requestedPage = null;
+    if (saved && destination !== null && authenticated()) location.hash = destination;
   }
 }
 
@@ -395,7 +406,12 @@ window.addEventListener("hashchange", async () => {
     }
     return;
   }
-  if (active && (saving || !(await discardChanges()))) {
+  if (active && saving) {
+    requestedPage = location.hash;
+    history.replaceState(null, "", active.link(active.page));
+    return;
+  }
+  if (active && !(await discardChanges())) {
     history.replaceState(null, "", active.link(active.page));
     return;
   }

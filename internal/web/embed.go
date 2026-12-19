@@ -9,7 +9,7 @@ import (
 	"realmctl/internal/version"
 )
 
-//go:embed index.html *.css *.js *.svg *.webp
+//go:embed index.html *.css *.js *.svg *.webp openapi.yaml
 var site embed.FS
 
 func File(name string) ([]byte, error) {
@@ -21,6 +21,7 @@ var contentTypes = map[string]string{
 	".js":   "text/javascript; charset=utf-8",
 	".svg":  "image/svg+xml",
 	".webp": "image/webp",
+	".yaml": "application/yaml",
 }
 
 // Serve serves the same embedded UI on the temporary panel and the local API.

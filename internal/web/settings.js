@@ -1,3 +1,4 @@
+import { showApps } from "./integrations.js";
 import { preference } from "./api.js";
 import { showTeam, openDeploy } from "./administration.js";
 import { roles } from "./shared.js";
@@ -143,6 +144,7 @@ export function settingsView(ctx) {
   const exit = button("退出登录", "logout", ctx.signOut, "secondary");
   return h("div", { class: "settings" }, form, appearance(),
     h("div", { class: "settings-links" }, button("服务器管理", "network", ctx.servers, "secondary"),
+      !ctx.user.legacy && button("应用接入", "code", () => showApps(ctx), "secondary"),
       ctx.admin && button("账号管理", "team", () => showTeam(ctx), "secondary")),
     !ctx.user.legacy && h("div", { class: "tool-line settings-extra" },
       ov.supports_policy && button("历史与备份", "history", () => openHistory(ctx), "secondary"),

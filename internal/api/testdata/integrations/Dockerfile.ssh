@@ -1,0 +1,12 @@
+# Optional disposable SSH integration test image. No private keys in the image.
+FROM node:24-bookworm-slim
+RUN mkdir -p /etc/ssl/certs && \
+    node -e 'process.stdout.write(require("node:tls").rootCertificates.join("\n")+"\n")' > /etc/ssl/certs/ca-certificates.crt && \
+    sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources && \
+    apt-get -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client openssh-server >/dev/null && \
+    rm -f /etc/ssh/ssh_host_* && \
+    rm -rf /var/lib/apt/lists/* && \
+    install -d -m 0755 /run/sshd && \
+    install -d -o node -g node -m 0700 /home/node/.ssh
+USER node

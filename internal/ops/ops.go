@@ -198,6 +198,9 @@ func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("面板地址：%w", err)
 		}
+		if port == st.IntegrationPort {
+			return false, fmt.Errorf("端口 %d 已用于第三方接口", port)
+		}
 		if port == controlPort() {
 			return false, fmt.Errorf("面板端口不能用本机控制端口 %d", port)
 		}
@@ -545,6 +548,9 @@ func controlPort() int {
 }
 
 func reservedPort(st *model.State, port int) (string, bool) {
+	if port > 0 && port == st.IntegrationPort {
+		return "第三方接口端口", true
+	}
 	if port == 22 {
 		return "SSH 端口", true
 	}

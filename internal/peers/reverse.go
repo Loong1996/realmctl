@@ -48,7 +48,7 @@ func (m *Manager) queueLocked(id string) chan dispatch {
 	return m.queues[id]
 }
 func (m *Manager) reverseCall(ctx context.Context, id, method, path string, body io.Reader, match string) (int, []byte, error) {
-	if !allowedOperation(method, path) {
+	if !wireOperation(method, path) {
 		return 0, nil, errors.New("不支持该操作")
 	}
 	item := dispatch{ctx: ctx, claimed: make(chan struct{}), until: time.Now().Add(4 * time.Second), peer: id, result: make(chan envelope, 1), request: envelope{ID: model.NewToken(), Method: method, Path: path, Match: match, Operator: Operator(ctx)}}
@@ -365,7 +365,7 @@ func (m *Manager) poll(ctx context.Context, remote model.LinkedServer) {
 		if err != nil || status != 200 || ctx.Err() != nil || json.Unmarshal(data, &task) != nil || task.ID != id {
 			continue
 		}
-		if len(task.ID) > 128 || len(task.Match) > 100 || len(task.Body) > 1<<20 || !allowedOperation(task.Method, task.Path) {
+		if len(task.ID) > 128 || len(task.Match) > 100 || len(task.Body) > 1<<20 || !wireOperation(task.Method, task.Path) {
 			continue
 		}
 		req := &http.Request{Method: task.Method, URL: &url.URL{Path: task.Path}, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(task.Body))}

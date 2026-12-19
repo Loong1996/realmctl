@@ -12,7 +12,7 @@ func TestEmbeddedAssets(t *testing.T) {
 	for name, typ := range map[string]string{
 		"/": "text/html", "/index.html": "text/html", "/app.js": "text/javascript",
 		"/page.css": "text/css", "/mark.svg": "image/svg+xml", "/tide.webp": "image/webp",
-		"/tide-night.webp": "image/webp", "/assets-missing.js": "", "/state.json": "", "/embed.go": "",
+		"/tide-night.webp": "image/webp", "/openapi.yaml": "application/yaml", "/integrations.js": "text/javascript", "/integrations.css": "text/css", "/assets-missing.js": "", "/state.json": "", "/embed.go": "",
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()

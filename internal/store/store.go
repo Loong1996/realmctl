@@ -93,9 +93,36 @@ func (s *Store) persist(st model.State) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	return WritePrivate(s.path, raw)
+}
+
+// WritePrivate publishes an entire file, never a partially written secret or
+// configuration. Sync the contents before renaming so a durable application
+// receipt cannot race ahead of the corresponding configuration write.
+func WritePrivate(path string, data []byte) error {
+	parent := filepath.Dir(path)
+	f, err := os.CreateTemp(parent, "."+filepath.Base(path)+"-")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	// Some file systems cannot sync directory descriptors. After rename the
+	// visible file is authoritative even on such systems.
+	if dir, e := os.Open(parent); e == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+	return nil
 }

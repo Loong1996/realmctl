@@ -37,7 +37,7 @@ export function showTeam(ctx) {
           }, control, true);
         }, "remove"));
     });
-    body.replaceChildren(hint("个人访问码只在面板运行时可用。可按服务器分配权限，变更历史会记录账号。"),
+    body.replaceChildren(hint("个人访问码用于成员登录。第三方服务请使用「应用接入」签发独立凭据。"),
       rows.length ? h("ul", { class: "group actor-list" }, rows) : empty("team", "还没有个人账号", "可为其他管理员或只读成员创建独立的访问码。"));
     actions(button("新增账号", "plus", () => edit(), "primary"));
   }

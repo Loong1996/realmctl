@@ -112,7 +112,7 @@ func (m *Manager) servePeer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) serveOperation(w http.ResponseWriter, r *http.Request, id string, reverse bool) {
-	if !allowedOperation(r.Method, r.URL.Path) || r.URL.RawQuery != "" {
+	if !wireOperation(r.Method, r.URL.Path) || r.URL.RawQuery != "" {
 		http.NotFound(w, r)
 		return
 	}

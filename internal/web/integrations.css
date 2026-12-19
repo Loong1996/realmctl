@@ -1,0 +1,98 @@
+.integration-sheet { width: min(678px, 95vw); }
+.integration-tabs { justify-self: stretch; }
+.integration-tabs button { min-height: 36px; font-weight: 550; }
+.integration-sheet :is(.work-body, .work-body > *, .grant-box, .grant-editor, .grant-list, .grant-box .field) { min-width: 0; }
+.integration-sheet .work-body { overflow-wrap: anywhere; }
+.integration-sheet .warn { color: var(--red); }
+.integration-sheet :where(.btn, .icon-btn):focus-visible { outline-offset: -2px; }
+.integration-connection, .integration-address, .integration-title, .grant-head, .grant-add, .integration-row,
+.integration-log summary { display: flex; align-items: center; gap: 12px; }
+.integration-connection {
+  flex-wrap: wrap; padding: 12px 14px; border-radius: 18px;
+  background: rgb(var(--surface) / .62); box-shadow: var(--bevel);
+}
+.integration-connection .btn, .integration-address .btn, .grant-add .btn { flex-shrink: 0; }
+.integration-address, .integration-address > div, .integration-title, .integration-title > div,
+.grant-add select, .grant-head strong, .integration-log summary span:first-child { min-width: 0; flex: 1; }
+.integration-address code { font: 13px/1.55 var(--mono); overflow-wrap: anywhere; }
+.integration-address .btn { min-height: 35px; font-size: 13px; padding-inline: 12px; }
+.integration-connection .integration-address { min-width: min(100%, 285px); }
+.integration-row { color: var(--ink); width: 100%; border-radius: 0; text-align: start; min-height: 76px; padding: 14px 17px; }
+.integration-title strong { display: block; font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+.integration-row .icon-next { flex: none; color: var(--muted); }
+.integration-row + .integration-row, .integration-grants li + li, .integration-log details + details { border-top: 1px solid var(--line); }
+.integration-sheet .app-state { text-align: end; font-size: 14px; flex: none; }
+.app-state > .waiting { color: var(--muted); }
+.app-state > span:not(.warn, .waiting) { color: var(--green); }
+.app-glyph {
+  display: grid; place-items: center; width: 43px; height: 43px; flex: none;
+  color: var(--blue); border-radius: 14px; background: rgb(10 132 255 / .105); box-shadow: var(--bevel);
+}
+.app-glyph.integration-oauth { color: var(--green); background: rgb(24 178 128 / .125); }
+.app-glyph.integration-connector { color: var(--orange); background: rgb(250 150 40 / .125); }
+.integration-secret, .integration-hook, .integration-approval, .grant-list, .grant-editor, .grant-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; }
+.integration-secret .tool-line, .integration-hook .tool-line { justify-content: space-between; }
+.integration-secret textarea { resize: none; user-select: all; }
+.integration-approval .tool-line { justify-content: end; }
+.integration-approval, .integration-hook, .grant-box { padding: 16px 18px; }
+.integration-hook .link { min-height: 36px; }
+.grant-head { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.grant-head > .icon { color: var(--blue); }
+.grant-head strong { font-size: 15px; }
+.grant-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+.grant-editor h3 { font-size: 16px; }
+.grant-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px,100%),1fr)); gap: 12px; }
+.grant-fields:has(> :only-child[hidden]), .grant-fields:has(> :first-child[hidden] + :last-child[hidden]) { display: none; }
+.integration-sheet :is(select,input:not([type="checkbox"])) { width: 100%; max-width: 100%; min-width: 0; }
+.grant-rules { max-height: 245px; overflow: auto; border-radius: 15px; background: var(--fill); }
+.grant-rule { display: flex; align-items: center; gap: 14px; padding-inline: 13px; font-size: 14px; min-height: 40px; }
+.grant-rule > span { flex: 1; min-width: 0; }
+.grant-rule label { width: 44px; display: grid; place-items: center; min-height: 42px; cursor: pointer; }
+.grant-rule + .grant-rule { border-top: 1px solid var(--line); }
+.grant-rule.hint { font-size: 12px; }
+.grant-rules > p { margin: 12px; }
+.integration-grants { list-style: none; }
+.integration-grants li { display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 13px 16px; gap: 5px 10px; font-size: 14px; }
+.integration-grants span { color: var(--blue); }
+.integration-grants .hint { grid-column: 1/-1; }
+.integration-log details { padding: 0 15px; }
+.integration-log details[open] { padding-bottom: 12px; }
+.integration-log summary { list-style: none; cursor: pointer; padding-block: 10px; font-size: 14px; }
+.integration-log summary::-webkit-details-marker { display: none; }
+.integration-log summary > .hint { text-align: end; max-width: 115px; }
+@media (hover: hover) {
+  .integration-row:hover { background: var(--hover); }
+}
+@media (max-width: 560px) {
+  .integration-sheet .sheet-actions .btn { padding-inline: 11px; }
+  .integration-sheet .sheet-actions .icon, .integration-row .icon-next { display: none; }
+  .integration-tabs button { font-size: 13px; padding-inline: 4px; min-height: 38px; }
+  .integration-row, .grant-box, .integration-approval, .integration-hook { padding: 12px; }
+  .grant-add, .integration-connection, .integration-title, .integration-row { gap: 8px; }
+  .grant-add .btn { padding-inline: 12px; }
+  .grant-checks { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px; }
+  .grant-checks .check { min-height: 41px; font-size: 13px; }
+  .integration-address .btn { padding-inline: 10px; min-height: 40px; }
+  .integration-address code { font-size: 12px; }
+  .integration-title strong { font-size: 15px; }
+  .app-glyph { height: 36px; width: 36px; border-radius: 12px; }
+  .integration-log summary > .hint { max-width: 78px; }
+}
+@media (max-width: 360px) {
+  .integration-sheet .sheet-actions .btn { padding-inline: 9px; min-width: 0; }
+  .integration-title .app-glyph { display: none; }
+  .grant-checks { grid-template-columns: minmax(0,1fr); }
+}
+/* WebKit includes the intrinsic width of long host names in the scrollable
+   bounds of a flex row. Keep the select track independent of option text. */
+.grant-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-width: 0;
+}
+.grant-add select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.integration-grants details { grid-column: 1/-1; padding-top: 4px; }
+.integration-grants summary { cursor: pointer; color: var(--blue); font-size: 13px; }
+.integration-rule-details { padding-top: 8px; }
+.integration-rule-details .tool-line { justify-content: space-between; margin-bottom: 5px; }
+.integration-rule-details .tool-line span { color: var(--ink); flex: 1; min-width: 0; }

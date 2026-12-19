@@ -15,6 +15,7 @@ import (
 
 	"realmctl/internal/engine"
 	"realmctl/internal/firewall"
+	"realmctl/internal/integration"
 	"realmctl/internal/model"
 	"realmctl/internal/ops"
 	"realmctl/internal/peers"
@@ -32,14 +33,18 @@ type Server struct {
 	Engine      *engine.Engine
 	Peers       *peers.Manager
 	deployments deploymentQueue
+	apps        *integration.DB
+	portal      *appRuntime
 }
 
 func New(eng *engine.Engine) *Server {
-	s := &Server{Engine: eng, metrics: meter.New(eng.DataDir), alarms: newBook(eng.DataDir), checks: make(chan struct{}, 2)}
+	s := &Server{Engine: eng, apps: integration.Open(eng.DataDir), portal: newAppRuntime(), metrics: meter.New(eng.DataDir), alarms: newBook(eng.DataDir), checks: make(chan struct{}, 2)}
 	// The TLS listener has a separate mux. It cannot serve the UI, change
 	// pairing settings or forward a second hop to another server.
 	operations := http.NewServeMux()
 	s.mountOperations(operations, func(fn http.HandlerFunc) http.HandlerFunc { return fn })
+	operations.HandleFunc("POST /api/apply-rules", s.commitOnPeer)
+	operations.HandleFunc("GET /api/app-receipts/{id}", s.receiptOnPeer)
 	s.Peers = peers.New(eng.Store, operations)
 	return s
 }
@@ -47,6 +52,8 @@ func New(eng *engine.Engine) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.mountOperators(mux)
+	s.mountApps(mux)
+	s.mountAuthorization(mux)
 	mux.HandleFunc("GET /api/fleet", s.auth(s.fleet))
 	mux.HandleFunc("GET /api/live", s.auth(s.live))
 	mux.HandleFunc("GET /api/alerts", s.auth(s.alerts))
@@ -56,7 +63,13 @@ func (s *Server) Handler() http.Handler {
 	s.mountOperations(mux, s.auth)
 	s.mountPeers(mux)
 	mux.HandleFunc("GET /", web.Serve)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isIntegrationPath(r.URL.Path) {
+			s.serveIntegration(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) mountOperations(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {

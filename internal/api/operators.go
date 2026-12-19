@@ -56,6 +56,9 @@ func (a account) permits(r *http.Request) bool {
 	if a.admin() {
 		return true
 	}
+	if r.URL.Path == "/api/authorizations" || r.URL.Path == "/api/authorizations/approve" || r.URL.Path == "/api/authorizations/deny" || r.URL.Path == "/api/authorizations/disconnect" {
+		return true
+	}
 	get := r.Method == "GET" || r.Method == "HEAD"
 	path := r.URL.Path
 	if path == "/api/session" || path == "/api/peers" || path == "/api/fleet" || path == "/api/live" || path == "/api/alerts" {
@@ -243,6 +246,9 @@ func (s *Server) editAccount(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	if id != "" {
+		s.clearDelegations(id)
 	}
 	out.Hash = ""
 	writeJSON(w, 200, map[string]any{"user": out, "key": secret})

@@ -24,6 +24,9 @@ import (
 )
 
 func Serve(dataDir, listenOverride string) error {
+	return ServeWithAPI(dataDir, listenOverride, APIOptions{})
+}
+func ServeWithAPI(dataDir, listenOverride string, apiOptions APIOptions) error {
 	lock, err := paths.Lock(dataDir)
 	if err != nil {
 		return err
@@ -53,6 +56,14 @@ func Serve(dataDir, listenOverride string) error {
 		return err
 	}
 	eng := engine.New(dataDir, filepath.Dir(exe), st, resolve.Lookup, supervise.New())
+	service := api.New(eng)
+	external, apiLn, err := publicListener(st, service, apiOptions)
+	if err != nil {
+		return fmt.Errorf("启动第三方接口失败，%w", err)
+	}
+	if apiLn != nil {
+		defer apiLn.Close()
+	}
 	fmt.Printf("转发服务已启动，数据目录 %s\n", dataDir)
 	fmt.Println("面板不会自动打开。要用时执行 realmctl panel，用完按 Ctrl+C 关掉。")
 	if fresh {
@@ -88,7 +99,6 @@ func Serve(dataDir, listenOverride string) error {
 		eng.StopRealm()
 	}
 
-	service := api.New(eng)
 	srv := &http.Server{
 		Addr:              ControlListen,
 		Handler:           service.Handler(),
@@ -108,27 +118,45 @@ func Serve(dataDir, listenOverride string) error {
 	defer service.Peers.Close()
 	syncWG.Add(1)
 	go func() { defer syncWG.Done(); service.Monitor(ctx) }()
-	errCh := make(chan error, 1)
+	syncWG.Add(1)
+	go func() { defer syncWG.Done(); service.MonitorIntegrations(ctx) }()
+	errCh := make(chan error, 2)
+	if external != nil {
+		fmt.Printf("独立第三方接口 %s\n", external.Addr)
+		go func() {
+			var serveErr error
+			if external.TLSConfig != nil {
+				serveErr = external.ServeTLS(apiLn, "", "")
+			} else {
+				serveErr = external.Serve(apiLn)
+			}
+			if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				errCh <- serveErr
+			}
+		}()
+	}
 	go func() {
 		err := srv.Serve(ln)
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
-			stop()
 			return
 		}
 		errCh <- nil
 	}()
 
+	var serveErr error
 	select {
 	case <-ctx.Done():
-	case err := <-errCh:
-		finish()
-		return err
+	case serveErr = <-errCh:
+		stop()
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if external != nil {
+		_ = external.Shutdown(shutCtx)
+	}
 	_ = srv.Shutdown(shutCtx)
 	syncWG.Wait()
 	eng.StopRealm()
-	return nil
+	return serveErr
 }

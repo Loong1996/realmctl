@@ -1,12 +1,14 @@
 # realmctl
 
-用一个面板管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。支持直接配对、SSH 隧道、被控端主动连接和 SSH 批量安装。
+通过面板、命令行或第三方应用管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。支持直接配对、SSH 隧道、被控端主动连接和 SSH 批量安装。
 
 ```
 来源 → 这台机器（realmctl + realm）→ 下一跳
 ```
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
+
+**[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript SDK](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
 **[多机管理与 SSH 批量安装](docs/fleet.md)** · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
 
@@ -15,6 +17,21 @@
 [面板使用说明](#使用面板) · [手机界面](docs/images/panel-mobile.webp) · [深色界面](docs/images/panel-dark.webp) · [操作体验评估与改进记录](docs/panel-review.md)
 
 ![多机全局总览，离线示例数据](docs/images/fleet-overview.webp)
+
+## 用自己的应用管理转发
+
+`serve` 常驻提供 Open API v1。面板关闭时，运维平台、脚本和机器人仍可通过应用密钥调用。第三方只连接管理端 A，A 沿用已经配好的 mTLS、SSH 隧道或反向连接管理 B。B 和 C 的授权彼此独立。
+
+例如，在已运行新版 `serve` 的机器上签发一个本机只读密钥并运行示例。请使用能访问该实例数据目录的系统账号，密钥文件必须是新文件。
+
+```sh
+./realmctl app grant dashboard --server local --scope servers:read,rules:read --ttl 24h --key-out ./dashboard.key
+python3 sdk/python/example.py --key-file ./dashboard.key --server local
+```
+
+需要图形化授权时，打开「应用接入」。可以将指定规则的开关交给第三方，同时隐藏下一跳地址。应用接入默认不新增网络监听，跨机请使用[专用 HTTPS 入口或出站连接器](docs/open-api.md#跨机接入)。不要公开原来的 8687 控制接口。使用发布包前可通过 `realmctl app help` 检查是否支持。
+
+![应用接入，隔离环境的示例数据](docs/images/apps-overview.webp)
 
 ## 批量接入服务器
 
@@ -39,7 +56,7 @@ sudo ./realmctl ssh install --manage --group 内网 edge-b ops@edge-c.example.or
 - 转发端口就是规则里的监听端口，不用再单独加一份端口白名单
 - 这些监听端口上来源不在名单里的新连接会被丢掉
 - 匹配的来源集合为空时，该端口拒绝外部新连接
-- SSH（22）、面板端口、本机控制端口 8687 和已配置的服务器管理端口不能用于转发
+- SSH（22）、面板端口、本机控制端口 8687、已配置的服务器管理端口和运行中的独立应用接口端口不能用于转发
 
 下一跳可以是 IP 或域名。域名交给 realm 自己解析。来源域名的变化只改防火墙，不重启 realm。转发配置改变时会重写 `realm.toml` 并重启 realm。
 
@@ -77,6 +94,9 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh 
     state.json
     peer-identity.pem  # 使用服务器互联后生成，包含本机私钥
     panel-https.pem    # 使用自签名 HTTPS 时生成，包含独立私钥
+    api-listener.json  # 可选的独立 HTTPS 入口配置
+    integrations.json  # 应用、授权、回执和投递队列，包含敏感信息
+    app-audit.jsonl    # 应用审计记录
     ssh_hosts          # 管理端本地授权的 SSH 清单
     history/           # 最近 50 次配置变更
     traffic.json       # 流量历史
@@ -201,6 +221,10 @@ Debian、Ubuntu、CentOS 8 及以后的 Rocky / Alma 走 nftables。更老的、
 realmctl version
 realmctl serve
 realmctl panel [--listen 127.0.0.1:8686] [--https] [--tls-name 名称] [--cert 证书 --key 私钥]
+realmctl app help
+realmctl app list
+realmctl app pending
+realmctl app audit
 realmctl ssh list
 realmctl ssh allow - < hosts.txt
 realmctl ssh check - < hosts.txt

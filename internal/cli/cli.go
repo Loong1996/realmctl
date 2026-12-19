@@ -73,6 +73,8 @@ func (a *app) run(args []string) error {
 		return a.panel(args[1:])
 	case "status":
 		return a.status()
+	case "app":
+		return a.apps(args[1:])
 	case "peer":
 		return a.peer(args[1:])
 	case "ssh":
@@ -121,13 +123,18 @@ func (a *app) serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	listen := fs.String("listen", "", "以后面板使用的监听地址")
+	var apiOpts daemon.APIOptions
+	fs.StringVar(&apiOpts.Listen, "api-listen", "", "第三方接口监听地址")
+	fs.StringVar(&apiOpts.Origin, "api-origin", "", "外部 HTTPS 地址")
+	fs.StringVar(&apiOpts.Cert, "api-cert", "", "接口 TLS 证书文件")
+	fs.StringVar(&apiOpts.Key, "api-key", "", "接口 TLS 私钥文件")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("realmctl serve [--listen 0.0.0.0:8686]")
 	}
 	if err := os.MkdirAll(a.dataDir, 0o700); err != nil {
 		return err
 	}
-	return daemon.Serve(a.dataDir, *listen)
+	return daemon.ServeWithAPI(a.dataDir, *listen, apiOpts)
 }
 
 func (a *app) panel(args []string) error {
@@ -215,6 +222,7 @@ func (a *app) status() error {
 func redactStatus(st model.State) model.State {
 	st.Settings.Token = ""
 	st.Operators = nil
+	st.APIReceipts = nil
 	st.Callbacks = nil
 	st.Servers = append([]model.LinkedServer(nil), st.Servers...)
 	for i := range st.Servers {
@@ -860,7 +868,7 @@ func (a *app) call(method, path string, body any, dest any) error {
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("连不上面板：%w", err)
+		return fmt.Errorf("连不上本机控制接口，请先启动 realmctl serve：%w", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
@@ -955,10 +963,12 @@ func usageText() string {
 const usage = `用法
   realmctl version
       看当前这个程序的版本。--version 一样。
-  realmctl serve
+  realmctl serve [--api-listen IP:端口 --api-origin https://域名 --api-cert 证书 --api-key 私钥]
       一直跑转发、域名解析和防火墙。不打开网页。
   realmctl panel [--listen 127.0.0.1:8686] [--https] [--tls-name 域名] [--cert 文件 --key 文件]
       手动打开面板。终端打印这次的地址和随机密码。Ctrl+C 关掉，密码同时失效。
+  realmctl app list | grant | update | rotate | revoke | webhook | audit | pending | approve | deny
+      管理第三方接口与 OAuth 授权。详细参数见 realmctl app help。
   realmctl peer list
       列出本机管理的服务器与授权的管理端。
   realmctl peer listen 10.0.0.2:8688

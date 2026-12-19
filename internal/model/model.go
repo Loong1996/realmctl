@@ -25,19 +25,21 @@ type Operator struct {
 }
 
 type State struct {
-	Operators   []Operator        `json:"operators,omitempty"`
-	History     []VersionRecord   `json:"history,omitempty"`
-	Change      Change            `json:"-"`
-	Version     int               `json:"version"`
-	Settings    Settings          `json:"settings"`
-	Rules       []Rule            `json:"rules"`
-	Targets     map[string]Target `json:"targets,omitempty"`
-	Allows      []Allow           `json:"allows"`
-	Events      []Event           `json:"events"`
-	LastResolve string            `json:"last_resolve"`
-	Servers     []LinkedServer    `json:"servers,omitempty"`
-	Callbacks   []LinkedServer    `json:"callbacks,omitempty"`
-	Controllers []Controller      `json:"controllers,omitempty"`
+	IntegrationPort int               `json:"-"` // reserved by this running daemon only
+	APIReceipts     []RuleReceipt     `json:"api_receipts,omitempty"`
+	Operators       []Operator        `json:"operators,omitempty"`
+	History         []VersionRecord   `json:"history,omitempty"`
+	Change          Change            `json:"-"`
+	Version         int               `json:"version"`
+	Settings        Settings          `json:"settings"`
+	Rules           []Rule            `json:"rules"`
+	Targets         map[string]Target `json:"targets,omitempty"`
+	Allows          []Allow           `json:"allows"`
+	Events          []Event           `json:"events"`
+	LastResolve     string            `json:"last_resolve"`
+	Servers         []LinkedServer    `json:"servers,omitempty"`
+	Callbacks       []LinkedServer    `json:"callbacks,omitempty"`
+	Controllers     []Controller      `json:"controllers,omitempty"`
 }
 
 // Links are directional. The controller stores the peer's public certificate.
@@ -274,6 +276,7 @@ func Clone(st State) State {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return st
 	}
+	out.IntegrationPort = st.IntegrationPort
 	Normalize(&out)
 	return out
 }

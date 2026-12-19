@@ -128,7 +128,8 @@ func browserNode(t *testing.T, https bool, seed func(*model.State)) (string, *ap
 
 // Dedicated fleet fixture. Real state, panel authorization, mTLS and HTTP
 // requests; no OS firewall changes, external DNS, SSH or traffic collection.
-func fleetPanel(t *testing.T) string {
+func fleetPanel(t *testing.T) string { addr, _ := fleetFixture(t); return addr }
+func fleetFixture(t *testing.T) (string, *api.Server) {
 	t.Helper()
 	root, a := browserNode(t, true, func(s *model.State) {
 		s.Settings.EntryHost = "hk.example.com"
@@ -168,7 +169,7 @@ func fleetPanel(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	return root
+	return root, a
 }
 func TestFleetBrowser(t *testing.T) {
 	browser := os.Getenv("REALMCTL_TEST_BROWSER")
@@ -181,5 +182,29 @@ func TestFleetBrowser(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "python3", "testdata/fleet.py", url, browser)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v\n%s", browser, err, out)
+	}
+}
+
+func TestIntegrationBrowser(t *testing.T) {
+	engine := os.Getenv("REALMCTL_TEST_BROWSER")
+	if engine == "" {
+		t.Skip("set REALMCTL_TEST_BROWSER to run Playwright")
+	}
+	panel, service := fleetFixture(t)
+	external := httptest.NewUnstartedServer(nil)
+	handler, err := service.IntegrationHandler("https://" + external.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	external.Config.Handler = handler
+	external.StartTLS()
+	t.Cleanup(external.Close)
+	callback := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("authorized")) }))
+	t.Cleanup(callback.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "testdata/integrations.py", panel, engine, external.URL, callback.URL)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s %v\n%s", engine, err, out)
 	}
 }

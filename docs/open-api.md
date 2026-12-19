@@ -1,0 +1,147 @@
+# 第三方接入指南
+
+运维平台、机器人和脚本可以直接管理 realmctl。**只需在管理端 A 上运行 `serve`**，不需要常开 realmctl 面板。客户端或浏览器通过自己的后端访问 A。A 沿用已有的直连、SSH 隧道或反向连接与 B 通信。
+
+[OpenAPI 3.1.1](../internal/web/openapi.yaml) · [Python 与 TypeScript SDK](../sdk/README.md) · [OAuth、Webhook 和出站连接器协议](integration-protocol.md) · [多机管理](fleet.md)
+
+![应用管理](images/apps-overview.webp)
+
+## 先选接入方式
+
+| 场景 | 在 A 创建什么 | 第三方需要持有什么 |
+| --- | --- | --- |
+| 本机脚本或自托管面板 | 服务密钥 | 独立密钥 `rci_…` |
+| SaaS 代用户操作，可访问 A | OAuth 客户端 | 仅后端保存客户端密钥。用户确认后取得短期 `rca_…` 令牌 |
+| A 在内网，第三方无法主动访问 A | 出站连接器 | 固定的 HTTPS 接收地址和独立签名密钥 |
+| 节点离线、恢复、告警或规则变动时接收通知 | 为服务密钥订阅 Webhook | 单独的 Webhook 验签密钥 |
+
+A 可同时接入多个应用。B 仍独立决定是否授权 A。C 也管理 B 时，B 撤销 A 不影响 C。授权不会沿管理关系继续传递。业务流量依照转发规则到下一跳，既无需经过第三方，也不会因为接入应用自动开放端口。
+
+本机用 `./realmctl app help` 检查功能是否已安装。使用配对节点时建议两端都更新。旧被控端若支持读取快照仍可查看，缺少条件写入事务时显示为只读，写入返回 `409 upgrade_required`。SSH 重配不会自动替换旧程序。
+
+## 三分钟接入一个只读应用
+
+进入包含新版可执行文件的目录，使用可以访问该实例数据目录的系统用户。已启动服务时，无需再启动第二个 `serve`。
+
+```sh
+./realmctl app grant dashboard \
+  --server local \
+  --scope servers:read,rules:read,events:read,metrics:read,alerts:read \
+  --ttl 720h --key-out ./dashboard.key
+./realmctl app list
+```
+
+`--key-out` 只创建新文件，权限为 `0600`，已有同名文件会停止操作。省略它时密钥只在终端输出一次。不要把密钥放进仓库、网页、请求地址或日志。请把文件安全交给对应的服务进程。若用 `--data` 或 `REALMCTL_DATA`，确保 CLI 指向运行中的同一实例。
+
+在同一台机器上验证。下方用标准输入传递请求头，避免令牌出现在 curl 参数中。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat ./dashboard.key)" |
+  curl -q --noproxy '*' -fsS --header @- http://127.0.0.1:8687/api/v1/servers
+```
+
+在源码目录也可执行以下任一示例。将文件名换成刚才保存密钥的路径。
+
+```sh
+python3 sdk/python/example.py --key-file ./dashboard.key --server local --snapshot
+node sdk/typescript/example.ts ./dashboard.key
+```
+
+## 在面板里分配权限
+
+从侧栏或设置进入「应用接入」。只有本机所有者可以注册应用。普通账号可在「我的授权」核对和断开本人的 OAuth 会话。SSH 安装、配对、账号、授权管理、完整配置、白名单和任意命令均不向应用开放。
+
+例如允许值班机器人查看 B 上所有转发，只能启停 B 的 8443 端口，并隐藏目标地址。
+
+1. 新增「服务密钥」应用，填写名称和有效期。选择 B，点击「添加服务器」。
+2. 规则权限选择「启停规则」，可见范围保留「全部规则」，可操作范围改为「指定规则」。
+3. 勾选监听 8443 的规则，保留「目标地址」未选中。创建应用并保存密钥。
+4. 在详情中展开「核对指定规则」，检查名称、端口和规则 ID。可随时编辑权限、轮换密钥或撤销应用。
+
+[按规则授权示例](images/apps-grant.webp) · [手机界面](images/apps-mobile.webp) · [深色界面](images/apps-dark.webp)
+
+### 命令行授权
+
+`local` 代表当前管理端，其他节点用 `./realmctl --json peer list` 中的完整 ID。规则 ID 由规则列表返回。将下例变量换成实际值。
+
+```sh
+./realmctl app grant oncall --server "$B_ID" \
+  --scope servers:read,rules:read,rules:toggle \
+  --write "$RULE_ID" --ttl 168h --key-out ./oncall.key
+```
+
+`--rules` 限制看到的规则，`--write` 限制可修改的规则，多个 ID 用逗号隔开。省略范围表示全部可见或全部可操作，包含未来新增的规则。仅指定规则时不会授予新建权限。对只允许查看或启停的指定规则，授权还会关联规则内容。更换下一跳、监听端口、来源策略或其他关键定义后，需在应用详情中重新核对授权。
+
+不同节点可使用完全不同的权限。下例在 A 仅看状态，在 B 查看全部规则并只启停一条。将 ID 替换为实际值，在授权文件中删除用不到的字段。不要传空的规则数组。
+
+```json
+[
+  {"server_id":"local","scopes":["servers:read"]},
+  {
+    "server_id":"<B 的完整节点 ID>",
+    "scopes":["servers:read","rules:read","rules:toggle"],
+    "write_ids":["<B 的规则 ID>"]
+  }
+]
+```
+
+```sh
+./realmctl app grant oncall --grants ./grants.json --key-out ./bot.key
+./realmctl app update "$APP_ID" --grants ./grants.json --ttl 720h
+./realmctl app audit "$APP_ID"
+./realmctl app rotate "$APP_ID" --key-out ./bot-next.key
+./realmctl app revoke "$APP_ID"
+```
+
+以上为独立操作示例。有效期默认 30 天，最长 366 天，时长支持 Go 的 `h`、`m` 等单位。更新授权会替换整组节点权限或调整有效期，清理旧待发事件与 OAuth 授权。轮换后旧应用密钥立即失效。Webhook 和应用使用不同密钥，修改订阅会签发新 Webhook 密钥。撤销应用不删除已有转发。
+
+| 能力 | 允许操作 | 依赖 |
+| --- | --- | --- |
+| `servers:read` | 查看授权节点名称、在线和进程状态 | 所有授权都需要 |
+| `rules:read` | 读取名称、端口、协议、启用状态和可用按钮 | 节点状态 |
+| `targets:read` | 查看监听地址和下一跳 | 读取规则 |
+| `rules:toggle` | 单条或批量启停 | 读取规则 |
+| `rules:write` | 新增、替换、删除和批量编辑 | 读取规则、目标和启停 |
+| `metrics:read` | 查看主机速率。另有规则读取权时包含获准的端口采样 | 节点状态 |
+| `alerts:read` | 获取当前告警摘要 | 节点状态 |
+| `events:read` | 订阅实时快照或配置事件通知 | 节点状态 |
+
+系统按节点分别核验应用授权、用户权限和被控端授予 A 的权限。`can_create`、`can_toggle`、`can_edit` 可用于控制按钮。最终判断发生在写入时。
+
+## 跨机接入
+
+默认不会新增监听。`127.0.0.1:8687` 还为本机 CLI 和面板提供管理接口，**不要将 8687 整体转发到公网**。跨机有以下做法。
+
+### 独立 HTTPS 入口
+
+以下例子适用于前台启动。对外地址必须使用 HTTPS，使用客户端信任的证书。绑定地址和防火墙规则由运维人员自行选择。请只允许确有需要的来源访问。
+
+```sh
+./realmctl serve --api-listen 10.0.0.5:9443 \
+  --api-origin https://api.example.org:9443 \
+  --api-cert /etc/realmctl/fullchain.pem \
+  --api-key /etc/realmctl/privkey.pem
+```
+
+systemd 服务可在数据目录新建 `api-listener.json`，由服务用户所有并限制写权限。重启 `realmctl.service` 后生效。已指定任意接口启动参数时，使用命令行中完整的一组配置。证书更新后需重启服务加载新文件。
+
+```json
+{
+  "listen": "10.0.0.5:9443",
+  "origin": "https://api.example.org:9443",
+  "cert": "/etc/realmctl/fullchain.pem",
+  "key": "/etc/realmctl/privkey.pem"
+}
+```
+
+独立入口只提供 `/api/v1/`、`/oauth/` 和 `/.well-known/oauth-authorization-server`。它和临时 Web 面板、服务器间的 mTLS 分开运行。若已有 HTTPS 反向代理，可将独立入口监听于 `127.0.0.1:9443`，省略证书和私钥，在代理处终止 TLS，`origin` 填外部 HTTPS 源。代理应关闭 SSE 缓冲，避免记录查询中的授权信息，并保留条件头和身份头。
+
+非回环监听缺少证书、端口冲突或文件无效时，本次启动会报错。先验证配置再重启生产服务。取消命令行参数和配置文件后重启即可恢复默认模式。管理端也不能被主动访问时，可用[出站连接器](integration-protocol.md#出站连接器)。
+
+## 数据与审计
+
+- `data/integrations.json` 存应用、令牌摘要、授权流程、回执和队列。Webhook 与出站连接器需要共享签名密钥，该文件包含可用的签名秘密，按私钥保护。服务令牌、OAuth 客户端密钥、访问令牌、刷新令牌不以明文持久化。
+- `data/app-audit.jsonl` 保留可追踪到应用的请求与管理动作，包含请求 ID、身份、目标、结果和耗时。约 2 MiB 时轮换，另保留一份 `.1`。接口不会向应用返回审计全文。需要长期留存时由运维侧收集和保护这些文件。
+- 目标机在 `state.json` 中与配置一起保存短期写入回执。应用授权、签名密钥及回执不进入可迁移配置、历史备份和配置版本计算。第三方编辑沿用原有变更历史。回退不支持这些字段的旧程序前先完整备份数据目录。
+
+开发者的请求路径、并发写入、错误处理及签名算法见[协议说明](integration-protocol.md)。

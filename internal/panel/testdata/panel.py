@@ -144,9 +144,24 @@ def check(page, url):
     page.keyboard.press("Escape")
     navigate("设置")
     field("entry_host").fill("")
-    click("保存设置")
+    # Keep this write in flight until the mobile navigation click has been
+    # processed. A successful save must not swallow the requested page change.
+    pending = []
+    def delay_save(route):
+        if route.request.method == "PUT":
+            pending.append(route)
+        else:
+            route.continue_()
+    page.route("**/api/settings", delay_save)
+    with page.expect_request(lambda r: r.method == "PUT" and r.url.endswith("/api/settings")):
+        click("保存设置")
     expect(page.locator("#save")).to_be_disabled()
-    navigate("总览")
+    page.get_by_role("navigation").get_by_text("总览").click()
+    page.evaluate("() => new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
+    assert len(pending) == 1
+    pending.pop().continue_()
+    page.unroute("**/api/settings", delay_save)
+    expect(page.get_by_role("heading", name="总览", exact=True)).to_be_visible()
     expect(page.locator(".source-addresses")).to_have_count(0)
     navigate("设置")
     field("nameservers").fill("1.1.1.1，8.8.8.8")

@@ -1,0 +1,15 @@
+{
+  "name": "realmctl-open-api",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "generate": "openapi-typescript ../../internal/web/openapi.yaml -o schema.d.ts",
+    "check": "tsc --strict --allowImportingTsExtensions --module nodenext --target es2022 --noEmit --types node realmctl.ts example.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

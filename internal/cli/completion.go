@@ -80,7 +80,7 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh traffic service update completion version help" "$cur"
+    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh app traffic service update completion version help" "$cur"
     return
   fi
 
@@ -89,13 +89,22 @@ _realmctl() {
       _realmctl_words "--listen --https --tls-name --cert --key" "$cur"
       ;;
     serve)
-      _realmctl_words "--listen" "$cur"
+      _realmctl_words "--listen --api-listen --api-origin --api-cert --api-key" "$cur"
       ;;
     status|sync)
       _realmctl_words "--json" "$cur"
       ;;
     traffic)
       _realmctl_words "on off" "$cur"
+      ;;
+    app)
+      if [ "$n" -eq 1 ]; then
+        _realmctl_words "list grant update rotate revoke webhook unhook test retry audit pending approve deny disconnect help" "$cur"
+      elif [ "$a2" = grant ]; then
+        _realmctl_words "--kind --tenant --subject --redirect --connector-url --server --scope --rules --write --ttl --grants --key-out" "$cur"
+      else
+        _realmctl_words "--url --events --grants --ttl --key-out" "$cur"
+      fi
       ;;
     ssh)
       if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove check install" "$cur"; else _realmctl_words "--manage --group --meter" "$cur"; fi

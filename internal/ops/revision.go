@@ -84,6 +84,7 @@ func CheckAllow(st *model.State, id, expected string) error {
 func ConfigRevision(st model.State) string {
 	st.Settings.Token, st.Settings.PeerListen = "", ""
 	st.Operators = nil
+	st.APIReceipts = nil
 	st.History = nil
 	st.Callbacks = nil
 	st.Events, st.Servers, st.Controllers, st.LastResolve = nil, nil, nil, ""

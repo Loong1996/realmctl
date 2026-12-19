@@ -25,19 +25,20 @@ import (
 // credentials or other delegation data. Every server contributes its own
 // snapshot; no second-hop management calls are made.
 type NodeSummary struct {
-	Hostname      string                  `json:"hostname"`
-	Version       string                  `json:"version"`
-	Role          string                  `json:"role"`
-	Revision      string                  `json:"revision"`
-	EntryHost     string                  `json:"entry_host"`
-	RealmRunning  bool                    `json:"realm_running"`
-	RealmError    string                  `json:"realm_error"`
-	FirewallError string                  `json:"firewall_error"`
-	Firewall      string                  `json:"firewall"`
-	Sync          string                  `json:"last_sync"`
-	Rules         []model.Rule            `json:"rules"`
-	Targets       map[string]model.Target `json:"targets,omitempty"`
-	Live          meter.Live              `json:"live"`
+	SupportsTransactions bool                    `json:"supports_rule_transactions,omitempty"`
+	Hostname             string                  `json:"hostname"`
+	Version              string                  `json:"version"`
+	Role                 string                  `json:"role"`
+	Revision             string                  `json:"revision"`
+	EntryHost            string                  `json:"entry_host"`
+	RealmRunning         bool                    `json:"realm_running"`
+	RealmError           string                  `json:"realm_error"`
+	FirewallError        string                  `json:"firewall_error"`
+	Firewall             string                  `json:"firewall"`
+	Sync                 string                  `json:"last_sync"`
+	Rules                []model.Rule            `json:"rules"`
+	Targets              map[string]model.Target `json:"targets,omitempty"`
+	Live                 meter.Live              `json:"live"`
 }
 type fleetNode struct {
 	NodeSummary
@@ -70,7 +71,7 @@ func (s *Server) summary(role string) NodeSummary {
 	st := s.Engine.Store.Snapshot()
 	status := s.Engine.Status()
 	host, _ := os.Hostname()
-	return NodeSummary{Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
+	return NodeSummary{SupportsTransactions: true, Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
 		EntryHost: st.Settings.EntryHost, RealmRunning: status.RealmRunning, RealmError: status.RealmError,
 		FirewallError: status.FirewallError, Firewall: status.FirewallBackend, Sync: status.LastSync,
 		Rules: st.Rules, Targets: st.Targets, Live: s.metrics.Snapshot()}

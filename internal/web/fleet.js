@@ -1,3 +1,4 @@
+import { showApps } from "./integrations.js";
 import { request } from "./api.js";
 import { icon } from "./icons.js";
 import { address, protocolName } from "./ports.js";
@@ -39,6 +40,7 @@ export function fleetView(ctx) {
   else view = browse(ctx);
   return h("div", { class: "view" }, view,
     h("div", { class: "fleet-foot" }, hint(ctx.user.name + " · " + roles[ctx.user.role]),
+      !ctx.user.legacy && button("应用接入", "code", () => showApps(ctx), "link"),
       ctx.admin && button("账号管理", "team", () => showTeam(ctx), "link"),
       button("退出登录", "logout", ctx.signOut, "link")));
 }

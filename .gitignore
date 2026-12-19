@@ -4,3 +4,6 @@ data/
 .realmctl/
 .DS_Store
 internal/web/.hallmark/
+*.key
+__pycache__/
+sdk/typescript/node_modules/
