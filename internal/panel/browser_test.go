@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -35,6 +36,23 @@ func TestPanelBrowser(t *testing.T) {
 	if browser == "" {
 		t.Skip("set REALMCTL_TEST_BROWSER to chromium, chrome, webkit or firefox to run with Python Playwright")
 	}
+	local, remote := browserPanel(t), browserPanel(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := ln.Addr().String()
+	_ = ln.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "testdata/panel.py", local, browser, remote, address)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", browser, err, output)
+	}
+}
+
+func browserPanel(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
@@ -60,8 +78,10 @@ func TestPanelBrowser(t *testing.T) {
 		return firewall.Status{Applied: true, Backend: backend}
 	}
 	eng.Sync(context.Background())
-	up := httptest.NewServer(api.New(eng).Handler())
-	defer up.Close()
+	service := api.New(eng)
+	t.Cleanup(service.Peers.Close)
+	up := httptest.NewServer(service.Handler())
+	t.Cleanup(up.Close)
 	target, err := url.Parse(up.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -74,12 +94,7 @@ func TestPanelBrowser(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
 	panel := httptest.NewServer(handler("test-panel", proxy))
-	defer panel.Close()
+	t.Cleanup(panel.Close)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "testdata/panel.py", panel.URL, browser)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v\n%s", browser, err, output)
-	}
+	return panel.URL
 }

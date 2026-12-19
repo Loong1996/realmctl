@@ -1,10 +1,12 @@
+import { preference } from "./api.js";
+import { address, protocolName } from "./ports.js";
+import { groupActions, targetEditor } from "./targets.js";
 import { icon } from "./icons.js";
-import { h, button, iconButton, busy, confirmAction, empty, errorLine, showError, filterList, formatTime, sheet, toast, endpoint, protocols } from "./ui.js";
+import { h, button, iconButton, busy, confirmAction, empty, errorLine, showError, filterList, segment, formatTime, sheet, toast, endpoint, protocols } from "./ui.js";
 
 const kinds = { ip: "IP 地址", cidr: "网段", domain: "域名" };
-const portText = (host, port) => (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
-const listen = r => portText(r.listen_addr, r.listen_port);
-const remote = r => portText(r.remote_host, r.remote_port);
+const listen = r => address(r.listen_addr, r.listen_port);
+const remote = r => address(r.remote_host, r.remote_port);
 
 function field(label, control) {
   return h("label", { class: "field" }, h("span", {}, label), control);
@@ -55,6 +57,7 @@ function confirmAll(item) {
 }
 
 function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
+  if (ctx.readOnly) return;
   const dlg = sheet(title, "editor");
   const error = errorLine();
   const enabled = check("enabled", "启用", item?.enabled ?? true);
@@ -81,7 +84,7 @@ function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
     group.disabled = true;
     try {
       await ctx.change(path, item ? "PUT" : "POST", body, result =>
-        (item ? "已更新 " : "已添加 ") + (result.name || result.value));
+        (item ? "已更新 " : "已添加 ") + (result.name || result.value), item?.revision || ctx.data.revisions?.[item?.id]);
     } catch (e) {
       if (dlg.open) showError(error, e.message);
     } finally {
@@ -92,7 +95,8 @@ function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
     }
   }
   const form = h("form", { onsubmit: save },
-    h("fieldset", {}, fields, field("备注", remark),
+    h("fieldset", {}, ctx.server && h("p", { class: "target-on" }, icon("server", 16), "操作服务器", h("strong", {}, ctx.label)),
+      fields, field("备注", remark),
       h("div", { class: "editor-options" }, enabled, item && h("span", { class: "hint" }, "ID " + item.id)),
       h("p", { class: "hint" }, hint)), error,
     h("footer", { class: "sheet-actions" }, cancel, submit));
@@ -156,19 +160,20 @@ function confirmLast() {
 }
 
 function controls(ctx, item, isRule) {
+  if (ctx.readOnly) return h("span", { class: "readonly-state" + (item.enabled ? " enabled" : "") }, item.enabled ? "已启用" : "已停用");
   const label = isRule ? item.name : item.value;
   const url = (isRule ? "/api/rules/" : "/api/allows/") + encodeURIComponent(item.id);
   const edit = iconButton("编辑 " + label, "edit", () => isRule ? ruleEditor(ctx, item) : allowEditor(ctx, item));
   const remove = iconButton("删除 " + label, "trash", async () => {
     const extra = !isRule && onlySource(ctx, item) ? "这是最后一个有效来源，删除后将拒绝所有外部新连接。" : "";
-    const detail = isRule ? listen(item) + " → " + remote(item) : (item.remark || item.value);
+    const detail = (ctx.server ? ctx.label + " · " : "") + (isRule ? listen(item) + " → " + remote(item) : (item.remark || item.value));
     if (!await confirmAction("删除“" + label + "”？", detail + "。此操作无法撤销。" + extra, "删除")) return;
     await run(remove, "DELETE", undefined, "已删除 " + label);
   }, "remove");
   async function run(control, method, body, note) {
     busy(control, true);
     try {
-      await ctx.change(url, method, body, note);
+      await ctx.change(url, method, body, note, method === "DELETE" ? ctx.data.revisions?.[item.id] : undefined);
     } catch (e) {
       if (control.isConnected) toast(e.message, "warning");
     } finally {
@@ -237,21 +242,114 @@ export function listView(ctx) {
   const isRule = page === "/rules";
   const entries = (isRule ? data.rules : data.allows) || [];
   if (!entries.length) {
+    if (ctx.readOnly) return empty(isRule ? "rules" : "shield", isRule ? "还没有转发规则" : "白名单为空", "当前服务器授予了只读权限。");
     return isRule
       ? empty("rules", "还没有转发规则", "添加本机监听地址和下一跳，开始配置端口转发。", button("添加转发", "plus", () => ruleEditor(ctx), "secondary"))
       : empty("shield", "白名单为空", "可添加 IP 地址、网段或来源域名。", button("添加来源", "plus", () => allowEditor(ctx), "secondary"));
   }
   const choices = [["all", "全部"], ["on", "已启用"], ["off", "已停用"]];
-  const placeholder = isRule ? "搜索名称、地址或端口" : "搜索来源、解析地址或备注";
+  const grouped = isRule && Array.isArray(data.targets);
+  const profiles = new Map((data.targets || []).map(t => [t.host, t]));
+  const initial = preference("rule-view");
+  let mode = grouped && ["groups", "list", "map"].includes(initial) ? initial : grouped ? "groups" : "list";
+  const layout = grouped && (update => segment("转发视图",
+    [["groups", "按机器", "server"], ["map", "路径图", "route"], ["list", "列表", "list"]], mode, id => {
+      preference("rule-view", id);
+      mode = id;
+      update();
+    }, "rule-tabs"));
+  const placeholder = isRule ? "搜索机器、服务或端口" : "搜索来源、解析地址或备注";
   function matches(item, state, query) {
     if (state !== "all" && item.enabled !== (state === "on")) return false;
-    const terms = isRule ? [item.name, listen(item), remote(item), item.tcp && "TCP", item.udp && "UDP"] :
+    const target = profiles.get(item.remote_host);
+    const terms = isRule ? [target?.name, target?.entry_host, item.name, listen(item), remote(item), item.tcp && "TCP", item.udp && "UDP"] :
       [item.value, kinds[item.kind], ...(item.resolved || [])];
     return [item.remark, item.id, ...terms].filter(Boolean).join(" ").toLowerCase().includes(query);
   }
-  return h("div", {}, filterList(page, entries, placeholder, choices, matches,
-    rows => isRule ? ruleList(ctx, rows) : allowList(ctx, rows)),
-  isRule ? h("p", { class: "footnote" }, "每个监听端口只能配置一条转发规则。点击地址即可复制。")
+  function draw(rows) {
+    if (!isRule) return allowList(ctx, rows);
+    if (mode === "list") return ruleList(ctx, rows);
+    return targetGroups(ctx, rows, profiles, mode === "map");
+  }
+  return h("div", {}, filterList(page, entries, placeholder, choices, matches, draw, layout || undefined),
+  isRule ? h("p", { class: "footnote" }, "每个监听端口只能配置一条规则。路径图展示保存的配置，展开连线可查看并复制完整地址。")
     : h("p", { class: "footnote" }, ov.domain_count + " 个已启用的域名　上次解析 ", formatTime(ov.last_resolve, true),
         h("br"), "白名单用于所有转发端口。域名解析失败时，保留上次成功的地址。"));
+}
+
+function byHost(rules) {
+  const groups = new Map();
+  for (const rule of rules) {
+    if (!groups.has(rule.remote_host)) groups.set(rule.remote_host, []);
+    groups.get(rule.remote_host).push(rule);
+  }
+  return groups;
+}
+
+function targetGroups(ctx, rows, profiles, map) {
+  const all = byHost(ctx.data.rules);
+  const visible = byHost(rows);
+  const cards = [];
+  for (const [host, group] of visible) {
+    const members = all.get(host);
+    const target = profiles.get(host);
+    const label = target.name || host;
+    const n = members.filter(r => r.enabled).length;
+    const status = n + " / " + members.length + " 启用";
+    const commands = !ctx.readOnly && h("div", { class: "host-commands" },
+      iconButton("为 " + label + " 添加端口", "plus", () => targetEditor(ctx, target, true)),
+      button("配置端口", "edit", () => targetEditor(ctx, target), "secondary"),
+      iconButton("管理整组 " + label, "more", () => groupActions(ctx, target, members)));
+    const content = map ? routeLines(ctx, target, group) : ruleList(ctx, group);
+    const expand = h("button", { type: "button", class: "host-toggle", "aria-expanded": "true",
+      title: "展开或收起 " + label, onclick: () => {
+        content.hidden = !content.hidden;
+        expand.setAttribute("aria-expanded", String(!content.hidden));
+      } }, icon("down", 15), h("span", { class: "host-icon" }, icon("server", 19)),
+    h("span", { class: "host-title" }, h("strong", {}, label),
+      target.name && h("span", {}, host)), h("span", { class: "host-count" }, status));
+    const card = h("section", { class: "group host-card", "aria-label": "目标机器 " + label },
+      h("div", { class: "host-head" }, expand, commands),
+      group.length < members.length && h("p", { class: "filtered" },
+        "当前匹配 " + group.length + " 条，配置端口时将展示这台机器的全部 " + members.length + " 条。"),
+      content);
+    cards.push(card);
+  }
+  if (!map) return h("div", { class: "host-groups" }, cards);
+  return h("div", { class: "route-map" },
+    h("div", { class: "route-hub" }, h("div", { class: "hub-inner" },
+      h("img", { src: "relay.svg", alt: "", width: 70, height: 65 }),
+      h("strong", {}, ctx.label), h("span", {}, "转发服务器"),
+      h("span", {}, visible.size + " 台目标机器"))),
+    h("div", { class: "route-branches" }, cards));
+}
+
+function routeLines(ctx, target, group) {
+  const lines = h("div", { class: "route-lines" });
+  const gateways = target.entry_host;
+  const common = gateways || (group.every(r => r.listen_addr === group[0].listen_addr) ? group[0].listen_addr : "");
+  if (common) lines.append(h("div", { class: "route-origin" }, icon(gateways ? "globe" : "monitor", 15),
+    gateways ? "客户端入口" : "监听地址", h("bdi", {}, common)));
+  lines.append(h("div", { class: "route-legend" },
+    h("span", {}, "服务"), h("span", {}, "监听端口"), h("span", {}, "协议"), h("span", {}, "目标端口")));
+  for (const rule of group) {
+    const ingress = gateways ? address(gateways, rule.listen_port) : listen(rule);
+    const connection = h("button", {
+      type: "button", class: "route-line", "aria-expanded": "false",
+      "aria-description": [ingress, protocolName(rule), remote(rule), rule.enabled ? "已启用" : "已停用"].join(" "),
+      onclick: () => {
+        detail.hidden = !detail.hidden;
+        connection.setAttribute("aria-expanded", String(!detail.hidden));
+      },
+    }, h("span", { class: "ingress" }, h("strong", {}, rule.name), !rule.enabled && h("small", { class: "paused" }, "停用"), !common && h("bdi", { dir: "ltr" }, rule.listen_addr)),
+    h("strong", { class: "source-port" }, rule.listen_port),
+    h("span", { class: "route-wire" }, h("span", {}, protocolName(rule)), icon("next", 13)),
+    h("strong", { class: "destination-port" }, rule.remote_port), icon("down", 14));
+    const detail = h("div", { class: "route-detail", hidden: true },
+      h("div", {}, gateways && h("div", {}, "入口 ", endpoint(ingress)),
+        h("div", {}, "监听 ", endpoint(listen(rule))), h("div", {}, "目标 ", endpoint(remote(rule))),
+        rule.remark && h("p", { class: "hint" }, rule.remark)), controls(ctx, rule, true));
+    lines.append(h("div", { class: "map-path" + (rule.enabled ? "" : " idle") }, connection, detail));
+  }
+  return lines;
 }

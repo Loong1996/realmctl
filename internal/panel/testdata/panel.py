@@ -169,12 +169,141 @@ def check(page, url):
     assert not errors, errors
 
 
+def check_managed(context, local_url, remote_url, listen):
+    errors = []
+
+    def panel(url):
+        page = context.new_page()
+        page.set_default_timeout(6000)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(url, wait_until="networkidle")
+        page.locator('[name="password"]').fill("test-panel")
+        click(page, "进入面板")
+        expect(page.locator("main.workspace")).to_be_visible()
+        return page
+
+    def click(scope, name):
+        scope.get_by_role("button", name=name, exact=True).first.click()
+
+    def switcher(page):
+        page.locator(".server-picker:visible").click()
+        expect(page.locator(".choose-peer").first).to_be_visible()
+
+    def nav(page, name):
+        page.get_by_role("navigation").get_by_role("link", name=re.compile("^" + name)).click()
+        expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
+
+    def access(page):
+        switcher(page)
+        click(page, "谁能管理本机")
+
+    a, b = panel(local_url), panel(remote_url)
+    access(b)
+    b.get_by_label("管理监听地址").fill(listen)
+    click(b, "开启监听")
+    b.locator("select[name=role]").select_option("manage")
+    click(b, "生成配对码")
+    click(b.locator(".confirm"), "生成管理配对码")
+    code = b.get_by_label("新配对码").input_value()
+    b.keyboard.press("Escape")
+
+    switcher(a)
+    click(a, "连接服务器")
+    a.get_by_label("服务器名称").fill("测试中转机")
+    a.locator("textarea[name=pair_code]").fill(code)
+    click(a, "配对并切换")
+    expect(a.locator(".remote-context")).to_contain_text("测试中转机")
+    nav(a, "转发规则")
+    click(a, "多端口配置")
+    editor = a.locator("dialog.target-sheet")
+    editor.get_by_label("目标主机").fill("10.0.1.15")
+    editor.get_by_label("机器名称").fill("NAS")
+    editor.get_by_label("客户端入口").fill("edge.example.com")
+    editor.locator("summary").click()
+    editor.locator("textarea").fill("1443:443, 1443:8443")
+    click(editor, "展开到表格")
+    expect(editor.get_by_role("alert")).to_contain_text("重复")
+    editor.locator("textarea").fill("1443:443/tcp, 8010-8012:9010-9012/udp")
+    click(editor, "展开到表格")
+    expect(editor.locator(".mapping-rows .mapping-row")).to_have_count(4)
+    a.keyboard.press("Escape")
+    expect(a.locator("dialog.confirm")).to_contain_text("放弃未保存的端口配置")
+    click(a.locator("dialog.confirm"), "取消")
+    expect(editor.locator(".mapping-rows .mapping-row")).to_have_count(4)
+    click(editor, "保存 4 条转发")
+    expect(a.locator(".host-card")).to_have_count(1)
+    click(a, "路径图")
+    expect(a.locator(".route-line")).to_have_count(4)
+    a.locator(".route-line").first.click()
+    expect(a.get_by_text("edge.example.com:1443", exact=True)).to_be_visible()
+    expect(a.get_by_text("10.0.1.15:443", exact=True)).to_be_visible()
+    nav(b, "转发规则")
+    expect(b.locator(".host-card")).to_have_count(1)
+    click(a, "配置端口")
+    click(b, "配置端口")
+    b.get_by_label("目标端口", exact=True).first.fill("9443")
+    click(b, "保存 4 条转发")
+    expect(b.locator(".target-sheet")).to_have_count(0)
+    click(a, "保存 4 条转发")
+    expect(editor.get_by_role("alert")).to_contain_text("配置已变更")
+    a.keyboard.press("Escape")
+    click(a, "刷新数据")
+    expect(a.locator(".destination-port").first).to_have_text("9443")
+    click(a, "管理整组 NAS")
+    click(a, "全部停用")
+    click(a.locator("dialog.confirm"), "全部停用")
+    expect(a.locator(".map-path.idle")).to_have_count(4)
+    click(a, "管理整组 NAS")
+    click(a, "全部启用")
+    click(a.locator("dialog.confirm"), "全部启用")
+    expect(a.locator(".map-path.idle")).to_have_count(0)
+    a.reload(wait_until="networkidle")
+    expect(a.locator(".remote-context")).to_contain_text("测试中转机")
+    nav(a, "总览")
+    click(a, "配置预览")
+    expect(a.locator("pre")).to_contain_text("10.0.1.15:9443")
+    a.keyboard.press("Escape")
+    click(a, "回到本机")
+    expect(a.get_by_text("还没有转发规则")).to_be_visible()
+
+    access(b)
+    click(b, "改为只读")
+    click(b.locator("dialog.confirm"), "更改权限")
+    expect(b.get_by_text("允许管理", exact=True)).to_be_visible()
+    switcher(a)
+    click(a, "管理关系图")
+    node = a.locator(".relation-node").filter(has_text="测试中转机")
+    expect(node.locator(".permission")).to_have_text("只读")
+    node.click()
+    expect(a.locator(".remote-context")).to_contain_text("只读")
+    nav(a, "转发规则")
+    expect(a.get_by_role("button", name="添加转发")).to_have_count(0)
+    expect(a.locator(".host-commands")).to_have_count(0)
+    nav(a, "设置")
+    expect(a.locator("[name=dns_interval_sec]")).to_be_disabled()
+    click(b, "撤销")
+    click(b.locator("dialog.confirm"), "撤销授权")
+    expect(b.locator(".grant")).to_have_count(0)
+    switcher(a)
+    click(a, "管理关系图")
+    expect(node.locator(".permission")).to_have_text("未授权")
+    a.keyboard.press("Escape")
+    click(a, "刷新数据")
+    expect(a.get_by_text("无法读取 测试中转机")).to_be_visible()
+    click(a, "回到本机")
+    expect(a.locator("[name=dns_interval_sec]")).to_be_enabled()
+    b.keyboard.press("Escape")
+    expect(b.locator(".host-card")).to_have_count(1)
+    assert not errors, errors
+
+
 if __name__ == "__main__":
-    address, engine = sys.argv[1:]
+    address, engine, remote, listen = sys.argv[1:]
     with sync_playwright() as playwright:
         browser = (playwright.chromium.launch(channel="chrome", headless=True) if engine == "chrome"
                    else getattr(playwright, engine).launch(headless=True))
         try:
             check(browser.new_context(locale="zh-CN").new_page(), address)
+            check_managed(browser.new_context(locale="zh-CN"), address, remote, listen)
         finally:
             browser.close()

@@ -1,0 +1,121 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+)
+
+func (s *Server) mountPeers(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/peers", s.auth(s.directory))
+	mux.HandleFunc("PUT /api/peers/listen", s.auth(s.peerListen))
+	mux.HandleFunc("POST /api/peers/invites", s.auth(s.invite))
+	mux.HandleFunc("DELETE /api/peers/invites", s.auth(s.cancelInvites))
+	mux.HandleFunc("POST /api/peers/servers", s.auth(s.connect))
+	mux.HandleFunc("PUT /api/peers/servers/{id}", s.auth(s.editServer))
+	mux.HandleFunc("DELETE /api/peers/servers/{id}", s.auth(s.forget))
+	mux.HandleFunc("PUT /api/peers/controllers/{id}", s.auth(s.grant))
+	mux.HandleFunc("DELETE /api/peers/controllers/{id}", s.auth(s.grant))
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		mux.HandleFunc(method+" /api/peers/servers/{id}/{operation...}", s.auth(s.Peers.Forward))
+	}
+}
+
+func (s *Server) directory(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Peers.Directory())
+}
+
+func (s *Server) peerListen(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Listen *string `json:"listen"`
+	}
+	if err := decode(r, &body); err != nil || body.Listen == nil {
+		writeErr(w, http.StatusBadRequest, "请指定监听地址，关闭时传空字符串")
+		return
+	}
+	if err := s.Peers.Listen(strings.TrimSpace(*body.Listen)); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.directory(w, r)
+}
+
+func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Role    string `json:"role"`
+		Address string `json:"address"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "请检查连接地址和权限")
+		return
+	}
+	inv, err := s.Peers.Invite(body.Address, body.Role)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, inv)
+}
+
+func (s *Server) cancelInvites(w http.ResponseWriter, r *http.Request) {
+	s.Peers.CancelInvites()
+	s.directory(w, r)
+}
+
+func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+		Code string `json:"code"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "请检查服务器名称和配对码")
+		return
+	}
+	server, err := s.Peers.Connect(r.Context(), body.Code, body.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, server)
+}
+
+func (s *Server) forget(w http.ResponseWriter, r *http.Request) {
+	if err := s.Peers.Forget(r.PathValue("id")); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.directory(w, r)
+}
+
+func (s *Server) grant(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Role string `json:"role"`
+	}
+	if r.Method == http.MethodPut {
+		if err := decode(r, &body); err != nil || body.Role == "" {
+			writeErr(w, http.StatusBadRequest, "请选择管理权限")
+			return
+		}
+	}
+	if err := s.Peers.Controller(r.PathValue("id"), body.Role); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.directory(w, r)
+}
+
+func (s *Server) editServer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "请检查服务器名称和连接地址")
+		return
+	}
+	if err := s.Peers.EditServer(r.Context(), r.PathValue("id"), in.Name, in.Address); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.directory(w, r)
+}

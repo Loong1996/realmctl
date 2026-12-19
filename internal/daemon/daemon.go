@@ -88,9 +88,10 @@ func Serve(dataDir, listenOverride string) error {
 		eng.StopRealm()
 	}
 
+	service := api.New(eng)
 	srv := &http.Server{
 		Addr:              ControlListen,
-		Handler:           api.New(eng).Handler(),
+		Handler:           service.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -101,6 +102,10 @@ func Serve(dataDir, listenOverride string) error {
 		finish()
 		return fmt.Errorf("监听 %s：%w", ControlListen, err)
 	}
+	if err := service.Peers.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "服务器远程管理未启动：%v\n", err)
+	}
+	defer service.Peers.Close()
 	errCh := make(chan error, 1)
 	go func() {
 		err := srv.Serve(ln)

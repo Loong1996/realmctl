@@ -73,6 +73,8 @@ func (a *app) run(args []string) error {
 		return a.panel(args[1:])
 	case "status":
 		return a.status()
+	case "peer":
+		return a.peer(args[1:])
 	case "sync":
 		return a.sync()
 	case "token", "password":
@@ -174,6 +176,9 @@ func (a *app) status() error {
 		// Offline status reads state.json directly, unlike the public overview.
 		// Keep its shape for scripts without printing the local control token.
 		st.Settings.Token = ""
+		for i := range st.Servers {
+			st.Servers[i].Certificate = nil
+		}
 		return printJSON(st)
 	}
 	fmt.Printf("版本 %s\n", version.Current())
@@ -918,6 +923,16 @@ const usage = `用法
       一直跑转发、域名解析和防火墙。不打开网页。
   realmctl panel [--listen 0.0.0.0:8686]
       手动打开面板。终端打印这次的地址和随机密码。Ctrl+C 关掉，密码同时失效。
+  realmctl peer list
+      列出本机管理的服务器与授权的管理端。
+  realmctl peer listen 10.0.0.2:8688
+      被控端开启 TLS 管理监听。关闭用 realmctl peer off。
+  realmctl peer invite [--manage] [--address 10.0.0.2:8688]
+      生成一次性配对码。默认只读，--manage 允许管理转发。取消未使用的配对码用 realmctl peer cancel。
+  realmctl peer connect [--name 名称]
+      从标准输入读取配对码，在本机面板中加入对端。
+  realmctl peer revoke 管理端ID
+      撤销对方管理本机的权限。仅移除本机保存的连接用 realmctl peer remove 服务器ID。
   realmctl status
       看版本、转发服务是否在跑、realm 是否在转发。程序文件和服务里的版本不一样时，两行都打出来。
   realmctl sync

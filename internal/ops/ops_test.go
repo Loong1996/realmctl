@@ -74,3 +74,25 @@ func TestAllowCanonical(t *testing.T) {
 		}
 	}
 }
+
+func TestPeerAddressesAndPortReservation(t *testing.T) {
+	for _, host := range []string{"relay-b:8688", "nas.example.com:9443", "[2001:db8::2]:8688", "10.0.0.2:8688"} {
+		if addr, err := PeerAddress(host); err != nil || addr != host {
+			t.Fatal(host, addr, err)
+		}
+	}
+	for _, host := range []string{"", "https://b.example:8688", "user@host:8688", "host/path:8688", "host:0", "host:99999", "[::]:8688", "0.0.0.0:8688"} {
+		if _, err := PeerAddress(host); err == nil {
+			t.Fatalf("unexpectedly accepted %q", host)
+		}
+	}
+	st := model.NewState()
+	st.Settings.PeerListen = "10.0.0.1:8688"
+	if _, err := AddRule(&st, RuleIn{ListenAddr: "0.0.0.0", ListenPort: 8688, RemoteHost: "10.0.0.2", RemotePort: 443}); err == nil {
+		t.Fatal("accepted peer listener as forwarding port")
+	}
+	addr := "127.0.0.1:8688"
+	if _, err := UpdateSettings(&st, SettingsIn{APIListen: &addr}); err == nil {
+		t.Fatal("accepted peer listener as panel port")
+	}
+}

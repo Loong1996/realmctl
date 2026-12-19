@@ -105,9 +105,12 @@ export function empty(symbol, title, hint, action) {
 }
 
 // Native dialogs contain keyboard focus, restore it on close and support Esc.
-export function sheet(title, className = "") {
+export function sheet(title, className = "", canDismiss) {
   const dlg = h("dialog", { class: "sheet " + className, "aria-label": title });
-  const close = () => { if (dlg.getAttribute("aria-busy") !== "true") dlg.close(); };
+  const close = async () => {
+    if (dlg.getAttribute("aria-busy") === "true") return;
+    if (!canDismiss || await canDismiss()) dlg.close();
+  };
   const header = h("header", { class: "sheet-head" }, h("h2", {}, title), iconButton("关闭", "close", close, "filled"));
   dlg.append(header);
   dlg.addEventListener("cancel", (event) => {
@@ -154,7 +157,7 @@ export async function copyText(text, control) {
 
 // Keep filters while a list is redrawn after an edit or a refresh.
 const filters = new Map();
-export function filterList(page, entries, placeholder, choices, matches, render) {
+export function filterList(page, entries, placeholder, choices, matches, render, layout) {
   const state = filters.get(page) || { query: "", filter: "all" };
   filters.set(page, state);
   const count = h("span", { class: "match-count", role: "status" });
@@ -181,6 +184,7 @@ export function filterList(page, entries, placeholder, choices, matches, render)
   }
   update();
   return h("section", { class: "collection" },
+    layout?.(update),
     h("div", { class: "filter-bar" }, h("label", { class: "search" }, icon("search", 18), input), segments, count), list);
 }
 

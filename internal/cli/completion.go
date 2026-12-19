@@ -80,7 +80,7 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync token password rule allow dns realm service update completion version help" "$cur"
+    _realmctl_words "serve panel status sync token password rule allow dns realm peer service update completion version help" "$cur"
     return
   fi
 
@@ -90,6 +90,15 @@ _realmctl() {
       ;;
     status|sync)
       _realmctl_words "--json" "$cur"
+      ;;
+    peer)
+      if [ "$n" -eq 1 ]; then
+        _realmctl_words "list listen off invite cancel connect revoke remove" "$cur"
+      elif [ "$a2" = invite ]; then
+        _realmctl_words "--manage --address" "$cur"
+      elif [ "$a2" = connect ]; then
+        _realmctl_words "--name" "$cur"
+      fi
       ;;
     rule)
       if [ "$n" -eq 1 ]; then

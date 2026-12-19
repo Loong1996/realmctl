@@ -14,15 +14,37 @@ const Version = 1
 const ControlListen = "127.0.0.1:8687"
 
 type State struct {
-	Version     int      `json:"version"`
-	Settings    Settings `json:"settings"`
-	Rules       []Rule   `json:"rules"`
-	Allows      []Allow  `json:"allows"`
-	Events      []Event  `json:"events"`
-	LastResolve string   `json:"last_resolve"`
+	Version     int               `json:"version"`
+	Settings    Settings          `json:"settings"`
+	Rules       []Rule            `json:"rules"`
+	Targets     map[string]Target `json:"targets,omitempty"`
+	Allows      []Allow           `json:"allows"`
+	Events      []Event           `json:"events"`
+	LastResolve string            `json:"last_resolve"`
+	Servers     []LinkedServer    `json:"servers,omitempty"`
+	Controllers []Controller      `json:"controllers,omitempty"`
+}
+
+// Links are directional. The controller stores the peer's public certificate.
+// The managed host stores the pinned identity and permission of each caller.
+type LinkedServer struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Address     string `json:"address"`
+	Role        string `json:"role"`
+	Certificate []byte `json:"certificate"`
+	Created     string `json:"created"`
+}
+
+type Controller struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Role    string `json:"role"`
+	Created string `json:"created"`
 }
 
 type Settings struct {
+	PeerListen     string   `json:"peer_listen,omitempty"`
 	APIListen      string   `json:"api_listen"`
 	Token          string   `json:"token"`
 	RealmBin       string   `json:"realm_bin"`
@@ -33,6 +55,13 @@ type Settings struct {
 	Firewall       string   `json:"firewall"`
 	TCPTimeout     int      `json:"tcp_timeout"`
 	UDPTimeout     int      `json:"udp_timeout"`
+}
+
+// Target stores optional settings shared by all rules with the same canonical
+// RemoteHost. Rules remain the source of truth for membership and ports.
+type Target struct {
+	Name      string `json:"name,omitempty"`
+	EntryHost string `json:"entry_host,omitempty"`
 }
 
 type Rule struct {

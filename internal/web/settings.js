@@ -62,13 +62,21 @@ export function settingsView(ctx) {
     section("monitor", "面板",
       row("监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。只允许本机访问可填 127.0.0.1:8686。")),
     error, h("div", { class: "settings-actions" }, revert));
-  const controls = [...form.elements].filter(item => item.name);
+  if (ctx.server) {
+    for (const item of form.elements) {
+      if (ctx.readOnly || ["realm_bin", "api_listen", "firewall"].includes(item.name)) item.disabled = true;
+    }
+    form.prepend(h("p", { class: "hint remote-limit" }, ctx.readOnly
+      ? "当前仅可查看服务器配置。外观设置仍可在本浏览器调整。"
+      : "程序路径、面板地址和防火墙模式仅能在被控端本机修改。"));
+  }
+  const controls = [...form.elements].filter(item => item.name && !item.disabled);
   const original = new Map(controls.map(control => [control, control.value]));
   const changes = () => controls.filter(control => control.value !== original.get(control));
   ctx.dirty = () => changes().length > 0;
   function reflect() {
     const dirty = ctx.dirty();
-    document.getElementById("save").disabled = !dirty;
+    if (!ctx.readOnly) document.getElementById("save").disabled = !dirty;
     revert.hidden = !dirty;
     error.textContent = "";
   }
@@ -79,7 +87,7 @@ export function settingsView(ctx) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const submit = document.getElementById("save");
-    if (submit.disabled || !ctx.dirty()) return;
+    if (!submit || submit.disabled || !ctx.dirty()) return;
     const body = {};
     for (const control of changes()) {
       const value = control.value.trim();
@@ -92,7 +100,7 @@ export function settingsView(ctx) {
     form.inert = true;
     try {
       await ctx.change("/api/settings", "PUT", body, res =>
-        res.restart_listen ? "设置已保存，新监听地址下次启动面板时生效。" : "设置已保存");
+        res.restart_listen ? "设置已保存，新监听地址下次启动面板时生效。" : "设置已保存", cfg.revision);
     } catch (e) {
       form.inert = false;
       busy(submit, false);
@@ -101,6 +109,7 @@ export function settingsView(ctx) {
   });
   const exit = button("退出登录", "logout", ctx.signOut, "secondary");
   return h("div", { class: "settings" }, form, appearance(),
+    h("div", { class: "settings-links" }, button("服务器管理", "network", ctx.servers, "secondary")),
     h("div", { class: "about" }, h("div", {},
       h("strong", {}, ov.hostname || "本机"), h("p", { class: "hint" },
         "面板 " + buildVersion + "　服务 " + (ov.version || "未知"),

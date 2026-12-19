@@ -1,0 +1,237 @@
+import { h, button, iconButton, sheet, errorLine, showError, busy, confirmAction } from "./ui.js";
+import { icon } from "./icons.js";
+import { parsePorts, address } from "./ports.js";
+
+function textField(name, label, value, placeholder, options = {}) {
+  return h("input", { name, type: "text", "aria-label": label, value, placeholder, autocomplete: "off",
+    spellcheck: "false", autocapitalize: "none", ...options });
+}
+
+function field(label, control) {
+  return h("label", { class: "field" }, label, control);
+}
+
+function protocol(value = "both", label = "协议") {
+  return h("select", { "aria-label": label }, [["both", "TCP + UDP"], ["tcp", "TCP"], ["udp", "UDP"]].map(
+    ([id, name]) => h("option", { value: id, selected: value === id }, name)));
+}
+
+function portField(label, number, placeholder, required) {
+  return textField(null, label, number, placeholder, { type: "number", inputmode: "numeric", min: 1, max: 65535, required });
+}
+
+function groupPath(target) {
+  return "/api/targets" + (target ? "/" + encodeURIComponent(target.host) : "");
+}
+
+export function targetEditor(ctx, target, append = false) {
+  if (ctx.readOnly) return;
+  const all = ctx.data.rules || [];
+  const original = target ? all.filter(r => r.remote_host === target.host) : [];
+  const used = new Map(all.filter(r => r.remote_host !== target?.host).map(r => [r.listen_port, r.remote_host]));
+  const listeners = new Set(original.map(r => r.listen_addr));
+  const mixed = listeners.size > 1;
+  const mayDiscard = () => !ctx.dirty?.() || confirmAction("放弃未保存的端口配置？", "关闭后会丢失本次输入和导入的端口。", "放弃更改");
+  const dlg = sheet(target ? "配置端口" : "多端口配置", "target-sheet", mayDiscard);
+  const name = textField("target_name", "机器名称", target?.name, "选填，如文件服务器", { maxlength: 64 });
+  const host = textField("host", "目标主机", target?.host, "目标 IP 或域名", { required: true, autofocus: !target });
+  const listen = textField("listen_addr", "统一监听地址", mixed ? "" : (original[0]?.listen_addr || "0.0.0.0"),
+    mixed ? "保留各端口原地址" : "本机 IP", { required: !mixed });
+  const entry = textField("entry_host", "客户端入口", target?.entry_host, "选填，如 edge.example.com");
+  const error = errorLine();
+  const table = h("div", { class: "mapping-rows" });
+  const preview = h("div", { class: "mapping-preview" });
+  const submit = h("button", { type: "submit", class: "btn primary" });
+  const rows = [];
+  const defaultProto = protocol("both", "默认协议");
+  const importBox = h("textarea", { rows: 2, autocomplete: "off", spellcheck: "false", "aria-label": "端口清单",
+    placeholder: "443:8443/tcp, 8080, 9000-9003:19000-19003/udp" });
+
+  function update() {
+    const enabled = rows.filter(r => r.enabled.checked).length;
+    submit.textContent = "保存 " + rows.length + " 条转发";
+    submit.disabled = !rows.length;
+    const sample = rows.find(r => r.local.value) || rows[0];
+    const localPort = sample?.local.value || "端口";
+    const remotePort = sample?.remote.value || localPort;
+    const entryHost = entry.value.trim() || ctx.label;
+    preview.replaceChildren(h("span", {}, address(entryHost, localPort)), icon("arrow", 16),
+      h("strong", {}, address(host.value.trim() || "目标机器", remotePort)),
+      h("span", {}, enabled + " / " + rows.length + " 启用"));
+  }
+
+  function add(rule = {}) {
+    const local = portField("监听端口", rule.listen_port, "端口", true);
+    const remote = portField("目标端口", rule.remote_port, "同端口", false);
+    const service = textField(null, "服务名称", rule.name, "服务名", { maxlength: 64 });
+    const proto = protocol(rule.tcp == null ? defaultProto.value : rule.tcp && rule.udp ? "both" : rule.tcp ? "tcp" : "udp");
+    const enabled = h("input", { type: "checkbox", checked: rule.enabled ?? true, "aria-label": "启用端口" });
+    const listenHint = mixed && rule.listen_addr ? h("small", { class: "listen-hint" }, rule.listen_addr) : null;
+    const row = { rule, local, remote, service, proto, enabled };
+    const remove = iconButton("移除此行", "close", () => {
+      const index = rows.indexOf(row);
+      rows.splice(index, 1);
+      row.el.remove();
+      update();
+      (rows[index]?.local || rows.at(-1)?.local || addButton).focus();
+    }, "remove");
+    row.el = h("div", { class: "mapping-row" },
+      h("div", { class: "mapping-name" }, service, listenHint), local, icon("arrow", 16), remote, proto,
+      h("label", { class: "map-enabled" }, enabled), remove);
+    rows.push(row);
+    table.append(row.el);
+    return row;
+  }
+
+  const addButton = button("添加端口", "plus", () => {
+    const next = add();
+    update();
+    next.local.focus();
+  }, "link");
+
+  const batch = h("details", { class: "port-import" }, h("summary", {}, "粘贴端口或连续范围"),
+    h("div", { class: "import-content" }, importBox,
+      h("p", { class: "hint" }, "单个端口默认两端相同。支持 443:8443/tcp 和 8000-8003:9000-9003/udp，用逗号或换行分隔。"),
+      button("展开到表格", "layers", () => {
+        error.textContent = "";
+        try {
+          const parsed = parsePorts(importBox.value, defaultProto.value);
+          const existing = new Set(rows.map(row => Number(row.local.value)));
+          for (const spec of parsed) {
+            if (existing.has(spec.listen_port) || used.has(spec.listen_port)) {
+              throw new Error("监听端口 " + spec.listen_port + " 已配置，清单未导入。");
+            }
+          }
+          for (const row of [...rows]) {
+            if (!row.rule.id && !row.local.value && !row.remote.value && !row.service.value) {
+              row.el.remove();
+              rows.splice(rows.indexOf(row), 1);
+            }
+          }
+          parsed.forEach(add);
+          update();
+          importBox.value = "";
+          batch.open = false;
+          rows.at(-1).local.focus();
+        } catch (e) { showError(error, e.message); }
+      }, "secondary")));
+
+  function read() {
+    if (importBox.value.trim()) throw new Error("还有未展开的端口清单，请先展开到表格或清空。");
+    const seen = new Set();
+    const ids = new Set();
+    const ports = rows.map(({ rule, service, local, remote, proto, enabled }, index) => {
+      const port = Number(local.value);
+      if (seen.has(port) || used.has(port)) {
+        local.focus();
+        throw new Error("第 " + (index + 1) + " 行的监听端口 " + port + (used.has(port) ? " 已被 " + used.get(port) + " 占用。" : " 重复。"));
+      }
+      seen.add(port);
+      if (rule.id) ids.add(rule.id);
+      return {
+        id: rule.id, name: service.value.trim(), remark: rule.remark || "", enabled: enabled.checked,
+        listen_addr: listen.value.trim() || rule.listen_addr || "0.0.0.0", listen_port: port,
+        remote_port: Number(remote.value || port), tcp: proto.value !== "udp", udp: proto.value !== "tcp",
+      };
+    });
+    return { name: name.value.trim(), host: host.value.trim(), entry_host: entry.value.trim(), ports,
+      remove_ids: original.filter(r => !ids.has(r.id)).map(r => r.id) };
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    if (submit.disabled) return;
+    error.textContent = "";
+    try {
+      const data = read();
+      const removed = original.filter(r => data.remove_ids.includes(r.id)).map(r => r.listen_port);
+      const changes = [];
+      if (target && data.host !== target.host) changes.push("整组目标将从 " + target.host + " 改为 " + data.host + "。");
+      if (removed.length) changes.push("将移除监听端口 " + removed.join("、") + "。");
+      if (ctx.ov.firewall_backend === "off" && data.ports.some(r => r.enabled)) changes.push("防火墙管理已关闭，来源白名单不生效。");
+      if (changes.length && !await confirmAction("确认修改 " + ctx.label + "？", changes.join(""), "保存更改")) return;
+      dlg.setAttribute("aria-busy", "true");
+      busy(submit, true);
+      controls.disabled = true;
+      cancel.disabled = true;
+      await ctx.change(groupPath(target), target ? "PUT" : "POST", data,
+        result => "已保存 " + result.host + " 的 " + result.count + " 条转发", target?.revision);
+    } catch (e) {
+      if (dlg.open) showError(error, e.message);
+    } finally {
+      controls.disabled = false;
+      cancel.disabled = false;
+      busy(submit, false);
+      dlg.removeAttribute("aria-busy");
+    }
+  }
+
+  const cancel = button("取消", null, async () => { if (await mayDiscard()) dlg.close(); }, "secondary");
+  const applyProto = button("应用到全部", null, () => {
+    for (const row of rows) row.proto.value = defaultProto.value;
+  }, "link");
+  const controls = h("fieldset", {},
+    h("p", { class: "target-on" }, icon("server", 16), "转发服务器", h("strong", {}, ctx.label)),
+    h("div", { class: "target-fields" }, field("目标主机", host), field("机器名称", name),
+      field("统一监听地址", listen), field("客户端入口", entry)),
+    h("p", { class: "hint" }, mixed ? "现有端口使用不同监听地址。留空保留原地址，新端口默认监听 0.0.0.0。"
+      : "客户端入口用于展示和复制访问地址，可填中转机的 IP 或域名，不改变实际监听。"),
+    preview,
+    h("div", { class: "mapping-head" }, h("h3", {}, "端口映射"), addButton),
+    h("div", { class: "mapping-defaults" }, "默认协议", defaultProto, applyProto),
+    batch,
+    h("div", { class: "mapping-row mapping-labels", "aria-hidden": "true" },
+      h("span", {}, "服务名称"), h("span", {}, "监听端口"), h("span"), h("span", {}, "目标端口"), h("span", {}, "协议"), "启用"),
+    h("p", { class: "mobile-mapping-hint hint" }, "每行按监听端口 → 目标端口填写，勾选即启用。"),
+    table,
+    h("p", { class: "hint" }, "所有端口共用所选服务器的白名单。保存后统一同步，转发配置改变时 realm 会重启。"));
+  const form = h("form", { onsubmit: save, oninput: update },
+    h("div", { class: "target-scroll" }, controls), error,
+    h("footer", { class: "sheet-actions" }, cancel, submit));
+  original.forEach(add);
+  if (!original.length || append) add();
+  update();
+  const snapshot = () => JSON.stringify([...controls.querySelectorAll("input,select,textarea")].map(el =>
+    el.type === "checkbox" ? el.checked : el.value));
+  const initial = snapshot();
+  ctx.dirty = () => dlg.open && snapshot() !== initial;
+  ctx.discard = mayDiscard;
+  dlg.addEventListener("close", () => {
+    if (ctx.discard === mayDiscard) { ctx.dirty = null; ctx.discard = null; }
+  }, { once: true });
+  dlg.append(form);
+  dlg.showModal();
+  if (append) rows.at(-1).local.focus();
+}
+
+export function groupActions(ctx, target, members) {
+  const label = target.name || target.host;
+  const dlg = sheet("管理 " + label, "group-actions");
+  const error = errorLine();
+  const on = members.filter(r => r.enabled).length;
+  const summary = h("p", { class: "hint" }, ctx.label + " → " + target.host + "　" + on + " / " + members.length + " 启用");
+  const actions = h("div", { class: "group-commands" });
+  function command(title, symbol, enabled, disabled) {
+    const deleting = enabled == null;
+    const control = button(title, symbol, async () => {
+      const detail = ctx.label + " 上指向 " + label + " 的全部 " + members.length + " 条规则都在操作范围内，包含筛选隐藏的端口。"
+        + (deleting ? "删除后无法恢复。" : "更改生效中的转发配置会重启 realm。");
+      if (!await confirmAction(title + "？", detail, title, deleting || !enabled)) return;
+      dlg.setAttribute("aria-busy", "true");
+      actions.inert = true;
+      try {
+        await ctx.change(groupPath(target), deleting ? "DELETE" : "PATCH", deleting ? undefined : { enabled },
+          deleting ? "已删除整组转发" : enabled ? "已启用整组转发" : "已停用整组转发", target.revision);
+      } catch (e) {
+        if (dlg.open) showError(error, e.message);
+      } finally { actions.inert = false; dlg.removeAttribute("aria-busy"); }
+    }, "secondary" + (deleting ? " remove" : ""));
+    control.disabled = disabled;
+    actions.append(control);
+  }
+  command("全部启用", "check", true, on === members.length);
+  command("全部停用", "close", false, on === 0);
+  command("删除整组", "trash", null, false);
+  dlg.append(summary, actions, error);
+  dlg.showModal();
+}

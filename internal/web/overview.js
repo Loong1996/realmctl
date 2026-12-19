@@ -1,4 +1,4 @@
-import { request } from "./api.js";
+import { preference } from "./api.js";
 import { icon } from "./icons.js";
 import { h, button, iconButton, busy, toast, empty, segment, formatTime, sheet, copyText, filterList, endpoint, protocols } from "./ui.js";
 import { ruleEditor, allowEditor } from "./lists.js";
@@ -19,12 +19,12 @@ function diagram(ov) {
   return h("div", { class: "flow", "aria-label": "转发路径", role: "group" },
     node("sources", "来源白名单", ov.source_count + " 个地址", "#/allow"),
     link(),
-    node("relay", "本机监听", ov.port_count + " 个端口", "#/rules"),
+    node("relay", ov.remote ? "被控端监听" : "本机监听", ov.port_count + " 个端口", "#/rules"),
     link(),
-    node("destination", "下一跳", targets.size + " 个目标", "#/rules"));
+    node("destination", "目标机器", (ov.target_count ?? targets.size) + " 台", "#/rules"));
 }
 
-function preview() {
+function preview(ctx) {
   const dlg = sheet("配置预览", "preview");
   const body = h("div", { class: "preview-body" });
   const pre = h("pre", { tabindex: "0" });
@@ -33,7 +33,7 @@ function preview() {
   async function read() {
     body.replaceChildren(h("p", {}, "正在读取配置…"));
     try {
-      const data = await request("/api/preview");
+      const data = await ctx.get("/api/preview");
       const script = { nft: data.nft, iptables: data.iptables }[data.backend];
       const tabs = segment("配置类型", [["toml", "realm.toml"], ["firewall", "防火墙"]], "toml", id => {
         if (id === "toml") pre.textContent = data.toml;
@@ -53,16 +53,18 @@ function preview() {
   read();
 }
 
-function statusLine(ov) {
+function statusLine(ctx) {
+  const { ov } = ctx;
   const backend = { nft: "nftables", iptables: "iptables", off: "已关闭" }[ov.firewall_backend] || "未检测到";
   return h("div", { class: "status-line" },
     h("span", { title: ov.firewall_error || "防火墙" }, icon("shield", 17), backend),
     h("span", { title: "上次同步" }, icon("sync", 16), "上次同步 ", formatTime(ov.last_sync, true)),
-    button("配置预览", "code", preview, "link"));
+    button("配置预览", "code", () => preview(ctx), "link"));
 }
 
 function setup(ctx) {
   const { ov } = ctx;
+  if (ctx.readOnly) return empty("rules", "还没有转发规则", "当前服务器授予了只读权限。");
   const needsSource = !ov.source_count && ov.firewall_backend !== "off";
   const step = (symbol, title, hint, action) => h("li", {}, icon(symbol, 22),
     h("div", {}, h("h3", {}, title), h("p", { class: "hint" }, hint)), action);
@@ -87,10 +89,10 @@ function paths(ctx) {
   async function edit(target, control) {
     busy(control, true);
     try {
-      const { rules } = await request("/api/rules");
+      const { rules, revisions } = await ctx.get("/api/rules");
       if (!control.isConnected) return;
       const rule = rules.find(r => r.id === target.id);
-      if (rule) ruleEditor(ctx, rule);
+      if (rule) ruleEditor(ctx, { ...rule, revision: revisions?.[rule.id] });
       else toast("这条规则已变更，请刷新数据。", "warning");
     } catch (e) {
       if (control.isConnected) toast(e.message, "warning");
@@ -100,10 +102,10 @@ function paths(ctx) {
   }
   return h("div", { class: "group path-list" },
     h("div", { class: "path-row list-heading", "aria-hidden": "true" },
-      h("span", {}, "名称"), h("span", {}, "本机监听"), h("span"), h("span", {}, "下一跳"), h("span", {}, "协议")),
+      h("span", {}, "名称"), h("span", {}, ov.remote ? "被控端监听" : "本机监听"), h("span"), h("span", {}, "下一跳"), h("span", {}, "协议")),
     entries.map(p => h("div", { class: "path-row" },
       h("strong", { class: "name" }, p.name), endpoint(p.listen, "监听"), icon("arrow", 17),
-      endpoint(p.remote, "下一跳"), protocols(p), p.id && iconButton("编辑 " + p.name, "edit", e => edit(p, e.currentTarget)))));
+      endpoint(p.remote, "下一跳"), protocols(p), !ctx.readOnly && p.id && iconButton("编辑 " + p.name, "edit", e => edit(p, e.currentTarget)))));
 }
 
 const levels = { info: "信息", warn: "警告", error: "错误", debug: "调试" };
@@ -114,12 +116,22 @@ function events(entries) {
       levels[ev.level] || ev.level), h("span", { class: "event-message" }, ev.msg))));
 }
 
+function pathHeading(ov) {
+  const head = heading("已启用的转发", "管理规则", "/rules");
+  if (ov.can_manage_targets && ov.rule_enabled) {
+    const showMap = h("a", { href: "#/rules", class: "map-link", onclick: () => preference("rule-view", "map") },
+      icon("route", 17), "查看路径图");
+    head.insertBefore(showMap, head.lastChild);
+  }
+  return head;
+}
+
 export function overviewView(ctx) {
   const { ov, data } = ctx;
   const firstRun = !ov.rule_count && !ov.rule_enabled;
   return h("div", { class: "overview" },
-    h("section", { class: "group summary" }, diagram(ov), statusLine(ov)),
-    firstRun ? setup(ctx) : h("section", {}, heading("已启用的转发", "管理规则", "/rules"), paths(ctx)),
+    h("section", { class: "group summary" }, diagram(ov), statusLine(ctx)),
+    firstRun ? setup(ctx) : h("section", {}, pathHeading(ov), paths(ctx)),
     (!firstRun || data.events?.length > 0 || data.error) && h("section", {}, heading("最近事件", "查看全部", "/log"),
       data.events?.length ? events(data.events.slice(0, 3)) : h("p", { class: "no-events" }, data.error || "暂无事件记录")));
 }

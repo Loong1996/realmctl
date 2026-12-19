@@ -117,9 +117,12 @@ func (e *Engine) AddRule(in ops.RuleIn) (model.Rule, error) {
 	return out, nil
 }
 
-func (e *Engine) UpdateRule(id string, in ops.RuleIn) (model.Rule, error) {
+func (e *Engine) UpdateRule(id string, in ops.RuleIn, expected string) (model.Rule, error) {
 	var out model.Rule
 	err := e.Store.Update(func(st *model.State) error {
+		if err := ops.CheckRule(st, id, expected); err != nil {
+			return err
+		}
 		rule, err := ops.UpdateRule(st, id, in)
 		out = rule
 		return err
@@ -131,8 +134,13 @@ func (e *Engine) UpdateRule(id string, in ops.RuleIn) (model.Rule, error) {
 	return out, nil
 }
 
-func (e *Engine) DeleteRule(id string) error {
-	if err := e.Store.Update(func(st *model.State) error { return ops.DeleteRule(st, id) }); err != nil {
+func (e *Engine) DeleteRule(id, expected string) error {
+	if err := e.Store.Update(func(st *model.State) error {
+		if err := ops.CheckRule(st, id, expected); err != nil {
+			return err
+		}
+		return ops.DeleteRule(st, id)
+	}); err != nil {
 		return err
 	}
 	e.Sync(context.Background())
@@ -167,9 +175,12 @@ func (e *Engine) AddAllow(in ops.AllowIn) (model.Allow, error) {
 	return out, nil
 }
 
-func (e *Engine) UpdateAllow(id string, in ops.AllowIn) (model.Allow, error) {
+func (e *Engine) UpdateAllow(id string, in ops.AllowIn, expected string) (model.Allow, error) {
 	var out model.Allow
 	err := e.Store.Update(func(st *model.State) error {
+		if err := ops.CheckAllow(st, id, expected); err != nil {
+			return err
+		}
 		item, err := ops.UpdateAllow(st, id, in)
 		out = item
 		return err
@@ -181,8 +192,13 @@ func (e *Engine) UpdateAllow(id string, in ops.AllowIn) (model.Allow, error) {
 	return out, nil
 }
 
-func (e *Engine) DeleteAllow(id string) error {
-	if err := e.Store.Update(func(st *model.State) error { return ops.DeleteAllow(st, id) }); err != nil {
+func (e *Engine) DeleteAllow(id, expected string) error {
+	if err := e.Store.Update(func(st *model.State) error {
+		if err := ops.CheckAllow(st, id, expected); err != nil {
+			return err
+		}
+		return ops.DeleteAllow(st, id)
+	}); err != nil {
 		return err
 	}
 	e.Sync(context.Background())
@@ -203,9 +219,12 @@ func (e *Engine) SetAllowEnabled(id string, enabled bool) (model.Allow, error) {
 	return out, nil
 }
 
-func (e *Engine) UpdateSettings(in ops.SettingsIn) (bool, error) {
+func (e *Engine) UpdateSettings(in ops.SettingsIn, expected string) (bool, error) {
 	var restart bool
 	err := e.Store.Update(func(st *model.State) error {
+		if expected != "" && ops.SettingsRevision(st.Settings) != expected {
+			return ops.ErrConflict
+		}
 		changed, err := ops.UpdateSettings(st, in)
 		restart = changed
 		return err
@@ -215,4 +234,19 @@ func (e *Engine) UpdateSettings(in ops.SettingsIn) (bool, error) {
 	}
 	e.Sync(context.Background())
 	return restart, nil
+}
+
+// ChangeTarget persists all of the machine's mappings in one transaction and
+// reconciles the resulting configuration once, even for a large port change.
+func (e *Engine) ChangeTarget(change ops.TargetChange) (ops.TargetResult, Result, error) {
+	var result ops.TargetResult
+	err := e.Store.Update(func(st *model.State) error {
+		var err error
+		result, err = ops.ChangeTarget(st, change)
+		return err
+	})
+	if err != nil {
+		return ops.TargetResult{}, Result{}, err
+	}
+	return result, e.Sync(context.Background()), nil
 }

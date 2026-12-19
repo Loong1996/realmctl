@@ -1,0 +1,193 @@
+package peers
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"realmctl/internal/model"
+	"realmctl/internal/ops"
+)
+
+const (
+	invitePrefix = "realmctl-v1."
+	inviteLife   = 10 * time.Minute
+)
+
+type invitation struct {
+	role    string
+	expires time.Time
+}
+
+type pairingOffer struct {
+	Address     string `json:"address"`
+	Certificate []byte `json:"certificate"`
+	Secret      string `json:"secret"`
+}
+
+type Invitation struct {
+	Code    string `json:"code"`
+	Expires string `json:"expires"`
+}
+
+func (m *Manager) expireLocked() {
+	now := time.Now()
+	for key, inv := range m.invites {
+		if !now.Before(inv.expires) {
+			delete(m.invites, key)
+		}
+	}
+}
+
+func (m *Manager) CancelInvites() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clear(m.invites)
+}
+
+func (m *Manager) Invite(address, role string) (Invitation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.srv == nil {
+		return Invitation{}, errors.New("请先开启本机的远程管理监听")
+	}
+	if role != Read && role != Manage {
+		return Invitation{}, errors.New("请选择只读或管理权限")
+	}
+	if address == "" {
+		address = m.srv.Addr
+	}
+	addr, err := ops.PeerAddress(address)
+	if err != nil {
+		return Invitation{}, err
+	}
+	m.expireLocked()
+	if len(m.invites) >= 32 {
+		return Invitation{}, errors.New("未使用的配对码过多，请先取消或等待过期")
+	}
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return Invitation{}, err
+	}
+	secret := base64.RawURLEncoding.EncodeToString(raw[:])
+	expires := time.Now().Add(inviteLife)
+	m.invites[secret] = invitation{role, expires}
+	data, err := json.Marshal(pairingOffer{addr, m.identity.Certificate[0], secret})
+	if err != nil {
+		return Invitation{}, err
+	}
+	return Invitation{invitePrefix + base64.RawURLEncoding.EncodeToString(data), model.Stamp(expires)}, nil
+}
+
+type claim struct {
+	Name   string `json:"name"`
+	Secret string `json:"secret"`
+}
+
+type receipt struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+// Pairing authorizes the key proven by the TLS handshake, not an ID supplied
+// in the JSON payload. Redeeming the invitation and granting access are serialized.
+func (m *Manager) accept(id string, client claim) (receipt, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expireLocked()
+	inv, ok := m.invites[client.Secret]
+	if !ok || m.srv == nil || !validName(client.Name) {
+		return receipt{}, errors.New("配对码无效、已使用或已过期")
+	}
+	if id == fingerprint(m.identity.Certificate[0]) {
+		return receipt{}, errors.New("不能将本机添加为自身的管理端")
+	}
+	err := m.store.Update(func(st *model.State) error {
+		grant := model.Controller{ID: id, Name: client.Name, Role: inv.role, Created: model.Stamp(time.Now())}
+		i := 0
+		for i < len(st.Controllers) && st.Controllers[i].ID != id {
+			i++
+		}
+		if i == len(st.Controllers) {
+			st.Controllers = append(st.Controllers, grant)
+		} else {
+			st.Controllers[i] = grant
+		}
+		model.AddEvent(st, "info", fmt.Sprintf("已授权管理端 %s（%s）", client.Name, id[:12]))
+		return nil
+	})
+	if err != nil {
+		return receipt{}, err
+	}
+	delete(m.invites, client.Secret)
+	hostname, _ := os.Hostname()
+	return receipt{hostname, inv.role}, nil
+}
+
+func (m *Manager) Connect(ctx context.Context, code, alias string) (ServerView, error) {
+	alias = strings.TrimSpace(alias)
+	if alias != "" && !validName(alias) {
+		return ServerView{}, errors.New("服务器名称请使用 1 到 64 个字符")
+	}
+	code = strings.TrimSpace(code)
+	if len(code) > 8192 || !strings.HasPrefix(code, invitePrefix) {
+		return ServerView{}, errors.New("请粘贴完整的 realmctl 配对码")
+	}
+	data, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(code, invitePrefix))
+	var offer pairingOffer
+	if err != nil || json.Unmarshal(data, &offer) != nil || len(offer.Secret) != 43 || len(offer.Certificate) > 2048 {
+		return ServerView{}, errors.New("配对码格式不正确")
+	}
+	address, err := ops.PeerAddress(offer.Address)
+	if err != nil {
+		return ServerView{}, err
+	}
+	server := model.LinkedServer{ID: fingerprint(offer.Certificate), Address: address, Certificate: offer.Certificate}
+	hostname, _ := os.Hostname()
+	if !validName(hostname) {
+		hostname = "realmctl"
+	}
+	payload, _ := json.Marshal(claim{Name: hostname, Secret: offer.Secret})
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	status, raw, err := m.call(ctx, server, http.MethodPost, "/pair", bytes.NewReader(payload), "")
+	if err != nil {
+		return ServerView{}, err
+	}
+	var response receipt
+	if status != http.StatusOK || json.Unmarshal(raw, &response) != nil || (response.Role != Read && response.Role != Manage) {
+		return ServerView{}, errors.New("配对失败，请检查配对码是否已使用、撤销或过期")
+	}
+	if alias == "" {
+		alias = response.Name
+		if !validName(alias) {
+			alias = address
+		}
+	}
+	server.Name, server.Role, server.Created = alias, response.Role, model.Stamp(time.Now())
+	err = m.store.Update(func(st *model.State) error {
+		i := 0
+		for i < len(st.Servers) && st.Servers[i].ID != server.ID {
+			i++
+		}
+		if i == len(st.Servers) {
+			st.Servers = append(st.Servers, server)
+		} else {
+			st.Servers[i] = server
+		}
+		model.AddEvent(st, "info", "已连接服务器 "+alias)
+		return nil
+	})
+	if err != nil {
+		return ServerView{}, fmt.Errorf("对端授权已建立，本机保存失败，请在对端撤销后重试：%w", err)
+	}
+	return view(server), nil
+}

@@ -1,0 +1,213 @@
+package peers
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"realmctl/internal/model"
+)
+
+// Limit both ends to the panel's operational API. Never accept arbitrary
+// URLs, nested controller paths, identity management or client-supplied headers.
+func allowedOperation(method, path string) bool {
+	if !strings.HasPrefix(path, "/api/") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/api/"), "/")
+	if len(parts) == 2 {
+		if parts[1] == "" || parts[1] == "." || parts[1] == ".." || strings.ContainsAny(parts[1], "\\%?#") {
+			return false
+		}
+		switch parts[0] {
+		case "rules", "allows", "targets":
+			return method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
+		}
+	}
+	if len(parts) != 1 {
+		return false
+	}
+	switch method {
+	case http.MethodGet:
+		switch parts[0] {
+		case "overview", "rules", "allows", "settings", "events", "preview":
+			return true
+		}
+	case http.MethodPost:
+		switch parts[0] {
+		case "rules", "allows", "targets", "sync":
+			return true
+		}
+	case http.MethodPut:
+		return parts[0] == "settings"
+	}
+	return false
+}
+
+func reply(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func fail(w http.ResponseWriter, status int, msg string) {
+	reply(w, status, map[string]string{"error": msg})
+}
+
+type auditWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *auditWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (m *Manager) servePeer(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
+		fail(w, http.StatusForbidden, "需要已配对的客户端证书")
+		return
+	}
+	id := fingerprint(r.TLS.PeerCertificates[0].Raw)
+	if r.Method == http.MethodPost && r.URL.Path == "/pair" {
+		var input claim
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
+			fail(w, http.StatusBadRequest, "配对请求无效")
+			return
+		}
+		response, err := m.accept(id, input)
+		if err != nil {
+			fail(w, http.StatusForbidden, "配对失败")
+			return
+		}
+		reply(w, http.StatusOK, response)
+		return
+	}
+	if !allowedOperation(r.Method, r.URL.Path) || r.URL.RawQuery != "" {
+		http.NotFound(w, r)
+		return
+	}
+	// Check the current grant on every request, including reused connections.
+	st := m.store.Snapshot()
+	var actor model.Controller
+	for _, c := range st.Controllers {
+		if c.ID == id {
+			actor = c
+			break
+		}
+	}
+	if st.Settings.PeerListen == "" || (actor.Role != Read && actor.Role != Manage) {
+		fail(w, http.StatusForbidden, "此服务器未授权或已撤销授权，请重新配对")
+		return
+	}
+	if actor.Role == Read && r.Method != http.MethodGet {
+		fail(w, http.StatusForbidden, "只有只读权限，请联系被控端管理员")
+		return
+	}
+	logged := &auditWriter{ResponseWriter: w, status: http.StatusOK}
+	req := r.WithContext(context.WithValue(r.Context(), callerKey{}, actor))
+	m.operations.ServeHTTP(logged, req)
+	if r.Method != http.MethodGet && logged.status >= 200 && logged.status < 300 {
+		_ = m.store.Update(func(st *model.State) error {
+			model.AddEvent(st, "info", fmt.Sprintf("管理端 %s（%s）提交了 %s %s", actor.Name, id[:12], r.Method, r.URL.Path))
+			return nil
+		})
+	}
+}
+
+func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, path string, body io.Reader, match string) (int, []byte, error) {
+	m.mu.Lock()
+	identity, err := m.identityLocked()
+	m.mu.Unlock()
+	if err != nil {
+		return 0, nil, err
+	}
+	if peer.ID == fingerprint(identity.Certificate[0]) {
+		return 0, nil, errors.New("不能连接自身。不同服务器需要独立的数据目录和身份。")
+	}
+	config, err := clientTLS(identity, peer.Certificate)
+	if err != nil {
+		return 0, nil, err
+	}
+	transport := &http.Transport{
+		TLSClientConfig: config, DisableKeepAlives: true, TLSHandshakeTimeout: 6 * time.Second,
+		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+	}
+	// RoundTrip does not follow redirects. No local bearer token, cookies,
+	// proxy environment variables or forwarded headers cross this boundary.
+	u := url.URL{Scheme: "https", Host: peer.Address, Path: path}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	if err != nil {
+		return 0, nil, errors.New("服务器地址无效")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if match != "" {
+		req.Header.Set("If-Match", match)
+	}
+	res, err := transport.RoundTrip(req)
+	if err != nil {
+		var certErr *tls.CertificateVerificationError
+		if errors.As(err, &certErr) {
+			return 0, nil, errors.New("服务器证书与配对记录不符或已过期，请核对后重新配对")
+		}
+		return 0, nil, errors.New("无法连接被控端，请检查管理地址、网络和监听状态")
+	}
+	defer res.Body.Close()
+	const limit = 8 << 20
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || len(raw) > limit || !json.Valid(raw) || res.StatusCode >= 300 && res.StatusCode < 400 {
+		return 0, nil, errors.New("被控端返回的数据无效或超过 8 MiB")
+	}
+	return res.StatusCode, raw, nil
+}
+
+func (m *Manager) Forward(w http.ResponseWriter, r *http.Request) {
+	path := "/api/" + r.PathValue("operation")
+	if !allowedOperation(r.Method, path) || r.URL.RawQuery != "" {
+		fail(w, http.StatusNotFound, "此操作仅供本机管理")
+		return
+	}
+	var peer model.LinkedServer
+	for _, s := range m.store.Snapshot().Servers {
+		if s.ID == r.PathValue("id") {
+			peer = s
+			break
+		}
+	}
+	if peer.ID == "" {
+		fail(w, http.StatusNotFound, "本机没有该服务器，请重新选择")
+		return
+	}
+	timeout := 52 * time.Second
+	if r.Method == http.MethodGet {
+		timeout = 12 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	status, body, err := m.call(ctx, peer, r.Method, path, http.MaxBytesReader(w, r.Body, 1<<20), r.Header.Get("If-Match"))
+	if err != nil {
+		msg := err.Error()
+		if r.Method != http.MethodGet {
+			msg += "。操作结果未知，请刷新核对。"
+		}
+		fail(w, http.StatusBadGateway, msg)
+		return
+	}
+	if status == http.StatusUnauthorized {
+		status = http.StatusForbidden
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}

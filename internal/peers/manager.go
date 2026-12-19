@@ -1,0 +1,283 @@
+package peers
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"realmctl/internal/model"
+	"realmctl/internal/ops"
+)
+
+const (
+	Read   = "read"
+	Manage = "manage"
+)
+
+type Store interface {
+	Dir() string
+	Snapshot() model.State
+	Update(func(*model.State) error) error
+}
+
+type Manager struct {
+	store      Store
+	operations http.Handler
+	mu         sync.Mutex
+	srv        *http.Server
+	identity   *tls.Certificate
+	lastErr    string
+	invites    map[string]invitation
+}
+
+func New(store Store, operations http.Handler) *Manager {
+	return &Manager{store: store, operations: operations, invites: make(map[string]invitation)}
+}
+
+type callerKey struct{}
+
+func Caller(ctx context.Context) (model.Controller, bool) {
+	c, ok := ctx.Value(callerKey{}).(model.Controller)
+	return c, ok
+}
+
+// Start restores only an explicitly configured listener. A bind failure must
+// not stop existing forwarding or the local API that can fix the setting.
+func (m *Manager) Start() error {
+	addr := m.store.Snapshot().Settings.PeerListen
+	if addr == "" {
+		return nil
+	}
+	err := m.Listen(addr)
+	if err != nil {
+		m.mu.Lock()
+		m.lastErr = err.Error()
+		m.mu.Unlock()
+	}
+	return err
+}
+
+func (m *Manager) Close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closeLocked()
+}
+
+func (m *Manager) closeLocked() {
+	m.invites = make(map[string]invitation)
+	if m.srv != nil {
+		_ = m.srv.Close()
+		m.srv = nil
+	}
+}
+
+func (m *Manager) Listen(raw string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	snapshot := m.store.Snapshot()
+	addr, err := ops.PeerListen(snapshot, raw)
+	if err != nil {
+		return err
+	}
+	if m.srv != nil && m.srv.Addr == addr {
+		return nil
+	}
+	var ln net.Listener
+	var identity *tls.Certificate
+	if addr != "" {
+		identity, err = m.identityLocked()
+		if err != nil {
+			return err
+		}
+		ln, err = net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("无法监听 %s，请检查地址和端口占用：%w", addr, err)
+		}
+	}
+	if snapshot.Settings.PeerListen != addr {
+		err = m.store.Update(func(st *model.State) error {
+			if _, err := ops.PeerListen(*st, addr); err != nil {
+				return err
+			}
+			st.Settings.PeerListen = addr
+			msg := "已关闭服务器远程管理"
+			if addr != "" {
+				msg = "已开启服务器远程管理，监听 " + addr
+			}
+			model.AddEvent(st, "info", msg)
+			return nil
+		})
+		if err != nil {
+			if ln != nil {
+				_ = ln.Close()
+			}
+			return err
+		}
+	}
+	m.closeLocked()
+	m.lastErr = ""
+	if ln == nil {
+		return nil
+	}
+	srv := &http.Server{
+		Addr: addr, Handler: http.HandlerFunc(m.servePeer),
+		ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 20 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 30 * time.Second,
+		MaxHeaderBytes: 32 << 10,
+	}
+	m.srv = srv
+	go func() {
+		err := srv.Serve(tls.NewListener(ln, serverTLS(identity)))
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			m.mu.Lock()
+			if m.srv == srv {
+				m.srv = nil
+				m.lastErr = err.Error()
+			}
+			m.mu.Unlock()
+		}
+	}()
+	return nil
+}
+
+type ServerView struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Role    string `json:"role"`
+	Created string `json:"created"`
+}
+
+func view(s model.LinkedServer) ServerView {
+	return ServerView{ID: s.ID, Name: s.Name, Address: s.Address, Role: s.Role, Created: s.Created}
+}
+
+type Directory struct {
+	Hostname    string             `json:"hostname"`
+	Listen      string             `json:"listen"`
+	Running     bool               `json:"running"`
+	Error       string             `json:"error,omitempty"`
+	Addresses   []string           `json:"addresses"`
+	Servers     []ServerView       `json:"servers"`
+	Controllers []model.Controller `json:"controllers"`
+	Invitations int                `json:"invitations"`
+}
+
+func (m *Manager) Directory() Directory {
+	host, _ := os.Hostname()
+	ips := []string{}
+	addrs, _ := net.InterfaceAddrs()
+	for _, address := range addrs {
+		if ip, ok := address.(*net.IPNet); ok && ip.IP.IsGlobalUnicast() {
+			ips = append(ips, ip.IP.String())
+		}
+	}
+	sort.Strings(ips)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expireLocked()
+	st := m.store.Snapshot()
+	servers := make([]ServerView, 0, len(st.Servers))
+	for _, s := range st.Servers {
+		servers = append(servers, view(s))
+	}
+	return Directory{
+		Hostname: host, Listen: st.Settings.PeerListen, Running: m.srv != nil,
+		Error: m.lastErr, Addresses: ips, Servers: servers,
+		Controllers: append([]model.Controller{}, st.Controllers...), Invitations: len(m.invites),
+	}
+}
+
+func validName(name string) bool {
+	return name != "" && len([]rune(name)) <= 64 && strings.IndexFunc(name, unicode.IsControl) == -1
+}
+
+func (m *Manager) Controller(id, role string) error {
+	if role != "" && role != Read && role != Manage {
+		return errors.New("权限应为只读或管理")
+	}
+	return m.store.Update(func(st *model.State) error {
+		for i, c := range st.Controllers {
+			if c.ID != id {
+				continue
+			}
+			if role == "" {
+				st.Controllers = append(st.Controllers[:i], st.Controllers[i+1:]...)
+				model.AddEvent(st, "info", "已撤销 "+c.Name+" 对本机的管理权限")
+			} else {
+				st.Controllers[i].Role = role
+				model.AddEvent(st, "info", "已更新 "+c.Name+" 对本机的管理权限")
+			}
+			return nil
+		}
+		return errors.New("找不到该授权")
+	})
+}
+
+func (m *Manager) Forget(id string) error {
+	return m.store.Update(func(st *model.State) error {
+		for i, s := range st.Servers {
+			if s.ID == id {
+				st.Servers = append(st.Servers[:i], st.Servers[i+1:]...)
+				model.AddEvent(st, "info", "已从本机移除服务器 "+s.Name)
+				return nil
+			}
+		}
+		return errors.New("找不到该服务器")
+	})
+}
+
+// EditServer can follow a peer to a new network address, but cannot transfer
+// its grant to a different machine. Verify the original identity before saving.
+func (m *Manager) EditServer(ctx context.Context, id, name, address string) error {
+	name = strings.TrimSpace(name)
+	if !validName(name) {
+		return errors.New("服务器名称请使用 1 到 64 个字符")
+	}
+	addr, err := ops.PeerAddress(address)
+	if err != nil {
+		return err
+	}
+	var before model.LinkedServer
+	for _, server := range m.store.Snapshot().Servers {
+		if server.ID == id {
+			before = server
+			break
+		}
+	}
+	if before.ID == "" {
+		return errors.New("找不到该服务器")
+	}
+	next := before
+	next.Address, next.Name = addr, name
+	if addr != before.Address {
+		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		status, _, err := m.call(ctx, next, http.MethodGet, "/api/overview", nil, "")
+		if err != nil {
+			return err
+		}
+		if status != http.StatusOK {
+			return errors.New("尚未在新地址确认授权，连接信息未修改")
+		}
+	}
+	return m.store.Update(func(st *model.State) error {
+		for i, server := range st.Servers {
+			if server.ID == id && server.Address == before.Address && server.Name == before.Name && server.Created == before.Created {
+				st.Servers[i] = next
+				model.AddEvent(st, "info", "已更新服务器连接 "+name)
+				return nil
+			}
+		}
+		return ops.ErrConflict
+	})
+}

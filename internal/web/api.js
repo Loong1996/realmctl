@@ -35,13 +35,15 @@ export async function login(password) {
   setToken(password);
 }
 
-export async function request(path, method = "GET", body, signal) {
+export async function request(path, method = "GET", body, signal, revision) {
   const session = token;
   const headers = {};
+  if (revision) headers["If-Match"] = '"' + revision + '"';
   if (session && path !== "/api/login") headers.Authorization = "Bearer " + session;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const controller = new AbortController();
   const cancel = () => controller.abort();
+  if (signal?.aborted) cancel();
   signal?.addEventListener("abort", cancel, { once: true });
   const timeout = setTimeout(cancel, method === "GET" ? 15000 : 60000);
   try {
@@ -53,7 +55,11 @@ export async function request(path, method = "GET", body, signal) {
       throw new Error("密码不正确，请使用启动面板的终端中显示的密码。");
     }
     const data = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(data?.error || "请求失败（HTTP " + response.status + "），请检查转发服务。");
+    if (!response.ok) {
+      const error = new Error(data?.error || "请求失败（HTTP " + response.status + "），请检查转发服务。");
+      error.status = response.status;
+      throw error;
+    }
     if (data === null) throw new Error("未收到有效数据，请确认面板和转发服务仍在运行。");
     return data;
   } catch (error) {

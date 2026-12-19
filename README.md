@@ -1,16 +1,18 @@
 # realmctl
 
-这台机器上的 realm 转发控制。程序留在安装目录里，不往系统目录里拷贝。
+用一个面板管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。程序留在安装目录里，不往系统目录里拷贝。
 
 ```
 来源 → 这台机器（realmctl + realm）→ 下一跳
 ```
 
-每台转发机各放一份。在这台机器上填写下一跳的目标地址和端口，下一跳自己的规则在那台机器上配置。
+每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
+
+**[多对多服务器管理和多端口配置指南](docs/servers.md)** · [管理关系图](docs/images/management-graph.webp) · [手机路径图](docs/images/routes-mobile.webp)
 
 [面板使用说明](#使用面板) · [手机界面](docs/images/panel-mobile.webp) · [深色界面](docs/images/panel-dark.webp) · [操作体验评估与改进记录](docs/panel-review.md)
 
-![realmctl 总览，使用示例数据](docs/images/panel-overview.webp)
+![按目标机器查看转发路径，示例数据](docs/images/routes-map.webp)
 
 默认开启防火墙管理。白名单对这台机器上的所有转发规则生效。
 
@@ -19,13 +21,13 @@
 - 转发端口就是规则里的监听端口，不用再单独加一份端口白名单
 - 这些监听端口上来源不在名单里的新连接会被丢掉
 - 名单为空时，这些端口拒绝所有新连接
-- SSH（22）、面板端口和本机控制端口 8687 不会被写进这套规则
+- SSH（22）、面板端口、本机控制端口 8687 和已配置的服务器管理端口不能用于转发
 
-下一跳可以是 IP 或域名。域名交给 realm 自己解析。来源域名的变化只改防火墙，不重启 realm。增删转发才会重写 `realm.toml` 并重启 realm。
+下一跳可以是 IP 或域名。域名交给 realm 自己解析。来源域名的变化只改防火墙，不重启 realm。转发配置改变时会重写 `realm.toml` 并重启 realm。
 
 ## 一键安装
 
-在 Linux 上执行。脚本下载当前版本的 realmctl（amd64、arm64 或 armv7），核对 SHA256，放进 `~/realmctl/`，并下载配套的 realm。
+在 Linux 上执行。脚本下载 GitHub 上最新发布的 realmctl（amd64、arm64 或 armv7），核对 SHA256，放进 `~/realmctl/`，并下载配套的 realm。要使用 `main` 分支中尚未发布的功能，请[从源码编译](#自己编译)。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh | sh
@@ -55,6 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh 
   realm        # 官方 realm，可由 realmctl realm install 下载
   data/        # 第一次运行生成
     state.json
+    peer-identity.pem  # 使用服务器互联后生成，包含本机私钥
     realm.toml
     realm.log
 ```
@@ -120,9 +123,22 @@ ssh -N -L 127.0.0.1:8686:127.0.0.1:8686 user@server
 
 刷新按钮仅读取数据。**立即同步** 会重新解析来源域名，并尝试应用已保存的配置。改动生效中的转发配置可能重启 realm。**配置预览** 显示按当前配置生成的内容，实际应用结果请结合页面告警和事件记录判断。
 
+## 用 A 管理内网里的 B
+
+两台都运行本版 `serve`。在 B 的程序目录执行下面的命令，把示例地址换成 B 的内网 IP。只向受信任的管理端开放此 TCP 端口。没有 `--manage` 时只授予查看权限。
+
+```sh
+sudo ./realmctl peer listen 10.0.0.2:8688
+sudo ./realmctl peer invite --manage
+```
+
+在 A 的面板点「服务器管理 → 连接服务器」，粘贴 B 生成的一次性配对码。也可在 A 执行 `sudo ./realmctl peer connect --name 内网中转-B` 后粘贴。B 不需要开启网页面板。授权其他管理端时为每台分别生成新的配对码。
+
+切到 B 后，在「转发规则」选择「多端口配置」，可以一次保存多条指向同一目标的映射。支持 `1443:443/tcp` 和 `8000-8003:9000-9003/udp` 等写法。详见[授权、撤销与批量编辑](docs/servers.md)。
+
 ## 串两台
 
-每台都是同一套：放行来源，把监听端口转到下一跳。
+这里描述实际业务流量的两跳转发，单独建立管理关系不会创建这些规则。每台都要放行来源，把监听端口转到下一跳。
 
 第一台放行来源，下一跳指向第二台：
 

@@ -63,7 +63,11 @@ func UpdateRule(st *model.State, id string, in RuleIn) (model.Rule, error) {
 	}
 	rule.ID = id
 	rule.Created = st.Rules[idx].Created
+	previous := st.Rules[idx].RemoteHost
 	st.Rules[idx] = rule
+	if previous != rule.RemoteHost {
+		forgetUnusedTarget(st, previous)
+	}
 	return rule, nil
 }
 
@@ -72,7 +76,9 @@ func DeleteRule(st *model.State, id string) error {
 	if idx < 0 {
 		return fmt.Errorf("没有这条转发")
 	}
+	host := st.Rules[idx].RemoteHost
 	st.Rules = append(st.Rules[:idx], st.Rules[idx+1:]...)
+	forgetUnusedTarget(st, host)
 	return nil
 }
 
@@ -166,6 +172,9 @@ func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 		}
 		if port == controlPort() {
 			return false, fmt.Errorf("面板端口不能用本机控制端口 %d", port)
+		}
+		if peerPort, err := portOf(st.Settings.PeerListen); err == nil && peerPort == port {
+			return false, fmt.Errorf("面板端口 %d 和服务器管理端口冲突", port)
 		}
 		for _, rule := range st.Rules {
 			if rule.Enabled && rule.ListenPort == port {
@@ -367,6 +376,10 @@ func cleanHost(raw string) (string, error) {
 }
 
 func cleanDomain(raw string) (string, error) {
+	return cleanHostname(raw, false)
+}
+
+func cleanHostname(raw string, allowSingleLabel bool) (string, error) {
 	raw = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
 	if raw == "" {
 		return "", fmt.Errorf("域名是空的")
@@ -374,7 +387,7 @@ func cleanDomain(raw string) (string, error) {
 	if net.ParseIP(raw) != nil {
 		return "", fmt.Errorf("这是 IP，不是域名")
 	}
-	if len(raw) > 253 || !strings.Contains(raw, ".") {
+	if len(raw) > 253 || (!allowSingleLabel && !strings.Contains(raw, ".")) {
 		return "", fmt.Errorf("域名不对")
 	}
 	for _, label := range strings.Split(raw, ".") {
@@ -477,6 +490,9 @@ func reservedPort(st *model.State, port int) (string, bool) {
 	if port == controlPort() {
 		return "本机控制端口", true
 	}
+	if peerPort, err := portOf(st.Settings.PeerListen); err == nil && peerPort == port {
+		return "服务器管理端口", true
+	}
 	apiPort, err := portOf(st.Settings.APIListen)
 	if err == nil && apiPort == port {
 		return "面板端口", true
@@ -545,4 +561,49 @@ func ParseListen(listen string) (string, int, error) {
 		return "", 0, err
 	}
 	return host, n, nil
+}
+
+// PeerListen validates the optional TLS management listener separately from
+// both the short-lived web panel and the loopback-only control API.
+func PeerListen(st model.State, raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	addr, err := splitListen(raw)
+	if err != nil {
+		return "", fmt.Errorf("管理监听地址：%w", err)
+	}
+	port, _ := portOf(addr)
+	st.Settings.PeerListen = ""
+	if why, reserved := reservedPort(&st, port); reserved {
+		return "", fmt.Errorf("管理端口 %d 是%s，请更换端口", port, why)
+	}
+	for _, rule := range st.Rules {
+		if rule.ListenPort == port {
+			return "", fmt.Errorf("管理端口 %d 已用于转发", port)
+		}
+	}
+	return addr, nil
+}
+
+// PeerAddress accepts only a concrete hostname or IP plus a numeric port.
+// Pairing codes cannot select the URL scheme, userinfo, path or query.
+func PeerAddress(raw string) (string, error) {
+	host, port, err := ParseRemote(raw)
+	if err != nil {
+		return "", fmt.Errorf("连接地址应为主机:端口，IPv6 需加方括号")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String()
+	} else {
+		// The Go resolver can use local search domains for management hosts.
+		host, err = cleanHostname(host, true)
+		if err != nil {
+			return "", fmt.Errorf("连接地址：%w", err)
+		}
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsUnspecified() || ip.IsMulticast()) {
+		return "", fmt.Errorf("请填写管理端可达的具体地址")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
