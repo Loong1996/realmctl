@@ -3,7 +3,7 @@ import { lens } from "./glass.js";
 import { icon } from "./icons.js";
 import { h, clearFilters, logo, button, iconButton, themeSwitch, errorLine, showError, busy, toast, empty, confirmAction } from "./ui.js";
 import { overviewView, logView } from "./overview.js";
-import { listView, ruleEditor, allowEditor } from "./lists.js";
+import { listView, ruleEditor, allowEditor, ruleReading } from "./lists.js";
 import { openServers, serverButton } from "./peers.js";
 import { targetEditor } from "./targets.js";
 import { settingsView } from "./settings.js";
@@ -11,7 +11,7 @@ import { settingsView } from "./settings.js";
 import { fleetPages, fleetHeader, fleetView } from "./fleet.js";
 import { startFeed, stopFeed, visibility } from "./live.js";
 import { openBatch, openHistory } from "./changes.js";
-import { roles } from "./shared.js";
+import { signalNames, healthState } from "./shared.js";
 import { showTeam } from "./administration.js";
 
 const app = document.getElementById("app");
@@ -196,7 +196,12 @@ function header(ctx) {
     tools.append(sync);
   }
   if (!ctx.readOnly && page === "/rules" && Array.isArray(ctx.data.targets)) {
-    if (ctx.data.config_revision) tools.append(iconButton("批量操作", "batch", () => openBatch(ctx), "glass"));
+    if (ctx.data.config_revision && ctx.data.rules.length) {
+      const batch = button("批量操作", "batch", () => openBatch(ctx), "glass batch-open");
+      batch.title = "批量操作";
+      batch.setAttribute("aria-label", "批量操作");
+      tools.append(batch);
+    }
     tools.append(button("多端口配置", "layers", () => targetEditor(ctx), "glass bulk-open"));
   }
   if (!ctx.readOnly && (page === "/" || page === "/rules")) {
@@ -311,35 +316,36 @@ async function load({ preserve = false } = {}) {
       main.append(fleetHeader(ctx, mobilePicker(ctx)), fleetView(ctx));
       document.title = title + " · realmctl";
     } else {
-    if (server) {
-      const directory = await request("/api/peers", "GET", undefined, signal);
-      ctx.peer = directory.servers.find(item => item.id === server);
-      if (!ctx.peer) throw new Error("本机未连接这台服务器，请从服务器列表重新选择。");
-    }
-    const get = name => ctx.get("/api/" + name);
-    const [ov, data] = await Promise.all([get("overview"), get(source).catch(error => {
-      if (page !== "/") throw error;
-      return { error: error.message };
-    })]);
-    if (signal.aborted || !authenticated()) return;
-    if (server && !ov.remote) throw new Error("未能确认远程服务器身份，请重新配对。");
-    Object.assign(ctx, {
-      ov, data, readOnly: ["read", "operate"].includes(user.role) || !!server && ov.access_role !== "manage",
-      toggleOnly: user.role === "operate" && (!server || ov.access_role === "manage"),
-      label: ctx.peer?.name || ov.hostname || "本机", health: health(ov),
-    });
-    const toolbar = header(ctx);
-    const view = render(ctx);
-    const banner = server && h("div", { class: "remote-context" },
-      icon("link", 17), h("span", {}, "正在管理 ", h("strong", {}, ctx.label), "　" + ctx.peer.address),
-      h("span", { class: "permission" }, ctx.toggleOnly ? "仅启停" : ctx.readOnly ? "只读" : "可管理"),
-      ctx.local && button("回到本机", null, () => ctx.select(""), "link"));
-    ctx.updates = h("div", { class: "notice update-notice", role: "status", hidden: true });
-    main.append(toolbar, h("div", { class: "view" }, banner, ctx.updates, warnings(ctx), view));
-    main.querySelectorAll('a[href^="#/"]').forEach(a => {
-      if (!a.getAttribute("href").includes("?")) a.href = ctx.link(a.getAttribute("href").slice(1));
-    });
-    document.title = title + " · " + ctx.label + " · realmctl " + (ov.version || buildVersion);
+      if (server) {
+        const directory = await request("/api/peers", "GET", undefined, signal);
+        ctx.peer = directory.servers.find(item => item.id === server);
+        if (!ctx.peer) throw new Error("本机未连接这台服务器，请从服务器列表重新选择。");
+      }
+      const get = name => ctx.get("/api/" + name);
+      const [ov, data] = await Promise.all([get("overview"), get(source).catch(error => {
+        if (page !== "/") throw error;
+        return { error: error.message };
+      })]);
+      if (signal.aborted || !authenticated()) return;
+      if (server && !ov.remote) throw new Error("未能确认远程服务器身份，请重新配对。");
+      Object.assign(ctx, {
+        ov, data, readOnly: ["read", "operate"].includes(user.role) || !!server && ov.access_role !== "manage",
+        toggleOnly: user.role === "operate" && (!server || ov.access_role === "manage"),
+        label: ctx.peer?.name || ov.hostname || "本机", health: health(ov),
+      });
+      const toolbar = header(ctx);
+      const view = render(ctx);
+      const banner = server && h("div", { class: "remote-context" },
+        icon("link", 17), h("span", {}, "正在管理 ", h("strong", {}, ctx.label), "　" +
+          (ctx.peer.ssh ? "SSH · " + ctx.peer.ssh : ctx.peer.address)),
+        h("span", { class: "permission" }, ctx.toggleOnly ? "仅启停" : ctx.readOnly ? "只读" : "可管理"),
+        ctx.local && button("回到本机", null, () => ctx.select(""), "link"));
+      ctx.updates = h("div", { class: "notice update-notice", role: "status", hidden: true });
+      main.append(toolbar, h("div", { class: "view" }, banner, ctx.updates, warnings(ctx), view));
+      main.querySelectorAll('a[href^="#/"]').forEach(a => {
+        if (!a.getAttribute("href").includes("?")) a.href = ctx.link(a.getAttribute("href").slice(1));
+      });
+      document.title = title + " · " + ctx.label + " · realmctl " + (ov.version || buildVersion);
     }
   } catch (e) {
     if (signal.aborted || !authenticated()) return;
@@ -439,10 +445,20 @@ function acceptFrame(frame) {
     return;
   }
   ctx.ov.live = item.live;
-  ctx.main.querySelectorAll("[data-rule-health]").forEach(el => {
-    const status = item.live?.rules?.[el.dataset.ruleHealth]?.listen;
-    if (status) el.dataset.state = status;
-  });
+  if (ctx.page === "/rules" && item.revision === ctx.ov.config_revision) {
+    const rules = new Map(ctx.data.rules.map(r => [r.id, r]));
+    ctx.main.querySelectorAll("[data-rule-health]").forEach(el => {
+      const rule = rules.get(el.dataset.ruleHealth);
+      if (!rule) return;
+      const state = healthState(item, rule);
+      el.dataset.state = state;
+      el.title = signalNames[state] || "同步异常";
+    });
+    ctx.main.querySelectorAll("[data-rule-reading]").forEach(el => {
+      const rule = rules.get(el.dataset.ruleReading);
+      if (rule) el.textContent = ruleReading(item, rule);
+    });
+  }
   if ((ctx.server && item.role !== ctx.ov.access_role && ["admin", "manage"].includes(ctx.user.role)) || item.revision !== ctx.ov.config_revision) {
     checkSharedView();
   }

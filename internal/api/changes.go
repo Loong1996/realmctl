@@ -50,9 +50,10 @@ func (s *Server) readArchive(w http.ResponseWriter, r *http.Request) {
 }
 
 type changeset struct {
-	Changes []model.Difference `json:"changes"`
-	Preview bool               `json:"preview"`
-	Applied bool               `json:"applied"`
+	Revision string             `json:"revision,omitempty"`
+	Changes  []model.Difference `json:"changes"`
+	Preview  bool               `json:"preview"`
+	Applied  bool               `json:"applied"`
 	engine.Result
 }
 
@@ -92,6 +93,7 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		result.Changes = diff
+		result.Revision = ops.ConfigRevision(next)
 		if len(diff) > 0 {
 			next.Change = attribution(r, b.Label())
 			*current = next

@@ -16,7 +16,7 @@ import (
 const checks = `set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 test "$(uname -s)" = Linux && test -d /run/systemd/system || exit 40
-for c in systemctl sha256sum tar mktemp; do command -v "$c" >/dev/null || exit 40; done
+for c in systemctl sha256sum tar mktemp stat; do command -v "$c" >/dev/null || exit 40; done
 d=/opt/realmctl
 case "$(uname -m)" in
  x86_64|amd64) arch=amd64;;
@@ -32,6 +32,16 @@ if test -e "$d" || test -L "$d"; then
 fi
 if test "$existing" = no; then
  if test -e /etc/systemd/system/realmctl.service || test -L /etc/systemd/system/realmctl.service || systemctl cat realmctl.service >/dev/null 2>&1; then exit 41; fi
+ # Avoid writing a second installation alongside a manually running daemon.
+ # Linux publishes local TCP listen ports in hexadecimal in these files.
+ for sockets in /proc/net/tcp /proc/net/tcp6; do
+  test -r "$sockets" || continue
+  while read -r slot addr other state rest; do
+   if test "$state" = 0A; then
+    case "$addr" in *:21EF|*:21F0) exit 47;; esac
+   fi
+  done < "$sockets"
+ done
 fi
 `
 

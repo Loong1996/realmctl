@@ -56,10 +56,18 @@ function confirmChanges(ctx, plan, complete) {
       let msg = name + " · 已保存 " + res.changes.length + " 项变化";
       let issue = !res.applied;
       if (issue) msg = name + " · 已保存，请核对同步状态。" + (res.realm_error || res.firewall_error || "");
+      if (!w.dlg.open || ctx.signal.aborted) return;
       if (move && res.applied) {
         if (await confirmAction("从 " + ctx.label + " 删除源规则？",
           name + " 已应用转发配置。继续将删除源服务器上选中的 " + payload.ids.length + " 条规则。取消可保留两端配置。", "删除源规则")) {
           try {
+            const accepted = await call(id, "/api/overview", "GET", undefined, undefined, ctx.signal);
+            if (ctx.signal.aborted || !w.dlg.open) return;
+            if (!res.revision || res.revision !== accepted.config_revision ||
+                accepted.realm_error || accepted.firewall_error || accepted.firewall_backend === "off" ||
+                (payload.document.rules.some(rule => rule.enabled) && !accepted.realm_running)) {
+              throw new Error("接收端的配置或运行状态已变化，未删除源规则。");
+            }
             const removal = await call(ctx.server, "/api/changes", "POST",
               { action: "delete", ids: payload.ids }, move.sourceRevision);
             issue = !removal.applied;

@@ -39,6 +39,16 @@ export function targetEditor(ctx, target, append = false) {
     return consistent ? { policy: original[0].policy || "inherit", source_ids: original[0].source_ids || [] }
       : { policy: "selected", source_ids: [] };
   }
+  const policyTitle = h("summary");
+  function refreshTitle() {
+    if (!source) return;
+    const { policy, source_ids } = source.value();
+    const label = policy === "selected" ? "指定 " + source_ids.length + " 个来源" : policy === "inherit" ? "继承全局"
+      : !consistent ? "各端口不同" : original[0]?.policy === "selected" ? "保留指定来源" : "继承全局";
+    policyTitle.textContent = "来源策略 · " + label;
+  }
+  if (source) source.node.addEventListener("change", refreshTitle);
+  refreshTitle();
   const used = new Map(all.filter(r => r.remote_host !== target?.host).map(r => [r.listen_port, r.remote_host]));
   const listeners = new Set(original.map(r => r.listen_addr));
   const mixed = listeners.size > 1;
@@ -161,6 +171,7 @@ export function targetEditor(ctx, target, append = false) {
       const changes = [];
       if (target && data.host !== target.host) changes.push("整组目标将从 " + target.host + " 改为 " + data.host + "。");
       if (removed.length) changes.push("将移除监听端口 " + removed.join("、") + "。");
+      if (original.length && source && source.value().policy) changes.push("整组将统一使用新的来源策略。");
       if (ctx.ov.firewall_backend === "off" && data.ports.some(r => r.enabled)) changes.push("防火墙管理已关闭，来源白名单不生效。");
       if (changes.length && !await confirmAction("确认修改 " + ctx.label + "？", changes.join(""), "保存更改")) return;
       dlg.setAttribute("aria-busy", "true");
@@ -196,8 +207,7 @@ export function targetEditor(ctx, target, append = false) {
       h("span", {}, "服务名称"), h("span", {}, "监听端口"), h("span"), h("span", {}, "目标端口"), h("span", {}, "协议"), "启用"),
     h("p", { class: "mobile-mapping-hint hint" }, "每行按监听端口 → 目标端口填写，勾选即启用。"),
     table,
-    source && h("details", { class: "port-import policy-options" }, h("summary", {}, "来源策略 · " +
-      (original.some(r => r.policy === "selected") ? consistent ? "指定来源" : "各端口不同" : "继承全局")), source.node),
+    source && h("details", { class: "port-import policy-options" }, policyTitle, source.node),
     h("p", { class: "hint" }, "保存后统一同步，转发配置改变时 realm 会重启。"));
   const form = h("form", { onsubmit: save, oninput: update },
     h("div", { class: "target-scroll" }, controls), error,

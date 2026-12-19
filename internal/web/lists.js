@@ -362,16 +362,19 @@ export function checkButton(ctx, rule) {
   return h("div", { class: "rule-check" }, !ctx.readOnly && rule.enabled && ctl, answer);
 }
 
+export function ruleReading(node, rule) {
+  const m = node.live?.rules?.[rule.id];
+  return [signalNames[healthState(node, rule)] || "异常", m && connectionCount(m),
+    m?.available && ("收 " + bytes(m.total.rx) + " · 发 " + bytes(m.total.tx))].filter(Boolean).join(" · ");
+}
+
 function ruleInfo(ctx, rule) {
-  const m = ctx.ov.live?.rules?.[rule.id];
-  const status = healthState(ctx.ov, rule);
   const ids = new Set(rule.source_ids || []);
   const policy = rule.policy === "selected" ? "指定来源 · " +
     ((ctx.data.allows || []).filter(a => ids.has(a.id)).map(a => a.value + (a.enabled ? "" : "（停用）")).join("、") || "拒绝外部来源") : "全局白名单";
   return h("div", { class: "rule-insight" },
     h("div", { class: "hint" }, icon("shield", 14), policy),
-    h("p", { class: "hint" }, [signalNames[status] || "异常", m && connectionCount(m),
-      m?.available && ("收 " + bytes(m.total.rx) + " · 发 " + bytes(m.total.tx))].filter(Boolean).join(" · ")),
+    h("p", { class: "hint", "data-rule-reading": rule.id }, ruleReading(ctx.ov, rule)),
     checkButton(ctx, rule));
 }
 

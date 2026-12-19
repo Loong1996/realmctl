@@ -201,6 +201,8 @@
   .side nav::before { transform: translateY(calc(var(--index) * (100% + 2px))); }
 }
 @media (max-width:1080px) {
+  .tools .batch-open { width: 37px; min-height: 37px; padding: 0; font-size: 0; gap: 0; }
+  .tools .batch-open .icon { width: 18px; height: 18px; }
   .fleet-server { gap: 8px; grid-template-columns: minmax(0,1.8fr) 58px 62px 98px 72px 30px; }
   .fleet-identity { gap: 7px; }
   .fleet-identity strong { font-size: 14px; }
@@ -300,7 +302,7 @@
   .mobile-picker .scope-link .icon { display: none; }
   .fleet-filter .segment button { font-size: 12px; padding-inline: 8px; }
   .fleet-filter select { width: 99px; }
-  .tools .icon-btn { width: 32px; min-height: 34px; }
+  .tools .icon-btn, .tools .batch-open { width: 32px; min-height: 34px; }
   .tools .btn.primary .icon { display: none; }
   .toolbar h1 { font-size: 21px; }
   .tools .bulk-open, .tools .btn.primary { padding-inline: 8px; }
@@ -317,6 +319,7 @@
   .toolbar .tools { gap: 4px; }
   .tools .btn, .tools .btn.primary { padding: 0 7px; }
   .toolbar h1 { font-size: 20px; }
+  .tools .btn.batch-open { padding: 0; }
   .summary-bar button { padding: 0 12px; }
   .summary-bar strong { font-size: 18px; }
   .audit-list time { max-width: 62px; }

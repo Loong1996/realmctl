@@ -148,7 +148,7 @@ func (a *app) peer(args []string) error {
 		out = peers.Directory{}
 		err = a.call(http.MethodDelete, base+path+match, nil, &out)
 	default:
-		return fmt.Errorf("用法：realmctl peer list|listen|off|invite|cancel|connect|revoke|remove")
+		return fmt.Errorf("用法：realmctl peer list|listen|off|invite|receive|cancel|connect|reverse|revoke|remove")
 	}
 	if err != nil {
 		return err
@@ -161,15 +161,26 @@ func (a *app) peer(args []string) error {
 	} else if out.Error != "" {
 		fmt.Println("远程管理未启动", out.Error)
 	} else {
-		fmt.Println("本机未开放远程管理")
+		fmt.Println("本机未开放入站管理")
 	}
 	fmt.Println("我管理的服务器")
 	for _, s := range out.Servers {
-		fmt.Printf("  %.12s  %s  %s  %s\n", s.ID, s.Name, s.Address, s.Role)
+		address := s.Address
+		if s.SSH != "" {
+			address = "SSH " + s.SSH + " → " + address
+		}
+		if s.Group != "" {
+			address += " · " + s.Group
+		}
+		fmt.Printf("  %.12s  %s  %s  %s\n", s.ID, s.Name, address, s.Role)
 	}
 	fmt.Println("已授权的管理端")
 	for _, c := range out.Controllers {
-		fmt.Printf("  %.12s  %s  %s\n", c.ID, c.Name, c.Role)
+		mode := ""
+		if c.Reverse {
+			mode = " · 主动连出"
+		}
+		fmt.Printf("  %.12s  %s  %s%s\n", c.ID, c.Name, c.Role, mode)
 	}
 	return nil
 }
