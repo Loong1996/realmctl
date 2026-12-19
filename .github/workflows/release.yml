@@ -34,7 +34,15 @@ jobs:
           python3 scripts/package_release.py "$GITHUB_REF_NAME"
           (cd dist && sha256sum -c SHA256SUMS && unzip -tq realmctl-sdk.zip)
           tar -xzf dist/realmctl-offline-linux.tar.gz -C "$RUNNER_TEMP"
-          (cd "$RUNNER_TEMP/realmctl-offline" && sh prepare.sh && ./realm --version && ./realmctl doctor --json && test ! -e data)
+          (
+            cd "$RUNNER_TEMP/realmctl-offline"
+            # The Go problem matcher treats "file.go: OK" as an error.
+            # Keep checksum failures visible and propagate them via pipefail.
+            sh prepare.sh | sed '/: OK$/d'
+            ./realm --version
+            ./realmctl doctor --json
+            test ! -e data
+          )
           if [[ -f "docs/releases/$GITHUB_REF_NAME.md" ]]; then
             cp "docs/releases/$GITHUB_REF_NAME.md" dist/notes.md
           fi
