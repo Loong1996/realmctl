@@ -399,7 +399,7 @@ function routeLines(ctx, target, group) {
     }, h("span", { class: "ingress" }, h("strong", {}, ctx.ov.supports_policy && h("i", {
       class: "health-dot", "data-state": healthState(ctx.ov, rule), "data-rule-health": rule.id,
       title: signalNames[healthState(ctx.ov, rule)] || "同步异常",
-    }), rule.name), !rule.enabled && h("small", { class: "paused" }, "停用"), !common && h("bdi", { dir: "ltr" }, rule.listen_addr)),
+    }), rule.name), !rule.enabled && h("small", { class: "paused" }, "停用"), ctx.ov.live?.rules?.[rule.id]?.paused && h("small", { class: "cap-label" }, "配额暂停"), !common && h("bdi", { dir: "ltr" }, rule.listen_addr)),
     h("strong", { class: "source-port" }, rule.listen_port),
     h("span", { class: "route-wire" }, h("span", {}, protocolName(rule)), icon("next", 13)),
     h("strong", { class: "destination-port" }, rule.remote_port), icon("down", 14));

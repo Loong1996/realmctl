@@ -8,7 +8,7 @@ import (
 )
 
 func setGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = groupAttributes()
 }
 
 func killGroup(pid int, sig syscall.Signal) error {

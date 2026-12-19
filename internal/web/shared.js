@@ -17,7 +17,7 @@ export const checked = el => [...el.querySelectorAll("input:checked")].map(input
 export const selection = (label, boxes) => h("fieldset", { class: "pick-list group" },
   h("legend", { class: "sr-only" }, label), boxes);
 export const live = (n, rule) => n?.live?.rules?.[rule.id] || {};
-export const signalNames = { ready: "已监听", stopped: "未运行", missing: "未监听", unknown: "待确认", disabled: "已停用" };
+export const signalNames = { ready: "已监听", paused: "配额暂停", stopped: "未运行", missing: "未监听", unknown: "待确认", disabled: "已停用" };
 export const healthState = (n, rule) => !rule.enabled ? "disabled"
   : n?.realm_error || n?.firewall_error ? "failure" : live(n, rule).listen || "unknown";
 export function badge(state, text) {

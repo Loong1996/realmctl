@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,18 +39,32 @@ type Flow struct {
 	TXSpeed   float64 `json:"tx_speed"`
 	Available bool    `json:"available"`
 }
+type Sides struct {
+	Client   Flow `json:"client"`
+	Upstream Flow `json:"upstream"`
+	Combined Flow `json:"combined"`
+}
 type Rule struct {
 	Flow
-	Listen string `json:"listen"`
-	TCP    int    `json:"tcp_connections"`
-	UDP    *int   `json:"udp_flows,omitempty"`
+	Upstream Flow   `json:"upstream"`
+	Combined Flow   `json:"combined"`
+	Shared   bool   `json:"upstream_shared,omitempty"`
+	Paused   bool   `json:"paused,omitempty"`
+	Listen   string `json:"listen"`
+	TCP      int    `json:"tcp_connections"`
+	UDP      *int   `json:"udp_flows,omitempty"`
 }
 type Live struct {
-	At      string          `json:"at"`
-	Host    Flow            `json:"host"`
-	Rules   map[string]Rule `json:"rules"`
-	Enabled bool            `json:"enabled"`
-	Problem string          `json:"problem,omitempty"`
+	Backend    string           `json:"backend,omitempty"`
+	Sides      Sides            `json:"sides"`
+	Targets    map[string]Sides `json:"targets,omitempty"`
+	Quotas     []Usage          `json:"quotas,omitempty"`
+	Interfaces []Interface      `json:"interfaces,omitempty"`
+	At         string           `json:"at"`
+	Host       Flow             `json:"host"`
+	Rules      map[string]Rule  `json:"rules"`
+	Enabled    bool             `json:"enabled"`
+	Problem    string           `json:"problem,omitempty"`
 }
 type Point struct {
 	Date string `json:"date"`
@@ -58,32 +76,62 @@ type Report struct {
 	Months []Point `json:"months"`
 }
 type disk struct {
-	Total   map[string]Bytes            `json:"total"`
-	Daily   map[string]map[string]Bytes `json:"daily"`
-	Monthly map[string]map[string]Bytes `json:"monthly"`
+	Gaps       map[string]map[string]bool  `json:"incomplete_days,omitempty"`
+	Generation string                      `json:"generation,omitempty"`
+	KernelID   string                      `json:"kernel_id,omitempty"`
+	Kernels    map[string]*ledger          `json:"kernels,omitempty"`
+	Devices    map[string]nicSample        `json:"interfaces,omitempty"`
+	Updated    time.Time                   `json:"updated_at,omitempty"`
+	Total      map[string]Bytes            `json:"total"`
+	Daily      map[string]map[string]Bytes `json:"daily"`
+	Monthly    map[string]map[string]Bytes `json:"monthly"`
 }
 type Collector struct {
-	mu            sync.RWMutex
-	dir           string
-	data          disk
-	view          Live
-	last, flushed time.Time
-	prevHost      Bytes
-	hostReady     bool
-	previous      map[int]Bytes
-	plan          string
-	loadErr       bool
+	mu                           sync.RWMutex
+	work                         sync.Mutex
+	dir                          string
+	data                         disk
+	view                         Live
+	last, baseTime               time.Time
+	pending                      map[string]Bytes
+	reconfigured                 bool
+	installed                    map[string]bool
+	increments                   map[string]Bytes
+	backend                      string
+	issue                        string
+	loadErr, nicIssue, kernelGap bool
+	lastRules                    []model.Rule
+	lastConfig                   model.TrafficPolicy
+	lastOn                       bool
+	names                        map[string][]string
+	dnsAt                        time.Time
+	servers                      []string
+	Lookup                       func(context.Context, string, []string) ([]string, error)
 }
 
+func kernelID() string {
+	id, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	ns, err := os.Readlink("/proc/self/ns/net")
+	if e != nil || err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(id)) + "/" + ns
+}
 func New(dir string) *Collector {
-	c := &Collector{dir: dir}
+	c := &Collector{dir: dir, pending: map[string]Bytes{}, installed: map[string]bool{}, names: map[string][]string{}}
 	raw, err := os.ReadFile(filepath.Join(dir, "traffic.json"))
 	if err == nil {
-		if json.Unmarshal(raw, &c.data) != nil {
+		if json.Unmarshal(raw, &c.data) != nil || c.data.Total == nil || c.data.Daily == nil || c.data.Monthly == nil {
 			c.loadErr = true
+			c.data = disk{}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		c.loadErr = true
+	}
+	for k, l := range c.data.Kernels {
+		if l == nil || l.Slots == nil || l.Last == nil || k != "nft" && k != "iptables4" && k != "iptables6" {
+			c.loadErr = true
+		}
 	}
 	if c.data.Total == nil {
 		c.data.Total = map[string]Bytes{}
@@ -94,10 +142,22 @@ func New(dir string) *Collector {
 	if c.data.Monthly == nil {
 		c.data.Monthly = map[string]map[string]Bytes{}
 	}
+	if !c.loadErr && c.recoverRecent() != nil {
+		c.loadErr = true
+	}
+	boot := kernelID()
+	if c.data.KernelID != boot || boot == "" {
+		c.kernelGap = len(c.data.Kernels) > 0
+		c.data.Devices = nil
+		c.data.Kernels = nil
+	}
+	c.data.KernelID = boot
+	if c.data.Kernels == nil {
+		c.data.Kernels = map[string]*ledger{}
+	}
 	c.view.Rules = map[string]Rule{}
 	return c
 }
-
 func addPeriod(series map[string]map[string]Bytes, date, id string, v Bytes, keep int) {
 	if series[date] == nil {
 		series[date] = map[string]Bytes{}
@@ -136,72 +196,196 @@ func (c *Collector) Snapshot() Live {
 	defer c.mu.RUnlock()
 	return c.view // views, including the rules map, are immutable once published
 }
-func (c *Collector) Report(id string) Report {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	points := func(series map[string]map[string]Bytes) []Point {
-		out := []Point{}
-		for date, data := range series {
-			if b, ok := data[id]; ok {
-				out = append(out, Point{date, b})
-			}
-		}
-		sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
-		return out
-	}
-	return Report{c.view, points(c.data.Daily), points(c.data.Monthly)}
+func (c *Collector) Report(id string) Report { return c.History(id, "client") }
+func (c *Collector) History(id, side string) Report {
+	c.work.Lock()
+	defer c.work.Unlock()
+	return Report{c.Snapshot(), points(c.data.Daily, id, side), points(c.data.Monthly, id, side)}
 }
-func (c *Collector) persist() error {
-	if c.loadErr {
-		return errors.New("保留无法读取的原流量记录")
+func points(series map[string]map[string]Bytes, id, side string) []Point {
+	out := []Point{}
+	for date, data := range series {
+		_, cl := data[id]
+		_, up := data[leg(id, true)]
+		if (side != "upstream" && cl) || (side != "client" && up) {
+			b := sumFor(data, id, side)
+			out = append(out, Point{date, b})
+		}
 	}
-	raw, err := json.Marshal(c.data)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(c.dir, ".traffic-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(raw); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), filepath.Join(c.dir, "traffic.json"))
+	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	return out
 }
 
-// Sample is called by the single daemon sampler. Listener ownership and
-// interface totals work without optional per-port counters.
-func (c *Collector) Sample(ctx context.Context, st model.State, pid int) {
-	if runtime.GOOS != "linux" {
+func (c *Collector) addProblem(msg string) {
+	if c.issue == "" {
+		c.issue = msg
+	} else if !strings.Contains(c.issue, msg) {
+		c.issue += "。" + msg
+	}
+}
+
+func (c *Collector) flow(now time.Time, key, side string, ok bool) Flow {
+	v := Flow{Total: sumFor(c.data.Total, key, side), Available: ok}
+	if secs := now.Sub(c.last).Seconds(); ok && !c.last.IsZero() && secs > 0 {
+		b := sumFor(c.increments, key, side)
+		v.RXSpeed = float64(b.RX) / secs
+		v.TXSpeed = float64(b.TX) / secs
+	}
+	return v
+}
+func (c *Collector) sides(now time.Time, key string, client, upstream bool) Sides {
+	return Sides{c.flow(now, key, "client", client), c.flow(now, key, "upstream", upstream), c.flow(now, key, "combined", client && upstream)}
+}
+
+// The lookup only describes a destination for accounting. It never changes
+// the endpoint, DNS policy or path used by Realm itself.
+func (c *Collector) lookupTargets(ctx context.Context, now time.Time, st model.State) {
+	if c.Lookup == nil || !st.Settings.Metering {
 		return
 	}
-	raw, _ := os.ReadFile("/proc/net/dev")
-	host, ok := deviceData(raw)
+	fresh := now.Before(c.dnsAt) && reflect.DeepEqual(st.Settings.Nameservers, c.servers)
+	next := map[string][]string{}
+	pending := []string{}
+	for _, r := range st.Rules {
+		if !r.Enabled || net.ParseIP(r.RemoteHost) != nil {
+			continue
+		}
+		if _, ok := next[r.RemoteHost]; ok {
+			continue
+		}
+		existing, ok := c.names[r.RemoteHost]
+		if fresh && ok {
+			next[r.RemoteHost] = existing
+			continue
+		}
+		pending = append(pending, r.RemoteHost)
+		next[r.RemoteHost] = nil
+	}
+	if len(pending) > 0 {
+		deadline, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		defer cancel()
+		var lock sync.Mutex
+		var wg sync.WaitGroup
+		jobs := make(chan string, len(pending))
+		for _, host := range pending {
+			jobs <- host
+		}
+		close(jobs)
+		for i := 0; i < min(len(pending), 8); i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for host := range jobs {
+					if deadline.Err() != nil {
+						return
+					}
+					ips, err := c.Lookup(deadline, host, st.Settings.Nameservers)
+					if err == nil && len(ips) > 0 {
+						lock.Lock()
+						next[host] = ips[:min(64, len(ips))]
+						lock.Unlock()
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	if !fresh {
+		c.dnsAt = now.Add(time.Duration(max(15, st.Settings.DNSIntervalSec)) * time.Second)
+	}
+	c.names = next
+	c.servers = append([]string(nil), st.Settings.Nameservers...)
+}
+
+func (c *Collector) Sample(ctx context.Context, st model.State, pid int) {
+	c.work.Lock()
+	defer c.work.Unlock()
+	c.sample(ctx, st, pid)
+}
+
+// Prepare is called before changing listeners. It also restores the last
+// billing cycle before a restarted daemon is allowed to start Realm.
+func (c *Collector) Prepare(ctx context.Context, st model.State, pid int) Live {
+	c.work.Lock()
+	defer c.work.Unlock()
+	if c.last.IsZero() || c.lastOn != st.Settings.Metering || !reflect.DeepEqual(c.lastRules, st.Rules) || !reflect.DeepEqual(c.lastConfig, st.TrafficConfig()) {
+		c.sample(ctx, st, pid)
+	}
+	return c.Snapshot()
+}
+
+func (c *Collector) sample(ctx context.Context, st model.State, pid int) {
+	if ctx.Err() != nil {
+		return
+	}
+	if runtime.GOOS != "linux" {
+		c.nicIssue = true
+		view := Live{Enabled: st.Settings.Metering, Rules: map[string]Rule{}, Quotas: c.usage(time.Now(), st, plan{}, false)}
+		if st.Settings.Metering || len(view.Quotas) > 0 {
+			view.Problem = "当前系统没有 Linux 计量能力，仅显示已保存的配置和历史数据"
+		}
+		c.mu.Lock()
+		c.view = view
+		c.mu.Unlock()
+		return
+	}
+	c.issue = ""
+	cfg := st.TrafficConfig()
+	c.lookupTargets(ctx, time.Now(), st)
+	if ctx.Err() != nil {
+		return
+	}
+	now := time.Now()
+	c.increments = map[string]Bytes{}
+	c.data.Updated = now
+	hostOK := c.sampleHost(now, cfg)
+	// Restore caps before attaching matches. A suspended listener must
+	// not keep charging for unrelated packets sent to its former port.
+	initial := c.usage(now, st, plan{}, true)
+	active := Effective(st, Live{Quotas: initial})
+	p := newPlan()
+	if st.Settings.Metering {
+		p = buildPlan(active.Rules, c.names)
+	}
+	ready := c.updateKernel(ctx, now, cfg.Backend, p)
+	c.noteGaps(now, active, p, ready)
+	quotas := c.usage(now, active, p, ready)
+	paused := pauseMap(quotas, st.Rules)
+	for st.Settings.Metering && ready && !maps.Equal(paused, pauseMap(initial, st.Rules)) {
+		initial = quotas
+		active = Effective(st, Live{Quotas: quotas})
+		p = buildPlan(active.Rules, c.names)
+		ready = c.updateKernel(ctx, now, cfg.Backend, p)
+		c.noteGaps(now, active, p, ready)
+		quotas = c.usage(now, active, p, ready)
+		paused = pauseMap(quotas, st.Rules)
+	}
+	if c.loadErr {
+		c.addProblem("流量文件损坏或不可读，原文件已保留")
+	}
 	sockets, known := processSockets(pid)
 	udp, udpKnown := udpCounts(st.Rules)
-	plan := ""
-	if st.Settings.Metering {
-		plan = counterPlan(st.Rules)
-	}
-	counters, issue := c.readCounters(ctx, plan)
-	now := time.Now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	view := Live{At: model.Stamp(now), Enabled: st.Settings.Metering, Problem: issue, Rules: map[string]Rule{}}
-	view.Host = c.record(now, "", diff(host, c.prevHost), ok && c.hostReady)
-	c.prevHost, c.hostReady = host, ok
+	view := Live{At: model.Stamp(now), Enabled: st.Settings.Metering, Backend: c.backend, Host: c.flow(now, "", "host", hostOK),
+		Rules: map[string]Rule{}, Targets: map[string]Sides{}, Interfaces: Interfaces(cfg)}
+	view.Quotas = quotas
+	targets := map[string]bool{}
+	unknown := map[string]bool{}
 	for _, r := range st.Rules {
-		v := Rule{Listen: "unknown", TCP: -1}
-		if !r.Enabled {
+		targets[r.RemoteHost] = targets[r.RemoteHost] || (r.Enabled && !paused[r.ID])
+		if p.unresolved[r.ID] {
+			unknown[r.RemoteHost] = true
+		}
+		active := ready && r.Enabled && !paused[r.ID]
+		side := c.sides(now, r.ID, active, active && !p.shared[r.ID] && !p.unresolved[r.ID])
+		v := Rule{Flow: side.Client, Upstream: side.Upstream, Combined: side.Combined, Shared: p.shared[r.ID], Paused: paused[r.ID], Listen: "unknown", TCP: -1}
+		switch {
+		case !r.Enabled:
 			v.Listen = "disabled"
-		} else if pid <= 0 {
+		case v.Paused:
+			v.Listen = "paused"
+		case pid <= 0:
 			v.Listen = "stopped"
-		} else if known {
+		case known:
 			s := sockets[r.ListenPort]
 			if (!r.TCP || s.TCP) && (!r.UDP || s.UDP) {
 				v.Listen = "ready"
@@ -216,32 +400,60 @@ func (c *Collector) Sample(ctx context.Context, st model.State, pid int) {
 				v.UDP = &n
 			}
 		}
-		cur, have := counters[r.ListenPort]
-		old, prev := c.previous[r.ListenPort]
-		if !prev {
-			old = Bytes{}
-		}
-		v.Flow = c.record(now, r.ID, diff(cur, old), have && r.Enabled)
 		view.Rules[r.ID] = v
 	}
-	c.previous = counters
+	for name, active := range targets {
+		view.Targets[name] = c.sides(now, bucket("target", name), ready && active, ready && active && !unknown[name] && !p.ambiguous[name])
+	}
+	view.Sides = c.sides(now, bucket("server", ""), ready, ready && len(unknown) == 0)
+	c.lastOn = st.Settings.Metering
+	c.lastRules = append([]model.Rule{}, st.Rules...)
+	c.lastConfig = cfg
+	if !c.loadErr && c.checkpoint(now) != nil {
+		c.addProblem("流量写盘失败，请检查数据目录")
+	}
 	c.last = now
-	if now.Sub(c.flushed) >= 30*time.Second {
-		if err := c.persist(); err != nil {
-			view.Problem = "无法保存流量记录，请检查数据目录和 traffic.json"
-		} else {
-			c.flushed = now
-		}
-	}
-	c.view = view
-}
-func (c *Collector) Close() {
+	c.kernelGap = false
+	view.Problem = c.issue
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.last.IsZero() {
-		_ = c.persist()
+	c.view = view
+	c.mu.Unlock()
+}
+
+// Settle after the forwarding process has stopped. When a read fails keep
+// the existing ledger and kernel objects for a subsequent recovery attempt.
+func (c *Collector) Close() {
+	c.work.Lock()
+	defer c.work.Unlock()
+	if c.loadErr || c.last.IsZero() {
+		return
 	}
-	if c.plan != "" {
-		_ = resetTable(context.Background())
+	now := time.Now()
+	if runtime.GOOS == "linux" {
+		c.increments = map[string]Bytes{}
+		c.sampleHost(now, c.lastConfig)
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		_ = c.reconcile(ctx, now, "", nil)
 	}
+	c.data.Updated = now
+	_ = c.persist()
+}
+
+// Series shares the same local-day buckets as the quota engine.
+type Series struct {
+	IncompleteDays []string `json:"incomplete_days,omitempty"`
+	Total          Bytes    `json:"total"`
+	Days           []Point  `json:"days"`
+	Months         []Point  `json:"months"`
+}
+
+func (c *Collector) Series(scope, ref, side string) Series {
+	key := bucket(scope, ref)
+	if side == "host" {
+		key = ""
+	}
+	c.work.Lock()
+	defer c.work.Unlock()
+	return Series{Total: sumFor(c.data.Total, key, side), Days: points(c.data.Daily, key, side), Months: points(c.data.Monthly, key, side), IncompleteDays: c.missingDays(key, side)}
 }

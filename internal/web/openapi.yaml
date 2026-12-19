@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: realmctl Open API
-  version: 1.0.0
+  version: 1.1.0
   description: 仅适用于已集成 Open API 的 realmctl。默认同机接入。远程部署请替换为专用 HTTPS 接口地址。无需开启面板。禁止将应用令牌放入 URL。写入前请获取强 ETag。
 servers:
 - url: http://127.0.0.1:8687
@@ -1366,6 +1366,8 @@ components:
           - offline
           - realm
           - listener
+          - quota_warning
+          - quota_exceeded
           - firewall
           - meter
         metrics:
@@ -1412,12 +1414,15 @@ components:
           - offline
           - realm
           - listener
+          - quota_warning
+          - quota_exceeded
           - firewall
           - meter
         level:
           type: string
           enum:
           - error
+          - warning
         at:
           type: string
           format: date-time
@@ -1647,6 +1652,100 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Diff'
+    TrafficFlow:
+      type: object
+      additionalProperties: false
+      required:
+      - available
+      properties:
+        available:
+          type: boolean
+        rx_bytes:
+          type: integer
+          minimum: 0
+        tx_bytes:
+          type: integer
+          minimum: 0
+        rx_bytes_per_second:
+          type: number
+          minimum: 0
+        tx_bytes_per_second:
+          type: number
+          minimum: 0
+      description: 累计接收和发送以字节计。available 为 false 时只可能带有历史累计值。
+    ForwardingTraffic:
+      type: object
+      additionalProperties: false
+      required:
+      - client
+      - upstream
+      - combined
+      properties:
+        client:
+          $ref: '#/components/schemas/TrafficFlow'
+        upstream:
+          $ref: '#/components/schemas/TrafficFlow'
+        combined:
+          $ref: '#/components/schemas/TrafficFlow'
+    QuotaUsage:
+      type: object
+      additionalProperties: false
+      required:
+      - scope
+      - side
+      - direction
+      - bytes
+      - used
+      - reset_day
+      - warn_percent
+      - action
+      - period_start
+      - next_reset
+      - status
+      - paused
+      properties:
+        scope:
+          type: string
+          enum: [server, target, port]
+        ref:
+          type: string
+        side:
+          type: string
+          enum: [host, client, upstream, combined]
+        direction:
+          type: string
+          enum: [both, rx, tx]
+        bytes:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        used:
+          type: integer
+          minimum: 0
+        reset_day:
+          type: integer
+          minimum: 1
+          maximum: 31
+        warn_percent:
+          type: integer
+          minimum: 1
+          maximum: 100
+        action:
+          type: string
+          enum: [warn, pause]
+        period_start:
+          type: string
+          format: date
+        next_reset:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [ok, warning, exceeded]
+        paused:
+          type: boolean
+        incomplete:
+          type: boolean
     RuleMetrics:
       type: object
       additionalProperties: false
@@ -1672,6 +1771,21 @@ components:
         tx_bytes_per_second:
           type: number
           minimum: 0
+        rx_bytes:
+          type: integer
+          minimum: 0
+        tx_bytes:
+          type: integer
+          minimum: 0
+        upstream:
+          $ref: '#/components/schemas/TrafficFlow'
+        combined:
+          $ref: '#/components/schemas/TrafficFlow'
+        upstream_shared:
+          type: boolean
+        quota_paused:
+          type: boolean
+      description: 顶层流量为客户端侧，upstream 为下一跳侧，combined 为双侧合计。共享下一跳时单条规则不分摊共享流量。
     Metrics:
       type: object
       additionalProperties: false
@@ -1696,7 +1810,19 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RuleMetrics'
-      description: 主机速率以 B/s 表达。规则采样需要 rules:read，且仅限已授权规则。
+        rx_bytes:
+          type: integer
+          minimum: 0
+        tx_bytes:
+          type: integer
+          minimum: 0
+        forwarding:
+          $ref: '#/components/schemas/ForwardingTraffic'
+        quotas:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuotaUsage'
+      description: 顶层为整机网卡流量，速率为 B/s。规则采样需要 rules:read。仅全量规则授权可读转发汇总，配额另需 alerts:read，目标配额另需 targets:read。
     Receipt:
       type: object
       additionalProperties: false

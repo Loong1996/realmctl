@@ -221,6 +221,7 @@ def test():
         for n in "AC":
             assert ask(n, "check-direct", id=b)["kind"] == ["ssh"]
         ok("SSH-only access to B on 2222 using pinned host keys, mTLS on B loopback")
+    assert ask("A", "quota", id=b) == 15
     f, g = info["B"]
     ask("A", "issue", server=b, rule=f, local=info["A"][0])
     assert ask("A", "verify-internal") == 401
@@ -239,6 +240,14 @@ def test():
         assert sample["server_id"] == item["id"] and isinstance(
             sample["available"], bool
         )
+        assert set(sample["forwarding"]) == {"client", "upstream", "combined"}
+        assert all(
+            "quota_paused" in row and "combined" in row and "upstream" in row
+            for row in sample["rules"]
+        )
+        if item["id"] == b:
+            assert sample["quotas"][0]["reset_day"] == 15
+            assert sample["quotas"][0]["bytes"] == 1073741824
     assert snapshot == servers
     for sv in ["local", b]:
         assert len(api(f"/servers/{sv}/rules")["body"]["items"]) == 2

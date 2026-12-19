@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,7 +66,7 @@ func problem(s fleetNode) string {
 		return ""
 	}
 	for _, r := range s.Rules {
-		if !r.Enabled {
+		if !r.Enabled || s.Live.Rules[r.ID].Paused {
 			continue
 		}
 		if !s.RealmRunning {
@@ -85,6 +86,32 @@ func (b *alarmBook) observe(nodes []fleetNode) {
 	defer b.mu.Unlock()
 	changed := false
 	for _, n := range nodes {
+		if n.Online {
+			prefix := n.ID + "/quota/"
+			current := map[string]string{}
+			for _, q := range n.Live.Quotas {
+				if msg := q.Message(); msg != "" {
+					key := prefix + q.Key()
+					current[key] = msg
+					if b.Active[key] != msg {
+						changed = true
+						level := "warning"
+						if q.Status == "exceeded" {
+							level = "error"
+						}
+						b.Active[key] = msg
+						b.Items = append(b.Items, Alert{ID: model.NewID(), Server: n.ID, Name: n.Name, Time: model.Stamp(time.Now()), Message: msg, Level: level})
+					}
+				}
+			}
+			for key, msg := range b.Active {
+				if strings.HasPrefix(key, prefix) && current[key] == "" {
+					changed = true
+					delete(b.Active, key)
+					b.Items = append(b.Items, Alert{ID: model.NewID(), Server: n.ID, Name: n.Name, Time: model.Stamp(time.Now()), Message: "配额告警解除 · " + msg, Level: "info"})
+				}
+			}
+		}
 		msg := problem(n)
 		if b.Active[n.ID] == msg {
 			continue

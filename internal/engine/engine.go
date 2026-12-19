@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"realmctl/internal/firewall"
+	"realmctl/internal/meter"
 	"realmctl/internal/model"
 	"realmctl/internal/ops"
 	"realmctl/internal/supervise"
@@ -27,12 +28,15 @@ type Runner interface {
 }
 
 type Engine struct {
-	DataDir string
-	ExeDir  string
-	Store   Store
-	Lookup  LookupFunc
-	Runner  Runner
-	Apply   ApplyFunc
+	Traffic      *meter.Collector
+	suspended    map[string]bool
+	retryTraffic bool
+	DataDir      string
+	ExeDir       string
+	Store        Store
+	Lookup       LookupFunc
+	Runner       Runner
+	Apply        ApplyFunc
 
 	mu     sync.Mutex
 	status Status
@@ -99,8 +103,13 @@ func (e *Engine) Status() Status {
 }
 
 func (e *Engine) StopRealm() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.Runner != nil {
 		e.Runner.Stop()
+	}
+	if e.Traffic != nil {
+		e.Traffic.Close()
 	}
 }
 
@@ -239,6 +248,8 @@ func (e *Engine) UpdateSettings(in ops.SettingsIn, expected string, who ...model
 	}
 	if !displayOnly {
 		e.Sync(context.Background())
+	} else if in.Metering != nil {
+		e.SampleTraffic(context.Background())
 	}
 	return restart, nil
 }

@@ -275,37 +275,6 @@ func (v *externalRequest) node(g integration.Grant) (NodeSummary, model.LinkedSe
 	return node, peer, true
 }
 
-func projectMetrics(p integration.Principal, g integration.Grant, n NodeSummary) map[string]any {
-	f := n.Live.Host
-	out := map[string]any{"server_id": g.Server, "available": f.Available}
-	if f.Available {
-		out["at"] = n.Live.At
-		out["rx_bytes_per_second"] = f.RXSpeed
-		out["tx_bytes_per_second"] = f.TXSpeed
-	}
-	if g.Has("rules:read") {
-		rules := []map[string]any{}
-		for _, r := range n.Rules {
-			if !g.Sees(r.ID) || !bound(p.Entry, g, r) {
-				continue
-			}
-			if stat, exists := n.Live.Rules[r.ID]; exists {
-				row := map[string]any{"rule_id": r.ID, "available": stat.Available, "listen": stat.Listen, "tcp_connections": stat.TCP}
-				if stat.UDP != nil {
-					row["udp_flows"] = *stat.UDP
-				}
-				if stat.Available {
-					row["rx_bytes_per_second"] = stat.RXSpeed
-					row["tx_bytes_per_second"] = stat.TXSpeed
-				}
-				rules = append(rules, row)
-			}
-		}
-		out["rules"] = rules
-	}
-	return out
-}
-
 func projectRule(p integration.Principal, g integration.Grant, n NodeSummary, r model.Rule) map[string]any {
 	write := n.SupportsTransactions && n.Role == "manage" && bound(p.Entry, g, r)
 	protocols := []string{}
@@ -345,12 +314,12 @@ func alertKind(n fleetNode, g integration.Grant, p integration.Principal) string
 	}
 	if g.Has("rules:read") && n.Sync != "" {
 		for _, r := range n.Rules {
-			if r.Enabled && g.Sees(r.ID) && bound(p.Entry, g, r) && (!n.RealmRunning || n.Live.Rules[r.ID].Listen == "missing") {
+			if r.Enabled && !n.Live.Rules[r.ID].Paused && g.Sees(r.ID) && bound(p.Entry, g, r) && (!n.RealmRunning || n.Live.Rules[r.ID].Listen == "missing") {
 				return "listener"
 			}
 		}
 	}
-	return ""
+	return quotaAlert(n, g, p)
 }
 func (v *externalRequest) fleet(kind string) {
 	scope := map[string]string{"servers": "servers:read", "stream": "events:read", "alerts": "alerts:read"}[kind]
@@ -392,7 +361,11 @@ func (v *externalRequest) fleet(kind string) {
 			}
 			if kind == "alerts" {
 				if code := alertKind(n, g, p); code != "" {
-					items = append(items, map[string]any{"server_id": n.ID, "kind": code, "level": "error", "at": f.At})
+					level := "error"
+					if code == "quota_warning" {
+						level = "warning"
+					}
+					items = append(items, map[string]any{"server_id": n.ID, "kind": code, "level": level, "at": f.At})
 				}
 				continue
 			}

@@ -12,6 +12,8 @@
 
 **[多机管理与 SSH 批量安装](docs/fleet.md)** · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
 
+**[系统自检与流量配额](docs/traffic.md)** · [深色统计页](docs/images/traffic-dark.webp) · [手机配额设置](docs/images/traffic-quota-mobile.webp)
+
 **[多对多配对和多端口配置](docs/servers.md)** · [管理关系图](docs/images/management-graph.webp) · [手机路径图](docs/images/routes-mobile.webp)
 
 [面板使用说明](#使用面板) · [手机界面](docs/images/panel-mobile.webp) · [深色界面](docs/images/panel-dark.webp) · [操作体验评估与改进记录](docs/panel-review.md)
@@ -44,6 +46,23 @@ sudo ./realmctl ssh install --manage --group 内网 edge-b ops@edge-c.example.or
 ```
 
 也可仅执行第一行，再进入「全局视图 → SSH 安装」勾选目标。新安装使用 `/opt/realmctl`，被控端只在回环接口监听管理端口。此前手动安装的服务会保留原样。支持批量读取 `hosts.txt` 和管理端预备离线安装包，详见[安装指南](docs/fleet.md#通过-ssh-批量安装)。
+
+如果需要在被控端开启端口计量，可在 `ssh install` 后加 `--meter`。再加 `--deps` 可从目标机的软件源安装缺少的系统工具。已备齐依赖的离线部署可省略 `--deps`。
+
+## 流量与配额
+
+在「全局视图 → 流量统计」选择服务器、目标主机或端口。先用「计量设置」选公网网卡，按需开启端口计量。点击「添加配额」可指定重置日、预警比例和超额处理。默认只告警。选择自动暂停后，被控机独立执行，关掉面板也会生效。
+
+```sh
+sudo ./realmctl doctor
+sudo ./realmctl traffic on
+sudo ./realmctl traffic quota set --scope port --ref 443 --limit 500GiB --day 15 --warn 80 --action warn
+sudo ./realmctl traffic quota list
+```
+
+`doctor` 只做检查。确认清单后可用 `sudo ./realmctl doctor --install` 补齐依赖。Linux 可使用 nftables 或独立的 iptables 计量。客户端侧、下一跳侧和整机网卡各有统计范围，双侧合计会包含一次中转的两段流量。请先核对[统计口径与系统实测范围](docs/traffic.md)，避免用转发统计直接结算云厂商账单。
+
+![流量趋势与月配额，离线示例数据](docs/images/fleet-traffic.webp)
 
 ## 转发与来源
 
@@ -99,7 +118,8 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh 
     app-audit.jsonl    # 应用审计记录
     ssh_hosts          # 管理端本地授权的 SSH 清单
     history/           # 最近 50 次配置变更
-    traffic.json       # 流量历史
+    traffic.json       # 流量历史、计数器基线与缺口日期
+    traffic.recent.json # 两次完整保存之间的增量，合并后移除
     alerts.json        # 告警记录
     realm.toml
     realm.log
@@ -111,7 +131,7 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh 
 
 改防火墙、监听 443 这类端口时用 root。下面假设程序在 `~/realmctl/realmctl`。
 
-`sudo ./realmctl serve` 在前台跑，占着这个终端，不会自己进后台。按 Ctrl+C 会停掉转发。关掉这个终端或断开 SSH，这个进程也会停。关了之后 realm 可能还留在那里转发，但 realmctl 已经不在了：来源域名不再刷新，再改规则也联系不上。不要靠开着一个窗口长期跑。
+`sudo ./realmctl serve` 在前台运行。按 Ctrl+C 会停止转发并结算流量。Linux 上守护进程意外退出时，受管的 realm 子进程会收到终止信号。长期运行建议使用 systemd，避免 SSH 断开后服务停止。
 
 要断线还在、开机还在，装成 systemd 服务。它马上启动，指向当前这个文件，不搬动程序：
 
@@ -213,7 +233,7 @@ sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 目标IP:目标端口
 
 机器上如果开着 firewalld 或 ufw，来源过滤仍由 realmctl 做，同时会在 firewalld / ufw 中按来源和转发端口添加相应的放行规则，避免后面再被丢掉。不会清空原来的防火墙规则。
 
-Debian、Ubuntu、CentOS 8 及以后的 Rocky / Alma 走 nftables。更老的、只有 iptables 的系统走 iptables。iptables 路径需要同时有 `ip6tables`。
+具体后端取决于内核、工具和权限。已在 Debian 12/13、Ubuntu 24.04、CentOS Stream 9 和 Rocky Linux 9 的隔离环境验证。iptables 防火墙路径需要 `ip6tables`。旧版 CentOS 和其他发行版先执行 `sudo ./realmctl doctor`。
 
 ## 命令
 
@@ -228,9 +248,14 @@ realmctl app audit
 realmctl ssh list
 realmctl ssh allow - < hosts.txt
 realmctl ssh check - < hosts.txt
-realmctl ssh install --manage --meter --group 内网 - < hosts.txt
+realmctl ssh install --manage --meter [--deps] --group 内网 - < hosts.txt
 realmctl peer list
+realmctl doctor [--install] [--json]
 realmctl traffic [on|off]
+realmctl traffic settings [--backend auto|nft|iptables] [--interfaces all|physical|eth0,eth1]
+realmctl traffic report --scope server --side host
+realmctl traffic quota list
+realmctl traffic help
 realmctl status
 realmctl sync
 realmctl rule list
@@ -264,7 +289,7 @@ realmctl service install
 
 `completion install` 给 bash 加上 Tab 补全。装好后执行 `source ~/.bashrc`，或重新登录。`realmctl` 和 `./realmctl` 后面按 Tab。
 
-`realm install` 下载官方 realm v2.9.6 的 musl 包到程序目录，CentOS 7 和较新的 Debian 都能跑。已经有 realm 时，在设置里填它的路径。
+`realm install` 下载官方 realm v2.9.6 的 musl 包到程序目录。已经有 realm 时，在设置里填它的路径。
 
 `serve` 在前台跑。长期运行用 `service install`。
 

@@ -69,8 +69,9 @@ func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 		Role     string   `json:"role"`
 		Group    string   `json:"group"`
 		Metering bool     `json:"metering"`
+		Deps     bool     `json:"deps"`
 	}
-	if err := readTargetBody(w, r, &in); err != nil || len(in.Hosts) < 1 || len(in.Hosts) > 64 || (in.Role != peers.Manage && in.Role != peers.Read) {
+	if err := readTargetBody(w, r, &in); err != nil || in.Deps && !in.Install || len(in.Hosts) < 1 || len(in.Hosts) > 64 || (in.Role != peers.Manage && in.Role != peers.Read) {
 		writeErr(w, 400, "请选择 1 到 64 台已授权主机并指定权限")
 		return
 	}
@@ -99,10 +100,10 @@ func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 	q.last = job
 	q.Unlock()
 	writeJSON(w, http.StatusAccepted, q.snapshot())
-	go s.runInstall(job, in.Role == peers.Manage, in.Metering, in.Group)
+	go s.runInstall(job, in.Role == peers.Manage, in.Metering, in.Deps, in.Group)
 }
 
-func (s *Server) runInstall(job *rollout, manage, metering bool, group string) {
+func (s *Server) runInstall(job *rollout, manage, metering, deps bool, group string) {
 	bundles := &install.Payloads{Dir: s.Engine.ExeDir}
 	q := &s.deployments
 	var wg sync.WaitGroup
@@ -130,7 +131,7 @@ func (s *Server) runInstall(job *rollout, manage, metering bool, group string) {
 				}
 			} else {
 				var code string
-				code, err = sshlink.Bootstrap(ctx, s.Engine.DataDir, item.Host, bundles, manage, metering, stage)
+				code, err = sshlink.Bootstrap(ctx, s.Engine.DataDir, item.Host, bundles, manage, metering, deps, stage)
 				if err == nil {
 					stage("通过 SSH 验证双向证书")
 					var v peers.ServerView

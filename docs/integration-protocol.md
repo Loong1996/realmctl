@@ -23,11 +23,26 @@
 | `POST /servers/{id}/changes/preview` | 用集合 ETag 在目标机预览变更 |
 | `POST /servers/{id}/changes` | 提交与预览内容一致的一组变更 |
 | `GET /operations/{operation_id}` | 按应用查询 24 小时内的操作结果 |
-| `GET /servers/{id}/metrics` | 主机和获准规则的速率、监听和连接采样 |
+| `GET /servers/{id}/metrics` | 整机与获准规则的流量、速率、监听、会话和配额状态 |
 | `GET /alerts` | 当前告警摘要，按节点返回优先级最高的异常 |
 | `GET /stream` | SSE 全量状态快照，按权限携带规则版本、告警与流量 |
 
 服务器、应用、规则和操作的 ID 都应作不透明字符串保存。`local` 总是当前管理端，远程节点使用完整 ID。不能用目标主机地址或展示名称替代 ID。节点的 `online` 表示管理链路可用，`realm_running` 表示观察到进程运行。`enabled` 表示规则配置，应用若要判断业务可用性还应使用本业务的健康检查。`available=false` 表示当前没有有效的流量样本。
+
+## 流量和配额
+
+`GET /servers/{id}/metrics` 与 SSE 的 `metrics` 使用相同结构。Open API v1 新增的字段均为可选项，接入旧节点时请先检查字段是否存在。接收和发送始终从被统计服务器的角度计算。
+
+| 权限条件 | 返回内容 |
+|---|---|
+| `metrics:read` | 顶层 `rx_bytes`、`tx_bytes` 为所选网卡的累计字节，`rx_bytes_per_second`、`tx_bytes_per_second` 为当前速率 |
+| 再有 `rules:read` | `rules[]` 仅包含仍获准的规则。每行顶层流量为客户端侧，`upstream` 是下一跳侧，`combined` 为双侧合计。`upstream_shared` 表示共用下一跳。`quota_paused` 和 `listen=paused` 表示因配额暂停 |
+| 规则授权覆盖全机，未限定规则 ID | `forwarding.client`、`forwarding.upstream`、`forwarding.combined` 是服务器汇总。共享下一跳只计一次 |
+| 具备上述全机读取条件及 `alerts:read` | `quotas[]` 返回服务器和现有端口配额。读取当前目标主机配额还需要 `targets:read` |
+
+配额包含 `scope`、`ref`、`side`、`direction`、`bytes`、`used`、`reset_day`、`warn_percent`、`action`、`period_start`、`next_reset`、`status` 和 `paused`。整机范围省略 `ref`。`incomplete=true` 表示本周期存在已知缺口。`available=false` 时不应将缺失速率显示为零，已有累计值仍可展示。第三方接口不下发网卡名称、原始计量错误或系统安装权限。
+
+节点告警摘要增加 `quota_warning` 和 `quota_exceeded`，分别使用 `warning` 和 `error` 级别。受限应用需要具有相应规则读取权，才能知道自己可见的规则因配额暂停。`enabled=true` 表示用户希望启用该规则，与是否被配额暂停相互独立。配额的编辑入口与[统计误差说明](traffic.md)见管理端文档。
 
 ## 写入和并发
 

@@ -406,7 +406,7 @@ export interface components {
             rules_revision?: string;
             can_create?: boolean;
             /** @enum {string} */
-            alert?: "" | "offline" | "realm" | "listener" | "firewall" | "meter";
+            alert?: "" | "offline" | "realm" | "listener" | "quota_warning" | "quota_exceeded" | "firewall" | "meter";
             metrics?: components["schemas"]["Metrics"];
         };
         Servers: {
@@ -420,9 +420,9 @@ export interface components {
         Alert: {
             server_id: components["schemas"]["ServerId"];
             /** @enum {string} */
-            kind: "offline" | "realm" | "listener" | "firewall" | "meter";
+            kind: "offline" | "realm" | "listener" | "quota_warning" | "quota_exceeded" | "firewall" | "meter";
             /** @enum {string} */
-            level: "error";
+            level: "error" | "warning";
             /** Format: date-time */
             at: string;
         };
@@ -507,6 +507,43 @@ export interface components {
             changed: number;
             items: components["schemas"]["Diff"][];
         };
+        /** @description 累计接收和发送以字节计。available 为 false 时只可能带有历史累计值。 */
+        TrafficFlow: {
+            available: boolean;
+            rx_bytes?: number;
+            tx_bytes?: number;
+            rx_bytes_per_second?: number;
+            tx_bytes_per_second?: number;
+        };
+        ForwardingTraffic: {
+            client: components["schemas"]["TrafficFlow"];
+            upstream: components["schemas"]["TrafficFlow"];
+            combined: components["schemas"]["TrafficFlow"];
+        };
+        QuotaUsage: {
+            /** @enum {string} */
+            scope: "server" | "target" | "port";
+            ref?: string;
+            /** @enum {string} */
+            side: "host" | "client" | "upstream" | "combined";
+            /** @enum {string} */
+            direction: "both" | "rx" | "tx";
+            bytes: number;
+            used: number;
+            reset_day: number;
+            warn_percent: number;
+            /** @enum {string} */
+            action: "warn" | "pause";
+            /** Format: date */
+            period_start: string;
+            /** Format: date-time */
+            next_reset: string;
+            /** @enum {string} */
+            status: "ok" | "warning" | "exceeded";
+            paused: boolean;
+            incomplete?: boolean;
+        };
+        /** @description 顶层流量为客户端侧，upstream 为下一跳侧，combined 为双侧合计。共享下一跳时单条规则不分摊共享流量。 */
         RuleMetrics: {
             rule_id: components["schemas"]["RuleId"];
             available: boolean;
@@ -515,8 +552,14 @@ export interface components {
             udp_flows?: number;
             rx_bytes_per_second?: number;
             tx_bytes_per_second?: number;
+            rx_bytes?: number;
+            tx_bytes?: number;
+            upstream?: components["schemas"]["TrafficFlow"];
+            combined?: components["schemas"]["TrafficFlow"];
+            upstream_shared?: boolean;
+            quota_paused?: boolean;
         };
-        /** @description 主机速率以 B/s 表达。规则采样需要 rules:read，且仅限已授权规则。 */
+        /** @description 顶层为整机网卡流量，速率为 B/s。规则采样需要 rules:read。仅全量规则授权可读转发汇总，配额另需 alerts:read，目标配额另需 targets:read。 */
         Metrics: {
             server_id: components["schemas"]["ServerId"];
             available: boolean;
@@ -525,6 +568,10 @@ export interface components {
             rx_bytes_per_second?: number;
             tx_bytes_per_second?: number;
             rules?: components["schemas"]["RuleMetrics"][];
+            rx_bytes?: number;
+            tx_bytes?: number;
+            forwarding?: components["schemas"]["ForwardingTraffic"];
+            quotas?: components["schemas"]["QuotaUsage"][];
         };
         /** @description applied 表示保存和同步未报告错误。unchanged 未触发同步。saved_with_errors 已保存但同步报错。结果未知时先查单并回读配置。 */
         Receipt: {

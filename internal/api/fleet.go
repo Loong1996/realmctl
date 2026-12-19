@@ -25,6 +25,7 @@ import (
 // credentials or other delegation data. Every server contributes its own
 // snapshot; no second-hop management calls are made.
 type NodeSummary struct {
+	SupportsTraffic      bool                    `json:"supports_traffic_policy,omitempty"`
 	SupportsTransactions bool                    `json:"supports_rule_transactions,omitempty"`
 	Hostname             string                  `json:"hostname"`
 	Version              string                  `json:"version"`
@@ -71,7 +72,7 @@ func (s *Server) summary(role string) NodeSummary {
 	st := s.Engine.Store.Snapshot()
 	status := s.Engine.Status()
 	host, _ := os.Hostname()
-	return NodeSummary{SupportsTransactions: true, Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
+	return NodeSummary{SupportsTraffic: true, SupportsTransactions: true, Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
 		EntryHost: st.Settings.EntryHost, RealmRunning: status.RealmRunning, RealmError: status.RealmError,
 		FirewallError: status.FirewallError, Firewall: status.FirewallBackend, Sync: status.LastSync,
 		Rules: st.Rules, Targets: st.Targets, Live: s.metrics.Snapshot()}
@@ -324,7 +325,6 @@ func (s *Server) checkRule(w http.ResponseWriter, r *http.Request) {
 // Monitor is owned by serve, not by a browser session. Local traffic is
 // sampled continuously. Polling remote peers in the background is opt-in.
 func (s *Server) Monitor(ctx context.Context) {
-	defer s.metrics.Close()
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	last := time.Time{}
@@ -332,9 +332,9 @@ func (s *Server) Monitor(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		s.Engine.SampleTraffic(ctx)
 		st := s.Engine.Store.Snapshot()
 		status := s.Engine.Status()
-		s.metrics.Sample(ctx, st, status.RealmPID)
 		if status.LastSync != "" {
 			if st.Settings.Monitor && time.Since(last) >= 30*time.Second {
 				last = time.Now()

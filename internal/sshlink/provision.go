@@ -11,12 +11,12 @@ import (
 	"realmctl/internal/install"
 )
 
-// The scripts are constants. Only the role flag is chosen locally. Do not
+// The scripts are constants. Only fixed feature switches are chosen locally. Do not
 // interpolate host names, paths, downloaded text, or input from the browser.
-const checks = `set -eu
+const preflight = `set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 test "$(uname -s)" = Linux && test -d /run/systemd/system || exit 40
-for c in systemctl sha256sum tar mktemp stat; do command -v "$c" >/dev/null || exit 40; done
+for c in systemctl mktemp stat; do command -v "$c" >/dev/null || exit 40; done
 d=/opt/realmctl
 case "$(uname -m)" in
  x86_64|amd64) arch=amd64;;
@@ -43,6 +43,32 @@ if test "$existing" = no; then
   done < "$sockets"
  done
 fi
+`
+
+const checks = preflight + `
+for c in tar sha256sum; do command -v "$c" >/dev/null || exit 40; done
+`
+
+// The bootstrap archive must be verified before its binary can be used.
+// Only run this fixed prerequisite step after the occupancy checks above.
+const archiveDeps = preflight + `
+if ! command -v tar >/dev/null || ! command -v sha256sum >/dev/null; then
+ export DEBIAN_FRONTEND=noninteractive
+ if command -v apt-get >/dev/null; then
+  apt-get update >&2 && apt-get install -y --no-install-recommends --no-upgrade --no-remove tar coreutils >&2 || exit 48
+ elif command -v dnf >/dev/null; then
+  dnf -y --setopt=install_weak_deps=False install tar coreutils >&2 || exit 48
+ elif command -v yum >/dev/null; then
+  yum -y install tar coreutils >&2 || exit 48
+ else exit 48
+ fi
+fi
+`
+
+const runtimeDeps = checks + `
+test "$existing" = yes || exit 41
+cd "$d"
+./realmctl doctor --install >/dev/null || exit 48
 `
 
 const place = checks + `
@@ -103,7 +129,13 @@ func Inspect(ctx context.Context, dir, target string) (Inspection, error) {
 
 // Bootstrap returns an invitation to the caller in memory only. Repeating a
 // failed job resumes an already placed installation without replacing data.
-func Bootstrap(ctx context.Context, dir, target string, bundles *install.Payloads, manage, metering bool, stage func(string)) (string, error) {
+func Bootstrap(ctx context.Context, dir, target string, bundles *install.Payloads, manage, metering, deps bool, stage func(string)) (string, error) {
+	if deps {
+		stage("检查目标机和解包依赖")
+		if _, err := run(ctx, dir, target, privileged(archiveDeps), nil); err != nil {
+			return "", err
+		}
+	}
 	stage("检查主机和权限")
 	info, err := Inspect(ctx, dir, target)
 	if err != nil {
@@ -117,6 +149,12 @@ func Bootstrap(ctx context.Context, dir, target string, bundles *install.Payload
 		}
 		stage("传送并校验程序")
 		if _, err = run(ctx, dir, target, privileged(place), bytes.NewReader(payload)); err != nil {
+			return "", err
+		}
+	}
+	if deps {
+		stage("检测并安装缺少的系统工具")
+		if _, err := run(ctx, dir, target, privileged(runtimeDeps), nil); err != nil {
 			return "", err
 		}
 	}

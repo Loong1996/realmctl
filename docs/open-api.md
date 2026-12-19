@@ -102,8 +102,8 @@ node sdk/typescript/example.ts ./dashboard.key
 | `targets:read` | 查看监听地址和下一跳 | 读取规则 |
 | `rules:toggle` | 单条或批量启停 | 读取规则 |
 | `rules:write` | 新增、替换、删除和批量编辑 | 读取规则、目标和启停 |
-| `metrics:read` | 查看主机速率。另有规则读取权时包含获准的端口采样 | 节点状态 |
-| `alerts:read` | 获取当前告警摘要 | 节点状态 |
+| `metrics:read` | 读取整机收发量和速率。另有规则读取权时包含获准的双侧计量和暂停状态 | 节点状态 |
+| `alerts:read` | 读取告警摘要。满足[完整规则授权](integration-protocol.md#流量和配额)时可结合计量权限读取配额 | 节点状态 |
 | `events:read` | 订阅实时快照或配置事件通知 | 节点状态 |
 
 系统按节点分别核验应用授权、用户权限和被控端授予 A 的权限。`can_create`、`can_toggle`、`can_edit` 可用于控制按钮。最终判断发生在写入时。

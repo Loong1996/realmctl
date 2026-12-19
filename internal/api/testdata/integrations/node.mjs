@@ -180,6 +180,14 @@ async function call(req) {
         req.role ? "PUT" : "DELETE",
       );
       return true;
+    case "quota": {
+      const path = "/peers/servers/" + req.id + "/traffic";
+      const { metering, policy, revision } = await api(path);
+      policy.quotas = [{ scope: "server", side: "host", direction: "both", bytes: 1073741824,
+        reset_day: 15, warn_percent: 80, action: "warn" }];
+      const saved = await api(path, { metering, policy, revision }, "PUT");
+      return saved.live.quotas?.[0]?.reset_day;
+    }
     case "other-writer": {
       const base = "/peers/servers/" + req.id;
       const cfg = await api(base + "/snapshot");

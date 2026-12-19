@@ -24,6 +24,14 @@ func allowedOperation(method, path string) bool {
 		return false
 	}
 	parts := strings.Split(strings.TrimPrefix(path, "/api/"), "/")
+	if len(parts) == 4 && parts[0] == "usage" && method == http.MethodGet {
+		for _, part := range parts[1:] {
+			if part == "" || part == "." || part == ".." || strings.ContainsAny(part, `\%?#`) {
+				return false
+			}
+		}
+		return true
+	}
 	if len(parts) == 2 {
 		if parts[1] == "" || parts[1] == "." || parts[1] == ".." || strings.ContainsAny(parts[1], "\\%?#") {
 			return false
@@ -41,7 +49,7 @@ func allowedOperation(method, path string) bool {
 	switch method {
 	case http.MethodGet:
 		switch parts[0] {
-		case "overview", "rules", "allows", "settings", "events", "preview", "history", "config", "snapshot", "metrics":
+		case "overview", "rules", "allows", "settings", "events", "preview", "history", "config", "snapshot", "metrics", "traffic":
 			return true
 		}
 	case http.MethodPost:
@@ -50,7 +58,7 @@ func allowedOperation(method, path string) bool {
 			return true
 		}
 	case http.MethodPut:
-		return parts[0] == "settings"
+		return parts[0] == "settings" || parts[0] == "traffic"
 	}
 	return false
 }

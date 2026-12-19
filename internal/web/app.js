@@ -162,6 +162,7 @@ function health(ov) {
   if (!ov.last_sync) return ["neutral", "等待同步"];
   if (ov.realm_error || ov.firewall_error) return ["bad", "同步异常"];
   if (ov.realm_bin_ok === false) return ["bad", "缺少 realm"];
+  if (ov.quota_paused && ov.quota_paused === ov.rule_enabled) return ["neutral", "配额暂停"];
   if (ov.realm_running) return ["good", "运行中"];
   if (!ov.rule_enabled) return ["neutral", "空闲"];
   return ["bad", "未运行"];
@@ -461,6 +462,11 @@ function acceptFrame(frame) {
     return;
   }
   ctx.ov.live = item.live;
+  const paused = Object.values(item.live?.rules || {}).filter(r => r.paused).length;
+  if (paused !== (ctx.ov.quota_paused || 0) && !ctx.dirty?.() && !document.querySelector("dialog[open]")) {
+    refresh(ctx);
+    return;
+  }
   if (ctx.page === "/rules" && item.revision === ctx.ov.config_revision) {
     const rules = new Map(ctx.data.rules.map(r => [r.id, r]));
     ctx.main.querySelectorAll("[data-rule-health]").forEach(el => {

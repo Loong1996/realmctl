@@ -14,30 +14,6 @@ import (
 	"realmctl/internal/model"
 )
 
-func deviceData(raw []byte) (Bytes, bool) {
-	var b Bytes
-	ok := false
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	for scanner.Scan() {
-		name, fields, found := strings.Cut(scanner.Text(), ":")
-		if !found || strings.TrimSpace(name) == "lo" {
-			continue
-		}
-		vals := strings.Fields(fields)
-		if len(vals) < 16 {
-			continue
-		}
-		rx, e1 := strconv.ParseUint(vals[0], 10, 64)
-		tx, e2 := strconv.ParseUint(vals[8], 10, 64)
-		if e1 == nil && e2 == nil {
-			b.RX += rx
-			b.TX += tx
-			ok = true
-		}
-	}
-	return b, ok && scanner.Err() == nil
-}
-
 type sockets struct {
 	TCP, UDP    bool
 	Established int

@@ -44,7 +44,7 @@ function preview(ctx) {
       });
       pre.textContent = data.toml;
       options.replaceChildren(tabs, copy);
-      body.replaceChildren(options, pre, h("p", { class: "hint" }, "根据已保存的规则生成。实际应用结果请查看同步状态。"));
+      body.replaceChildren(options, pre, h("p", { class: "hint" }, "按已保存的规则和当前配额暂停状态生成。实际应用结果请查看同步状态。"));
     } catch (e) {
       body.replaceChildren(empty("warning", "无法读取配置", e.message, button("重试", "reload", read, "secondary")));
     }
@@ -106,7 +106,7 @@ function paths(ctx) {
     h("div", { class: "path-row list-heading", "aria-hidden": "true" },
       h("span", {}, "名称"), h("span", {}, hasAccess ? "访问 / 监听" : ov.remote ? "被控端监听" : "本机监听"), h("span"), h("span", {}, "下一跳"), h("span", {}, "协议")),
     entries.map(p => h("div", { class: "path-row" },
-      h("strong", { class: "name" }, p.name), sourceCell(ctx, p, p.target), icon("arrow", 17),
+      h("strong", { class: "name" }, p.name, ov.live?.rules?.[p.id]?.paused && h("small", { class: "cap-label" }, "配额暂停")), sourceCell(ctx, p, p.target), icon("arrow", 17),
       endpoint(p.remote, "下一跳"), protocols(p), !ctx.readOnly && p.id && iconButton("编辑 " + p.name, "edit", e => edit(p, e.currentTarget)))));
 }
 
@@ -133,6 +133,8 @@ export function overviewView(ctx) {
   const firstRun = !ov.rule_count && !ov.rule_enabled;
   return h("div", { class: "overview" },
     h("section", { class: "group summary" }, diagram(ov), statusLine(ctx)),
+    !!ov.quota_paused && h("div", { class: "notice" }, icon("traffic", 17), h("span", {}, ov.quota_paused + " 条转发因配额暂停，周期重置后自动恢复。"),
+      button("查看配额", null, () => ctx.go("/traffic"), "link")),
     firstRun ? setup(ctx) : h("section", {}, pathHeading(ov), paths(ctx)),
     (!firstRun || data.events?.length > 0 || data.error) && h("section", {}, heading("最近事件", "查看全部", "/log"),
       data.events?.length ? events(data.events.slice(0, 3)) : h("p", { class: "no-events" }, data.error || "暂无事件记录")));

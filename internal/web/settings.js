@@ -1,3 +1,4 @@
+import { openDoctor } from "./doctor.js";
 import { showApps } from "./integrations.js";
 import { preference } from "./api.js";
 import { showTeam, openDeploy } from "./administration.js";
@@ -80,8 +81,9 @@ export function settingsView(ctx) {
       row("程序路径", text("realm_bin", "使用程序目录里的 realm"), "留空时使用与 realmctl 同目录的程序。"),
       row("日志级别", level), row("TCP 超时（秒）", seconds("tcp_timeout", 1)), row("UDP 超时（秒）", seconds("udp_timeout", 1))),
     cfg.metering !== undefined && section("traffic", "流量与告警",
-      row("端口流量计量", toggle("metering"), "用 Linux nftables 记录每条规则的客户端侧流量。仅计数，不改变放行策略。"),
-      row("后台离线监测", toggle("monitor"), "面板关闭后，每 30 秒检查一次已连接的服务器。")),
+      row("端口流量计量", toggle("metering"), "使用 nftables 或 iptables 记录客户端侧与下一跳侧流量。"),
+      row("后台离线监测", toggle("monitor"), "面板关闭后，每 30 秒检查一次已连接的服务器。"),
+      h("div", { class: "setting" }, "统计与限制", button("网卡与流量配额", "traffic", () => ctx.go("/traffic"), "link"))),
     section("monitor", "面板",
       cfg.panel_https !== undefined && row("HTTPS", toggle("panel_https"), "下次启动面板时生效。默认使用独立自签名证书，也可用 --cert 和 --key 指定证书。"),
       row("监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。只允许本机访问可填 127.0.0.1:8686。")),
@@ -148,6 +150,7 @@ export function settingsView(ctx) {
       ctx.admin && button("账号管理", "team", () => showTeam(ctx), "secondary")),
     !ctx.user.legacy && h("div", { class: "tool-line settings-extra" },
       ov.supports_policy && button("历史与备份", "history", () => openHistory(ctx), "secondary"),
+      !ctx.server && ctx.owner && button("系统自检", "shield", openDoctor, "secondary"),
       ctx.owner && button("SSH 批量安装", "terminal", () => openDeploy(ctx), "secondary"),
       h("small", { class: "hint" }, ctx.user.name + " · " + roles[ctx.user.role])),
     h("div", { class: "about" }, h("div", {},

@@ -21,17 +21,21 @@ type Status struct {
 }
 
 var (
-	detectOnce sync.Once
-	detected   string
+	detectMu sync.Mutex
+	detected string
 )
 
 // Detect picks nft when the kernel accepts it, else iptables. The probe runs
-// once per process: nft can be installed on kernels (old, OpenVZ) without nf_tables.
+// again if tools were missing, including after a dependency installation.
 func Detect() string {
 	if runtime.GOOS != "linux" {
 		return ""
 	}
-	detectOnce.Do(func() { detected = detect() })
+	detectMu.Lock()
+	defer detectMu.Unlock()
+	if detected == "" {
+		detected = detect()
+	}
 	return detected
 }
 

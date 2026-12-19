@@ -1,3 +1,4 @@
+import { editQuota, meterSettings, quotaRow, directionNames, sides } from "./quota.js";
 import { icon } from "./icons.js";
 import { h, button, segment, empty } from "./ui.js";
 import { call, bytes, connectionCount, pick, field, hint, badge, healthState } from "./shared.js";
@@ -12,6 +13,14 @@ const flowLegend = (label, key, value, speed) => h("span", { class: "flow-value 
 function plot(points, speed) {
   if (!points.length) return empty("traffic", "暂无这段时间的数据", "采集到流量后，趋势会显示在这里。");
   const chart = svg("svg", { viewBox: "0 0 720 190", preserveAspectRatio: "none", "aria-hidden": "true" });
+  const defs = svg("defs");
+  for (const key of ["rx", "tx"]) {
+    const paint = svg("linearGradient", { id: "tint-" + key, x1: 0, x2: 0, y1: 0, y2: 1, class: key });
+    paint.append(svg("stop", { offset: "0%", "stop-color": "currentColor", "stop-opacity": ".26" }),
+      svg("stop", { offset: "100%", "stop-color": "currentColor", "stop-opacity": ".025" }));
+    defs.append(paint);
+  }
+  chart.append(defs);
   const max = Math.max(1, ...points.flatMap(p => [p.rx, p.tx])) * 1.14;
   const height = value => 178 - value / max * 166;
   const x = i => points.length === 1 ? 360 : 5 + i / (points.length - 1) * 710;
@@ -25,7 +34,7 @@ function plot(points, speed) {
       const y = height(points[0][key]);
       chart.append(svg("rect", { x: key === "rx" ? 332 : 363, y, width: 25, height: Math.max(1, 178 - y), rx: 5, class: "point " + key }));
     } else {
-      chart.append(svg("polygon", { points: "5,178 " + pointsText + " 715,178", class: "area " + key }),
+      chart.append(svg("polygon", { points: "5,178 " + pointsText + " 715,178", fill: "url(#tint-" + key + ")", class: "traffic-area " + key }),
         svg("polyline", { points: pointsText, class: "trend " + key, "vector-effect": "non-scaling-stroke" }));
     }
   }
@@ -54,64 +63,158 @@ function plot(points, speed) {
 }
 
 export function trafficView(ctx) {
-  const scope = pick("统计服务器", []), rule = pick("统计范围", []);
+  const server = pick("统计服务器", []), scope = pick("统计范围", []), side = pick("计量口径", []);
+  const head = h("div", { class: "meter-pickers" }, field("服务器", server), field("统计范围", scope), field("计量口径", side));
   const history = h("section", { class: "group history-chart" });
-  const chart = h("div"), totals = h("div", { class: "rate-totals" }), notice = h("div");
-  const table = h("section", { class: "group usage-table" });
-  let node, mode = "live", data, generation = 0, samples = [], lastRead = 0;
+  const chart = h("div"), totals = h("div", { class: "rate-totals" }), notice = h("div"), meta = hint();
+  const gapSummary = h("summary"), dates = hint();
+  const gaps = h("details", { class: "traffic-gaps", hidden: true }, gapSummary, dates);
+  const caps = h("section", { class: "group quota-list" });
+  const dashboard = h("div", { class: "meter-layout" }, history, caps);
+  const rows = h("div"), table = h("section", { class: "group usage-table" });
+  const notes = h("p", { class: "footnote" });
+  let node, mode = "live", grouped = false, data, generation = 0, samples = [], lastRead = 0, error = "";
+  let chosenServer = ctx.server || "", chosenScope = "server", signature = "";
   const range = segment("时间范围", [["live", "实时"], ["days", "按日"], ["months", "按月"]], mode, id => {
     mode = id;
-    render();
+    render(true);
     if (mode !== "live") read();
   });
-  history.append(h("div", { class: "chart-head" }, h("h2", {}, "流量趋势"), range), totals, chart);
+  const grouping = segment("汇总方式", [["rules", "按端口"], ["targets", "按目标"]], "rules", id => {
+    grouped = id === "targets";
+    renderRows();
+  });
+  const rowTitle = h("h2", {}, "转发明细");
+  table.append(h("div", { class: "usage-heading" }, rowTitle, grouping), rows);
+  history.append(h("div", { class: "chart-head" }, h("h2", {}, "流量趋势"), range), totals, chart, meta, gaps);
+
+  const localAdmin = () => ctx.admin && node?.id === "local";
+  const advanced = () => !!node?.supports_traffic_policy;
+  const editable = () => advanced() && ["admin", "manage"].includes(ctx.user.role) && (node.id === "local" || node.role === "manage");
+  const rules = () => node?.rules || [];
+  const targets = () => [...new Set(rules().map(r => r.remote_host))];
+  const label = host => node.targets?.[host]?.name ? node.targets[host].name + " · " + host : host;
+  function selected() {
+    if (scope.value.startsWith("target/")) return { scope: "target", ref: scope.value.slice(7) };
+    if (scope.value.startsWith("rule/")) return { scope: "rule", ref: scope.value.slice(5) };
+    return { scope: "server", ref: "all" };
+  }
+  function onSaved(id, saved) {
+    if (!node || node.id !== id || ctx.signal.aborted) return;
+    node.live = saved.live;
+    reset();
+  }
+  function openQuota(current) {
+    if (!node?.online || !editable()) return;
+    const defaults = { ...selected(), side: side.value };
+    if (defaults.scope === "server") defaults.ref = "";
+    if (defaults.scope === "rule") {
+      defaults.scope = "port";
+      defaults.ref = String(rules().find(r => r.id === defaults.ref)?.listen_port || "");
+    }
+    editQuota(node, current, defaults, localAdmin(), onSaved);
+  }
+  ctx.meterSettings = () => {
+    if (node?.online && localAdmin()) meterSettings(node, ctx.owner, onSaved);
+  };
+  ctx.addQuota = () => openQuota(null);
+
+  function setSides(keep) {
+    const isServer = selected().scope === "server";
+    const prior = keep ? side.value : "";
+    const options = advanced() ? sides(isServer) : sides(isServer).filter(([v]) => v === (isServer ? "host" : "client"));
+    side.replaceChildren(...options.map(([value, name]) => h("option", { value, selected: value === prior }, name)));
+    side.disabled = options.length <= 1;
+  }
+  function setScope(value) {
+    scope.value = value;
+    chosenScope = scope.value;
+    setSides(true);
+    reset();
+  }
   function display() {
-    const servers = ctx.data.servers.filter(n => n.online);
-    const id = scope.value || ctx.server || "local";
-    const next = servers.find(n => n.id === id) || servers[0];
-    if (document.activeElement !== scope) scope.replaceChildren(...servers.map(n =>
-      h("option", { value: n.id, selected: next?.id === n.id }, n.name)));
+    const servers = ctx.data.servers;
+    if (!chosenServer) chosenServer = servers.find(n => n.online)?.id || servers[0]?.id;
     const previous = node;
-    node = next;
-    if (!node) {
-      table.hidden = history.hidden = true;
-      notice.replaceChildren(empty("server", "没有在线服务器", "重新连接后会自动更新。"));
+    node = servers.find(n => n.id === chosenServer);
+    const change = !previous?.online || previous.id !== node?.id;
+    const next = JSON.stringify(servers.map(n => [n.id, n.name, n.online]));
+    if (next !== signature && document.activeElement !== server) {
+      signature = next;
+      server.replaceChildren(...servers.map(n => h("option", { value: n.id, selected: n.id === chosenServer }, n.name + (n.online ? "" : " · 离线"))));
+      if (!node) server.selectedIndex = -1;
+    }
+    ctx.meterButton.hidden = !node?.online || !advanced() || !localAdmin();
+    ctx.quotaButton.hidden = !node?.online || !editable();
+    dashboard.hidden = table.hidden = notes.hidden = !node?.online;
+    scope.disabled = !node?.online;
+    if (!node?.online) {
+      generation++;
+      side.disabled = true;
+      notice.replaceChildren(empty("server", "所选服务器不可用", "请检查连接或切换服务器。"));
       return;
     }
-    table.hidden = history.hidden = false;
-    const changed = previous?.id !== node.id;
-    if (changed || previous?.revision !== node.revision) {
-      const before = changed ? "" : rule.value;
-      rule.replaceChildren(h("option", { value: "" }, "整机 · 非回环网卡"),
-        ...node.rules.map(r => h("option", { value: r.id, selected: r.id === before }, r.name + " · " + r.listen_port)));
+    if (change || previous.revision !== node.revision || !!previous.supports_traffic_policy !== advanced()) {
+      if (change && previous?.id !== node.id) chosenScope = "server";
+      const options = [h("option", { value: "server" }, "整台服务器")];
+      if (advanced() && targets().length) options.push(h("optgroup", { label: "目标主机" }, targets().map(host =>
+        h("option", { value: "target/" + host }, label(host)))));
+      if (rules().length) options.push(h("optgroup", { label: "监听端口" }, rules().map(r =>
+        h("option", { value: "rule/" + r.id }, r.name + " · " + r.listen_port))));
+      scope.replaceChildren(...options);
+      scope.value = [...scope.options].some(o => o.value === chosenScope) ? chosenScope : "server";
+      setSides(!change);
       reset();
+    } else {
+      render();
+      if (Date.now() - lastRead > 30000) read();
     }
-    render();
-    if (Date.now() - lastRead > 30000 && mode !== "live") read();
   }
   function reset() {
-    samples = []; data = null;
+    samples = [];
+    data = null;
+    error = "";
+    gaps.open = false;
+    render(true);
     read();
   }
   async function read() {
-    if (!node) return;
+    if (!node?.online) return;
     const current = ++generation;
+    const sel = selected(), ref = encodeURIComponent(sel.ref);
+    const url = advanced() ? "/api/usage/" + sel.scope + "/" + ref + "/" + side.value :
+      "/api/metrics" + (sel.scope === "rule" ? "/" + ref : "");
     lastRead = Date.now();
     try {
-      const result = await call(node.id, "/api/metrics" + (rule.value ? "/" + encodeURIComponent(rule.value) : ""), "GET", undefined, undefined, ctx.signal);
+      const result = await call(node.id, url, "GET", undefined, undefined, ctx.signal);
       if (ctx.signal.aborted || generation !== current) return;
       data = result;
+      error = "";
       render();
-    } catch (e) { if (current === generation && !ctx.signal.aborted) chart.replaceChildren(hint(e.message)); }
+    } catch (e) {
+      if (current === generation && !ctx.signal.aborted) {
+        error = e.message;
+        render();
+      }
+    }
   }
-  function render() {
-    if (!node) return;
-    const stats = node.live || {};
-    const flow = rule.value ? stats.rules?.[rule.value] : stats.host;
+  function render(force = false) {
+    if (!node?.online) return;
+    const stats = node.live || {}, current = selected(), leg = side.value;
+    const rule = current.scope === "rule" && stats.rules?.[current.ref];
+    const group = current.scope === "target" ? stats.targets?.[current.ref] : stats.sides;
+    const flow = leg === "host" ? stats.host : rule ? leg === "client" ? rule : rule[leg] :
+      current.scope === "rule" ? null : group?.[leg];
     notice.replaceChildren();
-    if (stats.problem || !stats.enabled) notice.append(h("div", { class: "notice" }, icon("info", 16),
-      h("span", {}, stats.problem || "整机流量独立采集。可在服务器本机的「设置」开启端口流量计量。"),
-      ctx.admin && node.id === "local" && button("打开设置", null, () => ctx.go("/settings", "local"), "link")));
+    let problem = stats.problem;
+    if (!advanced()) problem ||= "当前服务器使用旧版统计，升级该机后可按目标汇总和设置配额。";
+    if (!stats.enabled && (leg !== "host" || rules().length)) problem ||= localAdmin()
+      ? "端口计量已关闭。打开计量设置后可按目标和端口查看用量。"
+      : "端口计量已关闭。请由该服务器的本机管理员开启。";
+    if (leg !== "host" && leg !== "client" && rule?.upstream_shared) problem = "多条规则共用该下一跳，无法可靠分摊流量。请查看目标主机汇总。";
+    if (rule?.paused) problem = "该端口已因配额暂停，历史记录仍可查看。";
+    if (problem || error) notice.append(h("div", { class: "notice" }, icon("info", 16), h("span", {}, error || problem),
+      !ctx.meterButton.hidden && button("计量设置", null, ctx.meterSettings, "link")));
     const sample = stats.at;
     if (sample && flow?.available && samples.at(-1)?.at !== sample) {
       samples.push({ at: sample, date: new Date(sample).toLocaleTimeString("zh-CN", { hour12: false }), rx: flow.rx_speed, tx: flow.tx_speed });
@@ -119,28 +222,69 @@ export function trafficView(ctx) {
     }
     const today = data?.days?.at(-1), month = data?.months?.at(-1);
     const sum = point => point && point.rx + point.tx;
-    const values = [
-      ["当前接收", bytes(flow?.available ? flow.rx_speed : null, true)],
-      ["当前发送", bytes(flow?.available ? flow.tx_speed : null, true)],
-      [today?.date || "最近一天", bytes(sum(today))], [month?.date || "最近一月", bytes(sum(month))],
-    ];
-    totals.replaceChildren(...values.map(([k, v]) => h("div", {}, hint(k), h("strong", {}, v))));
-    if (!chart.contains(document.activeElement) && !chart.querySelector(".trend-plot:hover")) chart.replaceChildren(plot(mode === "live" ? samples : data?.[mode] || [], mode === "live"));
-    table.replaceChildren(h("div", { class: "usage-row usage-label" }, "转发规则", h("span", {}, "并发 / 会话"), h("span", {}, "累计接收"), h("span", {}, "累计发送")),
-      ...node.rules.map(r => {
-        const stat = stats.rules?.[r.id] || {};
-        return h("button", { class: "usage-row", type: "button", "aria-pressed": String(rule.value === r.id),
-          onclick: () => { rule.value = r.id; reset(); render(); history.scrollIntoView({ block: "nearest" }); } },
-          h("span", {}, h("strong", {}, r.name + " · " + r.listen_port), badge(healthState(node, r))),
-          h("span", {}, connectionCount(stat)), h("span", {}, bytes(stat.available || stat.total?.rx ? stat.total?.rx : null)),
-          h("span", {}, bytes(stat.available || stat.total?.tx ? stat.total?.tx : null)));
-      }));
-    if (!node.rules.length) table.append(empty("rules", "还没有转发规则", "添加后会在这里显示端口统计。"));
+    const [rx, tx] = directionNames(leg);
+    const values = [[rx, bytes(flow?.available ? flow.rx_speed : null, true)], [tx, bytes(flow?.available ? flow.tx_speed : null, true)],
+      [today?.date || "最近一天", bytes(sum(today))], [month?.date || "最近一月", bytes(sum(month))]];
+    totals.replaceChildren(...values.map(([k, v], i) => h("div", {}, hint(i < 2 && icon(i ? "up" : "download", 13), k), h("strong", {}, v))));
+    if (force || !chart.contains(document.activeElement) && !chart.querySelector(".trend-plot:hover")) {
+      chart.replaceChildren(plot(mode === "live" ? samples : data?.[mode] || [], mode === "live"));
+    }
+    const ifaces = stats.interfaces?.filter(i => i.selected).map(i => i.name) || [];
+    const source = leg === "host" ? (ifaces.length ? ifaces.join("、") : "整机网卡") : stats.backend === "nft" ? "nftables" : stats.backend;
+    meta.textContent = [source, mode === "live" ? "最近 60 次采样" : mode === "days" ? "最近 93 个记录日" : "最近 24 个记录月",
+      flow?.available ? "" : "实时计量不可用"].filter(Boolean).join(" · ");
+    gaps.hidden = !data?.incomplete_days?.length;
+    if (!gaps.hidden) {
+      gapSummary.textContent = data.incomplete_days.length + " 个日期计量不完整";
+      dates.textContent = data.incomplete_days.join("、");
+    }
+    notes.textContent = "接收与发送均以服务器为准。" + ({
+      host: "整机流量包含其他服务。下方转发明细按客户端侧统计。",
+      client: "客户端上传对应本机接收，下载对应本机发送。",
+      upstream: "下一跳侧按目标地址和端口统计，可能含其他进程访问。共享或无法解析时，单条规则显示 —。",
+      combined: "双侧合计会计算同一次中转的两段流量，下一跳共用时请查看汇总。",
+    })[leg] + " 可拖动图表或使用方向键查看数值。";
+    const quotas = stats.quotas || [];
+    if (!caps.contains(document.activeElement) || force) {
+      const change = editable() ? openQuota : null;
+      caps.replaceChildren(h("div", { class: "quota-heading" }, h("h2", {}, "流量配额"),
+        h("span", { class: "hint" }, quotas.length ? quotas.length + " 项" : "按月重置")),
+        quotas.length ? h("div", { class: "quota-rows", tabindex: change ? null : 0 }, quotas.map(q => quotaRow(node, q, change))) :
+          h("div", { class: "cap-empty" }, icon("traffic", 25), h("strong", {}, "尚未设置配额"),
+            hint(advanced() ? "可按整机、目标主机或端口预警，达到上限时可自动暂停。" : "请先升级所选服务器。"),
+            change && button("为当前范围设置", "plus", ctx.addQuota, "secondary")));
+    }
+    grouping.hidden = !advanced();
+    renderRows(force);
   }
-  scope.onchange = display;
-  rule.onchange = () => { reset(); render(); };
+  function renderRows(force = false) {
+    if (!node?.online || !force && rows.contains(document.activeElement)) return;
+    const byTarget = grouped && advanced(), stats = node.live || {};
+    const leg = side.value === "host" ? "client" : side.value;
+    rowTitle.textContent = "转发明细";
+    const counts = new Map();
+    if (byTarget) for (const r of rules()) counts.set(r.remote_host, (counts.get(r.remote_host) || 0) + 1);
+    const choices = byTarget ? [...counts.keys()] : rules();
+    rows.replaceChildren(h("div", { class: "usage-row usage-label" }, byTarget ? "目标主机" : "转发规则",
+      h("span", {}, byTarget ? "关联端口" : "并发 / 会话"), h("span", {}, "累计接收"), h("span", {}, "累计发送")),
+      ...choices.map(r => {
+        const key = byTarget ? "target/" + r : "rule/" + r.id;
+        const stat = byTarget ? stats.targets?.[r] : stats.rules?.[r.id];
+        const flow = !byTarget && leg === "client" ? stat : stat?.[leg];
+        const unavailable = leg !== "client" && stat?.upstream_shared;
+        const value = k => unavailable ? "共享" : bytes(flow?.available || flow?.total?.[k] ? flow.total[k] : null);
+        const title = byTarget ? node.targets?.[r]?.name || r : r.name + " · " + r.listen_port;
+        return h("button", { class: "usage-row", type: "button", "aria-pressed": String(scope.value === key),
+          onclick: () => { setScope(key); history.scrollIntoView({ block: "nearest" }); } },
+          h("span", {}, h("strong", {}, title), byTarget ? h("small", { class: "hint" }, title === r ? "" : r) : badge(healthState(node, r))),
+          h("span", {}, byTarget ? counts.get(r) + " 个端口" : connectionCount(stat || {})), h("span", {}, value("rx")), h("span", {}, value("tx")));
+      }));
+    if (!choices.length) rows.append(empty("rules", "还没有转发规则", "添加后会在这里显示端口统计。"));
+  }
+  server.onchange = () => { chosenServer = server.value; display(); };
+  scope.onchange = () => setScope(scope.value);
+  side.onchange = reset;
   ctx.accept = display;
   display();
-  return h("div", { class: "traffic-content" }, h("div", { class: "stat-pickers" }, field("服务器", scope), field("统计范围", rule)), notice, history, table,
-    h("p", { class: "footnote" }, "折线按实际采样绘制，拖动或使用方向键查看。整机汇总非回环网卡，规则统计客户端一侧。TCP 为已建立连接，UDP 为内核跟踪的会话。缺少数据时显示 —。"));
+  return h("div", { class: "traffic-content" }, head, notice, dashboard, table, notes);
 }

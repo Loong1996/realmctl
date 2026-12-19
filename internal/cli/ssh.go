@@ -20,11 +20,15 @@ func (a *app) ssh(args []string) error {
 	}
 	fs := flag.NewFlagSet("ssh", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	deps := fs.Bool("deps", false, "在目标机安装缺少的系统依赖")
 	metering := fs.Bool("meter", false, "开启目标端口计量")
 	group := fs.String("group", "", "为接入的主机分组")
 	manage := fs.Bool("manage", false, "安装后管理规则")
 	if err := fs.Parse(args[1:]); err != nil {
-		return errors.New("用法：realmctl ssh list|allow|remove|check|install [--manage] 主机…")
+		return errors.New("用法：realmctl ssh list|allow|remove|check|install [--manage] [--meter] [--deps] 主机…")
+	}
+	if *deps && args[0] != "install" {
+		return errors.New("--deps 仅可用于 ssh install")
 	}
 	hosts := fs.Args()
 	if len(hosts) == 1 && hosts[0] == "-" {
@@ -74,7 +78,7 @@ func (a *app) ssh(args []string) error {
 				Server string `json:"server,omitempty"`
 			} `json:"items"`
 		}
-		payload := map[string]any{"hosts": hosts, "role": role, "group": *group, "metering": *metering, "install": args[0] == "install"}
+		payload := map[string]any{"hosts": hosts, "role": role, "group": *group, "deps": *deps, "metering": *metering, "install": args[0] == "install"}
 		if err := a.call(http.MethodPost, "/api/ssh/jobs", payload, &job); err != nil {
 			return err
 		}
@@ -107,6 +111,6 @@ func (a *app) ssh(args []string) error {
 			}
 		}
 	default:
-		return errors.New("用法：realmctl ssh list|allow|remove|check|install [--manage] 主机…")
+		return errors.New("用法：realmctl ssh list|allow|remove|check|install [--manage] [--meter] [--deps] 主机…")
 	}
 }

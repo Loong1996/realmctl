@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"realmctl/internal/firewall"
+	"realmctl/internal/meter"
 	"realmctl/internal/model"
 	"realmctl/internal/paths"
 	"realmctl/internal/render"
@@ -70,12 +72,39 @@ func (e *Engine) Sync(ctx context.Context) Result {
 		return nil
 	})
 
+	return e.applyCurrentLocked(ctx)
+}
+
+// A quota transition reuses the last resolved source allowlist. Waiting for
+// a full DNS refresh here can leave an over-limit listener running for minutes.
+func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 	st := e.Store.Snapshot()
+	var next map[string]bool
+	if e.Traffic != nil {
+		view := e.Traffic.Prepare(ctx, st, e.status.RealmPID)
+		next = pausedRules(view)
+		st = meter.Effective(st, view)
+	}
+	if ctx.Err() != nil {
+		return Result{}
+	}
 	tomlText := render.Toml(st, filepath.Join(e.DataDir, "realm.log"))
 	tomlPath := filepath.Join(e.DataDir, "realm.toml")
 	bin := paths.ResolveRealm(e.ExeDir, st.Settings.RealmBin)
 	_, binErr := os.Stat(bin)
 	desiredSig := shortHash(bin + "\n" + tomlText)
+	// A running old plan is normally kept if the replacement cannot be
+	// written or filtered. It cannot be kept when it includes a newly
+	// suspended listener. The next sample retries any failed transition.
+	if e.memo.realmSig != "" && e.memo.realmSig != desiredSig {
+		for id := range next {
+			if !e.suspended[id] {
+				e.reconcile(supervise.RunSpec{})
+				e.memo.realmSig = ""
+				break
+			}
+		}
+	}
 	prev, _ := os.ReadFile(tomlPath)
 	tomlChanged := string(prev) != tomlText
 	var writeErr error
@@ -173,6 +202,13 @@ func (e *Engine) Sync(ctx context.Context) Result {
 	}
 	e.memo.fwErr = fw.Error
 
+	if run.Error == "" && firewallReady(fw) && ctx.Err() == nil {
+		e.suspended = next
+		e.retryTraffic = false
+	} else if !maps.Equal(next, e.suspended) {
+		// Keep retrying even if the cap is removed before the next tick.
+		e.retryTraffic = true
+	}
 	e.status = Status{
 		RealmRunning:    run.Running,
 		RealmPID:        run.PID,
@@ -186,13 +222,12 @@ func (e *Engine) Sync(ctx context.Context) Result {
 		RealmError:      run.Error,
 		DataDir:         e.DataDir,
 	}
-	snap := e.Store.Snapshot()
 	return Result{
 		RealmRestarted:  restarted,
 		FirewallApplied: fw.Applied,
 		FirewallError:   fw.Error,
 		RealmError:      run.Error,
-		Warnings:        Warnings(snap, e.status),
+		Warnings:        Warnings(st, e.status),
 	}
 }
 

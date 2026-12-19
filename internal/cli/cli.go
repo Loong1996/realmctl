@@ -79,23 +79,10 @@ func (a *app) run(args []string) error {
 		return a.peer(args[1:])
 	case "ssh":
 		return a.ssh(args[1:])
+	case "doctor":
+		return a.doctor(args[1:])
 	case "traffic":
-		if len(args) == 2 && (args[1] == "on" || args[1] == "off") {
-			enabled := args[1] == "on"
-			if err := a.saveSettings(ops.SettingsIn{Metering: &enabled}); err != nil {
-				return err
-			}
-			fmt.Println("端口流量计量已设置为", args[1])
-			return nil
-		}
-		if len(args) != 1 {
-			return errors.New("用法：realmctl traffic [on|off]")
-		}
-		var data map[string]any
-		if err := a.call(http.MethodGet, "/api/metrics", nil, &data); err != nil {
-			return err
-		}
-		return printJSON(data)
+		return a.traffic(args[1:])
 	case "sync":
 		return a.sync()
 	case "token", "password":
@@ -871,7 +858,17 @@ func (a *app) call(method, path string, body any, dest any) error {
 		return fmt.Errorf("连不上本机控制接口，请先启动 realmctl serve：%w", err)
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	limit := int64(1 << 20)
+	if path == "/api/metrics" || path == "/api/traffic" {
+		limit = 8 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(raw)) > limit {
+		return errors.New("控制接口返回的数据过大，请按范围查询")
+	}
 	if res.StatusCode == http.StatusMethodNotAllowed && method == http.MethodPatch {
 		return errMethodNotAllowed
 	}
@@ -1017,11 +1014,13 @@ const usage = `用法
       换成这些 DNS。来源域名和 realm 的下一跳域名都用这份名单。默认是腾讯 119.29.29.29 和阿里 223.5.5.5。
   realmctl dns interval 60
       改来源域名的解析间隔，单位秒，最短 15。
+  realmctl doctor [--install] [--json]
+      检查系统、转发工具及计量能力。指定 --install 后才安装所缺依赖。
   realmctl ssh allow 主机别名 [用户@主机:端口 …]
   realmctl ssh list | remove 主机别名
   realmctl ssh check 主机别名 …
-  realmctl ssh install [--manage] [--meter] [--group 名称] 主机别名 …
-  realmctl traffic [on|off]
+  realmctl ssh install [--manage] [--meter] [--deps] [--group 名称] 主机别名 …
+  ` + trafficUsage + `
   realmctl realm install
       下载官方 realm 到程序旁边的 realm 文件。
   realmctl service install

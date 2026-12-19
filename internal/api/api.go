@@ -33,12 +33,15 @@ type Server struct {
 	Engine      *engine.Engine
 	Peers       *peers.Manager
 	deployments deploymentQueue
+	packages    packageQueue
 	apps        *integration.DB
 	portal      *appRuntime
 }
 
 func New(eng *engine.Engine) *Server {
 	s := &Server{Engine: eng, apps: integration.Open(eng.DataDir), portal: newAppRuntime(), metrics: meter.New(eng.DataDir), alarms: newBook(eng.DataDir), checks: make(chan struct{}, 2)}
+	eng.Traffic = s.metrics
+	eng.Traffic.Lookup = eng.Lookup
 	// The TLS listener has a separate mux. It cannot serve the UI, change
 	// pairing settings or forward a second hop to another server.
 	operations := http.NewServeMux()
@@ -52,6 +55,9 @@ func New(eng *engine.Engine) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.mountOperators(mux)
+	mux.HandleFunc("GET /api/doctor", s.auth(s.doctor))
+	mux.HandleFunc("GET /api/doctor/job", s.auth(s.doctor))
+	mux.HandleFunc("POST /api/doctor/install", s.auth(s.doctor))
 	s.mountApps(mux)
 	s.mountAuthorization(mux)
 	mux.HandleFunc("GET /api/fleet", s.auth(s.fleet))
@@ -76,6 +82,9 @@ func (s *Server) mountOperations(mux *http.ServeMux, auth func(http.HandlerFunc)
 	mux.HandleFunc("GET /api/overview", auth(s.overview))
 	mux.HandleFunc("GET /api/config", auth(s.exportConfig))
 	mux.HandleFunc("GET /api/snapshot", auth(s.snapshot))
+	mux.HandleFunc("GET /api/traffic", auth(s.trafficSettings))
+	mux.HandleFunc("PUT /api/traffic", auth(s.trafficSettings))
+	mux.HandleFunc("GET /api/usage/{scope}/{ref}/{side}", auth(s.usageHistory))
 	mux.HandleFunc("GET /api/metrics", auth(s.traffic))
 	mux.HandleFunc("GET /api/metrics/{id}", auth(s.traffic))
 	mux.HandleFunc("POST /api/check", auth(s.checkRule))
@@ -129,6 +138,8 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	actor, remote := peers.Caller(r.Context())
 	host, _ := os.Hostname()
 	var paths []map[string]any
+	live := s.metrics.Snapshot()
+	paused := 0
 	enabled := 0
 	domains := 0
 	targets := make(map[string]bool)
@@ -145,7 +156,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		enabled++
-		targets[rule.RemoteHost] = true
+		if live.Rules[rule.ID].Paused {
+			paused++
+		} else {
+			targets[rule.RemoteHost] = true
+		}
 		proto := []string{}
 		if rule.TCP {
 			proto = append(proto, "tcp")
@@ -173,37 +188,39 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		paths = []map[string]any{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"remote":             remote,
-		"shared":             remote || len(st.Controllers) > 0,
-		"config_revision":    ops.ConfigRevision(st),
-		"access_role":        actor.Role,
-		"hostname":           host,
-		"version":            version.Current(),
-		"listen":             st.Settings.APIListen,
-		"panel_https":        st.Settings.PanelHTTPS,
-		"entry_host":         st.Settings.EntryHost,
-		"data_dir":           s.Engine.DataDir,
-		"realm_bin":          status.RealmBin,
-		"realm_bin_ok":       status.RealmBinOK,
-		"realm_running":      status.RealmRunning,
-		"realm_pid":          status.RealmPID,
-		"realm_error":        status.RealmError,
-		"firewall_backend":   status.FirewallBackend,
-		"firewall_error":     status.FirewallError,
-		"last_sync":          status.LastSync,
-		"last_resolve":       st.LastResolve,
-		"rule_count":         len(st.Rules),
-		"allow_count":        len(st.Allows),
-		"rule_enabled":       enabled,
-		"source_count":       firewall.SourceCount(st),
-		"domain_count":       domains,
-		"port_count":         enabled,
-		"target_count":       len(targets),
-		"can_manage_targets": true,
-		"supports_policy":    true,
-		"live":               s.metrics.Snapshot(),
-		"warnings":           engine.Warnings(st, status),
-		"paths":              paths,
+		"remote":                  remote,
+		"shared":                  remote || len(st.Controllers) > 0,
+		"config_revision":         ops.ConfigRevision(st),
+		"access_role":             actor.Role,
+		"hostname":                host,
+		"version":                 version.Current(),
+		"listen":                  st.Settings.APIListen,
+		"panel_https":             st.Settings.PanelHTTPS,
+		"entry_host":              st.Settings.EntryHost,
+		"data_dir":                s.Engine.DataDir,
+		"realm_bin":               status.RealmBin,
+		"realm_bin_ok":            status.RealmBinOK,
+		"realm_running":           status.RealmRunning,
+		"realm_pid":               status.RealmPID,
+		"realm_error":             status.RealmError,
+		"firewall_backend":        status.FirewallBackend,
+		"firewall_error":          status.FirewallError,
+		"last_sync":               status.LastSync,
+		"last_resolve":            st.LastResolve,
+		"rule_count":              len(st.Rules),
+		"allow_count":             len(st.Allows),
+		"rule_enabled":            enabled,
+		"source_count":            firewall.SourceCount(st),
+		"domain_count":            domains,
+		"port_count":              enabled - paused,
+		"quota_paused":            paused,
+		"supports_traffic_policy": true,
+		"target_count":            len(targets),
+		"can_manage_targets":      true,
+		"supports_policy":         true,
+		"live":                    live,
+		"warnings":                engine.Warnings(meter.Effective(st, live), status),
+		"paths":                   paths,
 	})
 }
 
@@ -392,7 +409,7 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
-	st := s.Engine.Store.Snapshot()
+	st := meter.Effective(s.Engine.Store.Snapshot(), s.metrics.Snapshot())
 	plan := firewall.Build(st)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"backend":  firewall.NormalizeBackend(st.Settings.Firewall),

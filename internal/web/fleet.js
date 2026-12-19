@@ -27,6 +27,10 @@ export function fleetHeader(ctx, mobilePicker) {
   if (ctx.page === "/fleet") {
     if (ctx.owner) controls.append(button("SSH 安装", "terminal", () => openDeploy(ctx), "glass deploy-button"));
     controls.append(button("服务器", "server", ctx.servers, "primary"));
+  } else if (ctx.page === "/traffic") {
+    ctx.meterButton = iconButton("计量设置", "settings", () => ctx.meterSettings?.(), "glass");
+    ctx.quotaButton = button("添加配额", "plus", () => ctx.addQuota?.(), "primary quota-add");
+    controls.append(ctx.meterButton, ctx.quotaButton);
   } else if (ctx.page === "/alerts") {
     const notification = button(notificationLabel(), null, () => notificationControl(notification), "glass");
     controls.append(notification);
@@ -50,6 +54,7 @@ const status = node => {
   if (!node.online) return ["failure", "未连接"];
   if (node.realm_error || node.firewall_error) return ["failure", "同步异常"];
   if (!node.rules.some(r => r.enabled)) return ["unknown", "空闲"];
+  if (node.rules.every(r => !r.enabled || node.live?.rules?.[r.id]?.paused)) return ["paused", "配额暂停"];
   if (!node.realm_running) return ["failure", "未运行"];
   if (node.rules.some(r => r.enabled && healthState(node, r) === "missing")) return ["failure", "监听异常"];
   return ["ready", "运行中"];
@@ -199,7 +204,10 @@ function showRule(ctx, n, r) {
     ["目标", endpoint(address(r.remote_host, r.remote_port), "下一跳")],
     ["来源策略", r.policy === "selected" ? "指定来源 · " + (r.source_ids?.length || 0) : "全局白名单"]];
   const stat = n.live?.rules?.[r.id];
-  if (stat) values.push(["TCP / UDP", connectionCount(stat)], ["累计接收", bytes(stat.available ? stat.total.rx : null)], ["累计发送", bytes(stat.available ? stat.total.tx : null)]);
+  if (stat) {
+    const sum = flow => (flow?.available || flow?.total?.rx || flow?.total?.tx) ? bytes(flow.total.rx + flow.total.tx) : "—";
+    values.push(["TCP / UDP", connectionCount(stat)], ["客户端侧", sum(stat)], ["下一跳侧", stat.upstream_shared ? "多条规则共享" : sum(stat.upstream)], ["双侧合计", sum(stat.combined)]);
+  }
   w.body.replaceChildren(h("div", { class: "group inspector" }, values.map(([label, content]) => line(h("span", {}, label), content))));
   const actions = [button("打开规则", "rules", () => { w.dlg.close(); ctx.go("/rules", n.id); }, "secondary")];
   if (["admin", "manage"].includes(n.role)) {

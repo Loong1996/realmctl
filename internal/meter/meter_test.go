@@ -8,8 +8,9 @@ import (
 )
 
 func TestBytesOwnershipAndPolicy(t *testing.T) {
-	data, ok := deviceData([]byte("lo: 100 0 0 0 0 0 0 0 100 0 0 0 0 0 0 0\neth0: 200 0 0 0 0 0 0 0 401 0 0 0 0 0 0 0\n"))
-	if !ok || data.RX != 200 || data.TX != 401 {
+	devices := parseDevices([]byte("lo: 100 0 0 0 0 0 0 0 100 0 0 0 0 0 0 0\neth0: 200 0 0 0 0 0 0 0 401 0 0 0 0 0 0 0\n"))
+	data, ok := devices["eth0"]
+	if len(devices) != 1 || !ok || data.RX != 200 || data.TX != 401 {
 		t.Fatal(data)
 	}
 	raw := []byte("0: 00000000:01BB 00000000:0000 0A 0 0 0 0 0 121\n1: 0100007F:01BB 0100007F:C000 01 0 0 0 0 0 122\n2: 00000000:0016 00000000:0000 0A 0 0 0 0 0 999\n")
@@ -18,12 +19,13 @@ func TestBytesOwnershipAndPolicy(t *testing.T) {
 	if !sockets[443].TCP || sockets[443].Established != 1 || sockets[22].TCP {
 		t.Fatal(sockets)
 	}
-	p := counterPlan([]model.Rule{{Enabled: true, ListenPort: 443, ListenAddr: "::", TCP: true, UDP: true}, {ListenPort: 22, ListenAddr: "0.0.0.0", TCP: true}})
+	rules := []model.Rule{{Enabled: true, ListenPort: 443, ListenAddr: "::", TCP: true, UDP: true}, {ListenPort: 22, ListenAddr: "0.0.0.0", TCP: true}}
+	p := nftProgram(buildPlan(rules, nil).slots, emptyReading())
 	if !strings.Contains(p, "tcp dport 443 counter name rx443") || !strings.Contains(p, "udp sport 443 counter name tx443") || strings.Contains(p, "port 22") || strings.Contains(p, " drop") {
 		t.Fatal(p)
 	}
-	m, err := parseNFT([]byte(`{"nftables":[{"counter":{"name":"rx443","bytes":15,"table":"realmctl_meter"}},{"counter":{"name":"tx443","bytes":110,"table":"realmctl_meter"}}]}`))
-	if err != nil || m[443].RX != 15 || m[443].TX != 110 {
+	m, err := parseCounters([]byte(`{"nftables":[{"counter":{"name":"rx443","bytes":15,"table":"realmctl_meter"}},{"counter":{"name":"tx443","bytes":110,"table":"realmctl_meter"}}]}`))
+	if err != nil || m.raw["rx443"] != 15 || m.raw["tx443"] != 110 {
 		t.Fatal(err, m)
 	}
 }

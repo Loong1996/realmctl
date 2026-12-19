@@ -63,13 +63,18 @@ _realmctl() {
       COMPREPLY=( $(compgen -d -- "$cur") )
       return
       ;;
+    --backend) _realmctl_words "auto nft iptables" "$cur"; return ;;
+    --interfaces) _realmctl_words "all physical" "$cur"; return ;;
+    --side) _realmctl_words "host client upstream combined" "$cur"; return ;;
+    --direction) _realmctl_words "both rx tx" "$cur"; return ;;
+    --action) _realmctl_words "warn pause" "$cur"; return ;;
     --listen|--remote|--name|--remark)
       COMPREPLY=()
       return
       ;;
   esac
 
-  if [ "${cur#-}" != "$cur" ]; then
+  if [ "${cur#-}" != "$cur" ] && [ "${args[0]-}" != traffic ] && [ "${args[0]-}" != ssh ] && [ "${args[0]-}" != doctor ]; then
     _realmctl_words "--json --data --help -h --version -v" "$cur"
     return
   fi
@@ -80,7 +85,7 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh app traffic service update completion version help" "$cur"
+    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh app traffic doctor service update completion version help" "$cur"
     return
   fi
 
@@ -94,8 +99,16 @@ _realmctl() {
     status|sync)
       _realmctl_words "--json" "$cur"
       ;;
+    doctor)
+      _realmctl_words "--json --install" "$cur"
+      ;;
     traffic)
-      _realmctl_words "on off" "$cur"
+      if [ "$n" -eq 1 ]; then _realmctl_words "on off settings report quota help" "$cur"
+      elif [ "$a2" = settings ]; then _realmctl_words "--backend --interfaces --json" "$cur"
+      elif [ "$a2" = quota ] && [ "$n" -eq 2 ]; then _realmctl_words "list set remove" "$cur"
+      elif [ "$prev" = --scope ]; then _realmctl_words "server target port rule" "$cur"
+      elif [ "$a2" = report ]; then _realmctl_words "--scope --ref --side --json" "$cur"
+      else _realmctl_words "--scope --ref --side --direction --limit --day --warn --action --json" "$cur"; fi
       ;;
     app)
       if [ "$n" -eq 1 ]; then
@@ -107,7 +120,7 @@ _realmctl() {
       fi
       ;;
     ssh)
-      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove check install" "$cur"; else _realmctl_words "--manage --group --meter" "$cur"; fi
+      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove check install" "$cur"; else _realmctl_words "--manage --group --meter --deps" "$cur"; fi
       ;;
     peer)
       if [ "$n" -eq 1 ]; then

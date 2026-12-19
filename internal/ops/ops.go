@@ -180,6 +180,9 @@ func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 		st.Settings.Monitor = *in.Monitor
 	}
 	if in.Metering != nil {
+		if err := ValidMetering(st.TrafficConfig(), *in.Metering); err != nil {
+			return false, err
+		}
 		st.Settings.Metering = *in.Metering
 	}
 	if in.PanelHTTPS != nil && st.Settings.PanelHTTPS != *in.PanelHTTPS {

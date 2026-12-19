@@ -208,3 +208,26 @@ func TestIntegrationBrowser(t *testing.T) {
 		t.Fatalf("%s %v\n%s", engine, err, out)
 	}
 }
+
+// Use the real authenticated API and two paired nodes. Keep all host
+// netfilter executables out of the daemon's environment even as Linux root.
+func TestTrafficBrowser(t *testing.T) {
+	browser := os.Getenv("REALMCTL_TEST_BROWSER")
+	if browser == "" {
+		t.Skip("set REALMCTL_TEST_BROWSER for traffic workflows")
+	}
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := os.Environ()
+	t.Setenv("PATH", t.TempDir())
+	addr, _ := fleetFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, py, "testdata/traffic.py", addr, browser)
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s %v\n%s", browser, err, out)
+	}
+}

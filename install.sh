@@ -165,6 +165,9 @@ cp "${tmp}/${asset}" "${dest}/realmctl"
 chmod 755 "${dest}/realmctl"
 
 say "已放入 ${dest}/realmctl"
+if [ "${REALMCTL_INSTALL_DEPS:-0}" = 1 ]; then
+  "${dest}/realmctl" doctor --install
+fi
 say "正在下载配套的 realm…"
 if ! "${dest}/realmctl" realm install; then
   echo "realm 没有下载成功。进入 ${dest} 后执行 ./realmctl realm install" >&2

@@ -25,6 +25,7 @@ type Operator struct {
 }
 
 type State struct {
+	Traffic         *TrafficPolicy    `json:"traffic_policy,omitempty"`
 	IntegrationPort int               `json:"-"` // reserved by this running daemon only
 	APIReceipts     []RuleReceipt     `json:"api_receipts,omitempty"`
 	Operators       []Operator        `json:"operators,omitempty"`

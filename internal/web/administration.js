@@ -90,7 +90,8 @@ export function openDeploy(ctx, onDone) {
   const { body, actions, run, dlg, signal } = w;
   const report = h("div", { class: "report", role: "status" });
   const group = text("", "选填，如亚太");
-  const meter = check("同时开启端口流量计量（需 nftables）", "metering");
+  const meter = check("同时开启端口流量计量", "metering");
+  const deps = check("从目标机系统软件源安装缺少的依赖", "deps");
   let poll, selected, permissions, runInstall, inspect;
   const update = job => {
     if (!dlg.open) return;
@@ -100,7 +101,7 @@ export function openDeploy(ctx, onDone) {
       h("ul", { class: "group" }, job.items.map(row => h("li", { class: "job-row" },
         h("strong", {}, row.host), h("span", { class: row.error ? "error" : "hint" }, row.error || row.stage),
         row.server && button("打开", "next", () => { dlg.close(); ctx.select(row.server); }, "link")))));
-    selected.disabled = group.disabled = meter.firstChild.disabled = permissions.disabled = inspect.disabled = runInstall.disabled = pending;
+    selected.disabled = group.disabled = meter.firstChild.disabled = deps.firstChild.disabled = permissions.disabled = inspect.disabled = runInstall.disabled = pending;
     if (pending) {
       clearTimeout(poll);
       poll = setTimeout(async () => {
@@ -115,8 +116,8 @@ export function openDeploy(ctx, onDone) {
     if (!hosts.length) throw new Error("请先勾选清单中的目标机。");
     if (install && !await confirmAction("安装并配对 " + hosts.length + " 台服务器？",
       "将在 " + hosts.join("、") + " 上安装 realmctl 和 realm，启用 systemd 服务并授予本机" + roles[permissions.value] +
-      "权限。已有的托管安装将保留规则并重新授权。", "安装并配对", false)) return;
-    const job = await request("/api/ssh/jobs", "POST", { hosts, role: permissions.value, install, group: group.value.trim(), metering: meter.firstChild.checked });
+      "权限。已有的托管安装将保留规则并重新授权。" + (deps.firstChild.checked ? "将使用各目标机的软件源补齐缺少的系统工具。" : ""), "安装并配对", false)) return;
+    const job = await request("/api/ssh/jobs", "POST", { hosts, role: permissions.value, install, group: group.value.trim(), metering: meter.firstChild.checked, deps: install && deps.firstChild.checked });
     update(job);
   }
   function load() {
@@ -141,7 +142,7 @@ export function openDeploy(ctx, onDone) {
       actions(...(hosts.length ? [inspect, runInstall] : [button("刷新清单", "reload", load, "primary")]));
       const parts = [hint("仅需目标 SSH 端口。目标机需 Linux、systemd、root 或免交互 sudo。管理服务只监听回环地址，连接时验证双向证书。"),
         add, line(h("h3", {}, "已授权主机 · " + hosts.length), hosts.length && all || ""), selected,
-        h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, hint("关闭窗口不影响任务。重开可查看最近一次结果。"), report];
+        h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, deps, hint("补齐依赖需要目标机能访问系统软件源。仅检查环境不会安装软件。"), hint("关闭窗口不影响任务。重开可查看最近一次结果。"), report];
       body.replaceChildren(...(hosts.length ? parts : [parts[0], add, hint("清单为空。授权后点「刷新清单」。")]));
       if (job) update(job);
     });

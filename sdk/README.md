@@ -84,6 +84,8 @@ def next_action(secret, headers, raw, expected_app, expected_tenant, task_id):
     return connector_response(secret, poll["nonce"], job)
 ```
 
+两个 SDK 的 `metrics(server)` 都支持读取双侧流量、累计字节和 `quota_paused`。字段随授权和节点版本变化。请用 `available` 区分真实零速率与缺少采样，具体可见范围见[流量和配额](../docs/integration-protocol.md#流量和配额)。
+
 具体签名、事件、重试、回执与授权边界见[协议说明](../docs/integration-protocol.md)。
 
 ## 更新类型
