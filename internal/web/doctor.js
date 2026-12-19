@@ -1,7 +1,26 @@
 import { request } from "./api.js";
 import { icon } from "./icons.js";
 import { button, confirmAction, h } from "./ui.js";
-import { hint, workSheet } from "./shared.js";
+import { bytes, hint, workSheet } from "./shared.js";
+
+function storageReport(disk) {
+  if (!disk) return null;
+  const entries = [
+    ["运行日志", bytes(disk.log_bytes) + " / " + bytes(disk.log_limit)],
+    ["流量记录", bytes(disk.traffic_bytes)],
+    ["配置历史 · " + disk.history_count + " 份", bytes(disk.history_bytes)],
+    ["应用审计", bytes(disk.audit_bytes)],
+    ["配置与告警", bytes(disk.state_bytes)],
+  ];
+  return h("section", { class: "group disk-report" },
+    h("div", { class: "disk-title" }, h("h3", {}, "本机存储"), h("span", {}, "可用 ", bytes(disk.free_bytes))),
+    disk.warning && h("p", { class: "caution" }, disk.warning),
+    h("dl", {}, entries.flatMap(([label, size]) => [h("dt", {}, label), h("dd", {}, size)])),
+    disk.legacy_bytes > 0 && h("p", { class: "caution" }, "另有旧版大日志 " + bytes(disk.legacy_bytes) + "，请检查数据目录并自行归档。"),
+    disk.legacy_conflict && h("p", { class: "caution" }, "同名 .legacy 归档已存在，相关日志暂停写入。请先将旧档移到安全位置。"),
+    disk.incomplete && hint("部分文件状态不可读，统计可能不完整。"),
+    hint("两类运行日志分别滚动，每类最多 4 份，每份 8 MiB。"));
+}
 
 export function openDoctor() {
   const w = workSheet("系统自检", "doctor-sheet");
@@ -20,7 +39,7 @@ export function openDoctor() {
   async function load() {
     w.loading();
     w.actions();
-    const { system: sys, job } = await request("/api/doctor", "GET", undefined, w.signal);
+    const { system: sys, job, storage } = await request("/api/doctor", "GET", undefined, w.signal);
     const ready = sys.backend === "nft" ? "nftables" : sys.backend;
     const info = h("div", { class: "doctor-title" }, icon("system", 26), h("div", {},
       h("strong", {}, sys.release, " · ", sys.arch), hint([sys.kernel, ready ? "可用计量后端 " + ready : "未检测到可用的计量后端"].filter(Boolean).join(" · "))));
@@ -34,7 +53,7 @@ export function openDoctor() {
     const plan = pkg && h("div", { class: "package-plan" }, h("strong", {}, "建议补齐"), h("p", {}, pkg),
       hint(sys.can_install ? "将使用 " + sys.manager + " 和本机软件源。" : sys.manager
         ? "请在服务器上执行 sudo realmctl doctor --install" : "请通过系统包管理器手动安装。"));
-    w.body.replaceChildren(...[info, hint("nftables 和 iptables 任选一种即可。systemd 用于开机启动与远程安装。"), plan, status, list].filter(Boolean));
+    w.body.replaceChildren(...[info, hint("nftables 和 iptables 任选一种即可。systemd 用于开机启动与远程安装。"), plan, status, storageReport(storage), list].filter(Boolean));
     const install = button("安装缺少的依赖", "download", () => w.run(async () => {
       if (!await confirmAction("安装本机系统依赖？", "将通过 " + sys.manager + " 安装 " + pkg + " 及其依赖。请确认本机软件源可用。", "确认安装", false)) return;
       await request("/api/doctor/install", "POST", { confirm: true, plan: sys.plan }, w.signal);

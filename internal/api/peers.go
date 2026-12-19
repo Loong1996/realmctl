@@ -95,6 +95,8 @@ func (s *Server) forget(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
+	s.fleetCache.invalidate(r.PathValue("id"))
+	s.alarms.retainServers(s.Engine.Store.Snapshot().Servers)
 	s.directory(w, r)
 }
 

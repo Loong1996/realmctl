@@ -120,6 +120,16 @@ func controllerBytes(ctx context.Context, dir, name, arch string) ([]byte, error
 	if err != nil {
 		return nil, fmt.Errorf("在管理端程序旁放置 %s 及 SHA256SUMS 后重试", name)
 	}
+	if releaseTag.MatchString(tag) {
+		if _, err := manifestVersion(string(sums), tag); err != nil {
+			return nil, err
+		}
+		if local {
+			if err := checkStagedVersion(dir, tag); err != nil {
+				return nil, err
+			}
+		}
+	}
 	sum, err := sumOf(string(sums), name)
 	if err != nil {
 		return nil, err
@@ -138,6 +148,21 @@ func controllerBytes(ctx context.Context, dir, name, arch string) ([]byte, error
 		return nil, err
 	}
 	return ctl, check(ctl)
+}
+
+// Refuse a stale offline kit after only the running binary was updated.
+// Legacy kits had a COMMIT file but did not identify their version. Bare
+// staged binary/checksum pairs continue to work for manual deployments.
+func checkStagedVersion(dir, tag string) error {
+	raw, err := smallFile(filepath.Join(dir, "VERSION"), 128)
+	if os.IsNotExist(err) {
+		if _, e := os.Lstat(filepath.Join(dir, "COMMIT")); os.IsNotExist(e) {
+			return nil
+		}
+	} else if err == nil && strings.TrimSpace(string(raw)) == tag {
+		return nil
+	}
+	return fmt.Errorf("跨架构安装包与管理端版本不符，请从 %s 的离线包同步程序、VERSION 和 SHA256SUMS", tag)
 }
 
 func pack(ctl, realm []byte) ([]byte, error) {

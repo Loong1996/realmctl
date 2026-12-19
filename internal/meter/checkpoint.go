@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"realmctl/internal/model"
@@ -89,6 +91,7 @@ func (c *Collector) checkpoint(now time.Time) error {
 	}
 	if c.reconfigured || c.last.IsZero() || c.baseTime.IsZero() || now.Before(c.baseTime) ||
 		now.Sub(c.baseTime) >= 5*time.Minute || c.baseTime.Format("2006-01-02") != now.Format("2006-01-02") {
+		c.pruneInactive()
 		if err := c.persist(); err != nil {
 			return err
 		}
@@ -104,4 +107,41 @@ func (c *Collector) checkpoint(now time.Time) error {
 		return err
 	}
 	return store.WritePrivate(filepath.Join(c.dir, recentFile), raw)
+}
+
+// Lifetime counters follow configured rules (even disabled ones) and quota
+// references. Reclaim retired identities only after they leave BOTH windows.
+// The server and NIC aggregates always retain their lifetime totals.
+func (c *Collector) pruneInactive() {
+	if len(c.data.Total) == 0 {
+		return
+	}
+	keep := map[string]bool{"": true, bucket("server", ""): true}
+	for _, rule := range c.lastRules {
+		keep[rule.ID] = true
+		keep[bucket("port", strconv.Itoa(rule.ListenPort))] = true
+		keep[bucket("target", rule.RemoteHost)] = true
+	}
+	for _, q := range c.lastConfig.Quotas {
+		keep[bucket(q.Scope, q.Ref)] = true
+	}
+	for _, l := range c.data.Kernels {
+		for _, s := range l.Slots {
+			for _, key := range s.keys() {
+				keep[strings.TrimPrefix(key, ">")] = true
+			}
+		}
+	}
+	for _, history := range []map[string]map[string]Bytes{c.data.Monthly, c.data.Daily} {
+		for _, values := range history {
+			for k := range values {
+				keep[strings.TrimPrefix(k, ">")] = true
+			}
+		}
+	}
+	for k := range c.data.Total {
+		if !keep[strings.TrimPrefix(k, ">")] {
+			delete(c.data.Total, k)
+		}
+	}
 }

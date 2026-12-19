@@ -10,6 +10,7 @@ import (
 
 	"realmctl/internal/model"
 	"realmctl/internal/platform"
+	"realmctl/internal/storage"
 )
 
 type packageJob struct {
@@ -54,7 +55,9 @@ func (s *Server) doctor(w http.ResponseWriter, r *http.Request) {
 	dir := s.Engine.ExeDir
 	report := platform.Inspect(r.Context(), dir, st)
 	if r.Method != http.MethodPost {
-		writeJSON(w, 200, map[string]any{"system": report, "job": q.snapshot()})
+		disk := storage.Inspect(s.Engine.DataDir)
+		disk.Warning = s.storageWarning()
+		writeJSON(w, 200, map[string]any{"system": report, "job": q.snapshot(), "storage": disk})
 		return
 	}
 	if report.Plan != in.Plan {
@@ -93,4 +96,13 @@ func (s *Server) doctor(w http.ResponseWriter, r *http.Request) {
 		q.job = job
 		q.Unlock()
 	}()
+}
+
+func (s *Server) storageWarning() string {
+	free, ok := storage.Free(s.Engine.DataDir)
+	failed := false
+	if runner, has := s.Engine.Runner.(interface{ LogFailed() bool }); has {
+		failed = runner.LogFailed()
+	}
+	return storage.Warning(free, ok, failed)
 }

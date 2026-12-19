@@ -56,7 +56,7 @@ export function showTeam(ctx) {
     const reflect = () => {
       scope.hidden = role.value === "admin";
       note.textContent = ({
-        admin: "管理所有服务器、授权和账号。SSH 安装仅限本机启动面板时的管理员。",
+        admin: "管理所有服务器、授权和账号。SSH 部署、系统安装、执行程序路径与控制令牌仅限本机所有者。",
         read: "可查看状态和配置，无法修改。",
         operate: "可启停单条转发、立即同步，无法编辑规则内容。",
         manage: "可管理转发、白名单、备份和运行参数，受各服务器授权限制。",

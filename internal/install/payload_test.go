@@ -76,3 +76,24 @@ func TestDeploymentArchiveLimitedToProgramFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossArchitectureKitMustMatch(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkStagedVersion(dir, "v0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "COMMIT"), []byte("old-kit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if checkStagedVersion(dir, "v0.2.0") == nil {
+		t.Fatal("accepted old kit without a version")
+	}
+	for _, tag := range []string{"v0.1.7", "v0.2.0"} {
+		if err := os.WriteFile(filepath.Join(dir, "VERSION"), []byte(tag+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkStagedVersion(dir, "v0.2.0"); (err == nil) != (tag == "v0.2.0") {
+			t.Fatal(tag, err)
+		}
+	}
+}

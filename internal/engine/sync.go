@@ -88,7 +88,7 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 	if ctx.Err() != nil {
 		return Result{}
 	}
-	tomlText := render.Toml(st, filepath.Join(e.DataDir, "realm.log"))
+	tomlText := render.Toml(st, "stdout")
 	tomlPath := filepath.Join(e.DataDir, "realm.toml")
 	bin := paths.ResolveRealm(e.ExeDir, st.Settings.RealmBin)
 	_, binErr := os.Stat(bin)
@@ -173,12 +173,9 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 				e.memo.havePlan = true
 			}
 		} else if e.memo.realmSig != "" && ctx.Err() == nil {
-			run = e.reconcile(supervise.RunSpec{
-				Bin: bin, Args: []string{"-c", tomlPath}, Dir: e.DataDir,
-				LogPath:   filepath.Join(e.DataDir, "realm.stderr.log"),
-				Want:      true,
-				Signature: e.memo.realmSig,
-			})
+			spec.Want = true
+			spec.Signature = e.memo.realmSig
+			run = e.reconcile(spec)
 		}
 	}
 	// A running process can still be using the previous configuration.

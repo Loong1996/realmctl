@@ -30,7 +30,7 @@ def exercise(browser, panel):
     axe = os.environ.get("REALMCTL_TEST_AXE")
     shots = os.environ.get("REALMCTL_METER_SHOTS")
     if axe:
-        page.add_script_tag(path=axe)
+        page.evaluate(Path(axe).read_text())
 
     def check(area, name):
         page.evaluate(
@@ -56,6 +56,7 @@ def exercise(browser, panel):
     check(settings, "traffic-devices")
     click(settings, "系统自检")
     expect(doctor.locator(".doctor-list")).to_contain_text("nftables")
+    expect(doctor.locator(".disk-report")).to_contain_text("64.0 MiB")
     check(doctor, "traffic-doctor")
     page.keyboard.press("Escape")
     settings.get_by_label("网卡范围").select_option("all")

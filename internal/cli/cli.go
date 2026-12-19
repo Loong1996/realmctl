@@ -79,6 +79,8 @@ func (a *app) run(args []string) error {
 		return a.peer(args[1:])
 	case "ssh":
 		return a.ssh(args[1:])
+	case "storage":
+		return a.storage(args[1:])
 	case "doctor":
 		return a.doctor(args[1:])
 	case "traffic":
@@ -1014,6 +1016,8 @@ const usage = `用法
       换成这些 DNS。来源域名和 realm 的下一跳域名都用这份名单。默认是腾讯 119.29.29.29 和阿里 223.5.5.5。
   realmctl dns interval 60
       改来源域名的解析间隔，单位秒，最短 15。
+  realmctl storage [--json]
+      查看磁盘剩余空间、日志和历史数据占用。
   realmctl doctor [--install] [--json]
       检查系统、转发工具及计量能力。指定 --install 后才安装所缺依赖。
   realmctl ssh allow 主机别名 [用户@主机:端口 …]

@@ -106,6 +106,7 @@ func ServeWithAPI(dataDir, listenOverride string, apiOptions APIOptions) error {
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    32 << 10,
 	}
 	ln, err := net.Listen("tcp", ControlListen)
 	if err != nil {

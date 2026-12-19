@@ -74,3 +74,18 @@ func TestOperatorScopesKeysAndRemoteAudit(t *testing.T) {
 	a.token = rotated.Key
 	a.send("GET", ab+"/overview", nil, "", 401)
 }
+
+func TestOnlyLocalOwnerCanSetProcessOrControlCredential(t *testing.T) {
+	n := newNode(t)
+	original := n.api.Engine.Store.Snapshot().Settings
+	var issued struct{ Key string }
+	n.getResult(n.send("POST", "/api/users", map[string]any{"name": "operator", "role": "admin"}, "", 200), &issued)
+	n.token = issued.Key
+	n.send("PUT", "/api/settings", map[string]string{"realm_bin": "/mock/realm"}, "", 403)
+	n.send("PUT", "/api/settings", map[string]string{"token": "not-a-real-secret"}, "", 403)
+	n.send("PUT", "/api/settings", map[string]string{"log_level": "error"}, "", 200)
+	after := n.api.Engine.Store.Snapshot().Settings
+	if after.RealmBin != original.RealmBin || after.Token != original.Token || after.LogLevel != "error" {
+		t.Fatal("wrong authority over local configuration")
+	}
+}

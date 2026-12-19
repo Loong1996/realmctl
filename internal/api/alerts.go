@@ -87,6 +87,18 @@ func (b *alarmBook) observe(nodes []fleetNode) {
 	changed := false
 	for _, n := range nodes {
 		if n.Online {
+			storageKey := n.ID + "/storage"
+			if b.Active[storageKey] != n.StorageWarning {
+				changed = true
+				level, msg := "warning", n.StorageWarning
+				if msg == "" {
+					delete(b.Active, storageKey)
+					level, msg = "info", "存储状态已恢复"
+				} else {
+					b.Active[storageKey] = msg
+				}
+				b.Items = append(b.Items, Alert{ID: model.NewID(), Server: n.ID, Name: n.Name, Time: model.Stamp(time.Now()), Level: level, Message: msg})
+			}
 			prefix := n.ID + "/quota/"
 			current := map[string]string{}
 			for _, q := range n.Live.Quotas {
@@ -134,6 +146,32 @@ func (b *alarmBook) observe(nodes []fleetNode) {
 		b.save()
 	}
 }
+
+// Called with the complete local directory, never an operator-filtered
+// view or partial sample. Keep historical entries even after unpairing.
+func (b *alarmBook) retainServers(servers []model.LinkedServer) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.Active) == 0 {
+		return
+	}
+	keep := map[string]bool{"local": true}
+	for _, srv := range servers {
+		keep[srv.ID] = true
+	}
+	changed := false
+	for key := range b.Active {
+		id, _, _ := strings.Cut(key, "/")
+		if !keep[id] {
+			delete(b.Active, key)
+			changed = true
+		}
+	}
+	if changed {
+		b.save()
+	}
+}
+
 func (b *alarmBook) list(a account) []Alert {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -161,7 +199,7 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 		}
 		b.mu.Lock()
 		for i, item := range b.Items {
-			if want[item.ID] {
+			if want[item.ID] && operator(r).sees(item.Server) {
 				b.Items[i].Read = true
 			}
 		}

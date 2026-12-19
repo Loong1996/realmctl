@@ -346,3 +346,16 @@ func TestApplicationAndOAuthSecretsStayPrivate(t *testing.T) {
 		t.Fatal("authentication changed the forwarding validator")
 	}
 }
+
+func TestInvalidCredentialResponsesDoNotBlockValidClients(t *testing.T) {
+	n := newNode(t)
+	c := newClient(n, fullGrant("local"))
+	for i := 0; i < 60; i++ {
+		owner(n).get(v1Root+"/servers", 401)
+	}
+	res := owner(n).get(v1Root+"/servers", 429)
+	if res.Header().Get("Retry-After") != "60" {
+		t.Fatal("missing retry interval")
+	}
+	c.get(v1Root+"/servers", 200)
+}

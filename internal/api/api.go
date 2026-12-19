@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"realmctl/internal/access"
 	"realmctl/internal/engine"
 	"realmctl/internal/firewall"
 	"realmctl/internal/integration"
@@ -25,6 +26,7 @@ import (
 )
 
 type Server struct {
+	invalidApps access.Failures
 	metrics     *meter.Collector
 	alarms      *alarmBook
 	fleetCache  fleetCache
@@ -120,10 +122,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token string `json:"token"`
 	}
-	_ = decode(r, &body)
-	token := bearer(r)
-	if token == "" {
-		token = strings.TrimSpace(body.Token)
+	w.Header().Set("Cache-Control", "no-store")
+	token, form := access.Token(r)
+	if form {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
+		if err == nil && json.Unmarshal(raw, &body) == nil {
+			token = strings.TrimSpace(body.Token)
+		}
 	}
 	if _, ok := s.identify(token); !ok {
 		writeErr(w, http.StatusUnauthorized, "密码不对")
@@ -139,6 +144,10 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	host, _ := os.Hostname()
 	var paths []map[string]any
 	live := s.metrics.Snapshot()
+	warnings := engine.Warnings(meter.Effective(st, live), status)
+	if msg := s.storageWarning(); msg != "" {
+		warnings = append(warnings, msg)
+	}
 	paused := 0
 	enabled := 0
 	domains := 0
@@ -219,7 +228,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		"can_manage_targets":      true,
 		"supports_policy":         true,
 		"live":                    live,
-		"warnings":                engine.Warnings(meter.Effective(st, live), status),
+		"warnings":                warnings,
 		"paths":                   paths,
 	})
 }
@@ -389,7 +398,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求读不懂")
 		return
 	}
-	if _, remote := peers.Caller(r.Context()); (remote || !operator(r).admin()) && (in.Monitor != nil || in.Metering != nil || in.PanelHTTPS != nil || in.Token != nil || in.APIListen != nil || in.RealmBin != nil || in.Firewall != nil) {
+	_, remote := peers.Caller(r.Context())
+	if (remote || operator(r).ID != "owner") && (in.Token != nil || in.RealmBin != nil) {
+		writeErr(w, 403, "仅本机所有者可修改控制令牌和执行程序路径")
+		return
+	}
+	if (remote || !operator(r).admin()) && (in.Monitor != nil || in.Metering != nil || in.PanelHTTPS != nil || in.APIListen != nil || in.Firewall != nil) {
 		writeErr(w, http.StatusForbidden, "面板、程序路径、控制令牌和防火墙模式只能在被控端本机修改")
 		return
 	}
@@ -413,7 +427,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	plan := firewall.Build(st)
 	writeJSON(w, http.StatusOK, map[string]string{
 		"backend":  firewall.NormalizeBackend(st.Settings.Firewall),
-		"toml":     render.Toml(st, s.Engine.DataDir+"/realm.log"),
+		"toml":     render.Toml(st, "stdout"),
 		"nft":      plan.NFT(),
 		"iptables": plan.LocalIPTablesScript(),
 	})
@@ -443,14 +457,8 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func bearer(r *http.Request) string {
-	h := r.Header.Get("Authorization")
-	if strings.HasPrefix(strings.ToLower(h), "bearer ") {
-		return strings.TrimSpace(h[7:])
-	}
-	if v := r.Header.Get("X-Realmctl-Token"); v != "" {
-		return strings.TrimSpace(v)
-	}
-	return ""
+	token, _ := access.Token(r)
+	return token
 }
 
 func decode(r *http.Request, dest any) error {

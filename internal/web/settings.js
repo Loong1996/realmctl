@@ -97,6 +97,10 @@ export function settingsView(ctx) {
       ? "当前仅可查看服务器配置。外观设置仍可在本浏览器调整。"
       : "程序路径、面板、流量计量、后台监测和防火墙模式仅允许服务器本机管理员修改。"));
   }
+  if (!ctx.owner && !ctx.user.legacy) {
+    form.elements.realm_bin.disabled = true;
+    form.elements.realm_bin.closest("label").querySelector(".hint").textContent = "仅本机所有者可以修改执行程序路径。";
+  }
   const controls = [...form.elements].filter(item => item.name && !item.disabled);
   const original = new Map(controls.map(control => [control, control.value]));
   const changes = () => controls.filter(control => control.value !== original.get(control));

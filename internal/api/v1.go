@@ -134,7 +134,7 @@ func (s *Server) apiAudience() string { return s.portal.origin + v1Root }
 func (s *Server) external(w http.ResponseWriter, r *http.Request) {
 	var p integration.Principal
 	secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if ok && len(r.Header.Values("Authorization")) == 1 {
+	if ok && len(r.Header.Values("Authorization")) == 1 && len(r.Header.Values("X-Realmctl-Token")) == 0 {
 		p, _ = s.apps.Read().Authenticate(secret, s.apiAudience(), time.Now())
 	}
 	valid := func() bool {
@@ -165,6 +165,14 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 		return
 	}
 	if p.ID == "" || !valid() {
+		// The optional integration listener may sit behind a reverse proxy.
+		// A burst of invalid credentials must not lock out valid grants
+		// arriving from that same TCP peer.
+		if s.invalidApps.Blocked(r, 60) {
+			v.fail(429, "rate_limited")
+			return
+		}
+		s.invalidApps.Failed(r)
 		v.fail(401, "invalid_token")
 		return
 	}

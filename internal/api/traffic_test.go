@@ -101,3 +101,38 @@ func TestQuotaAlertTransitions(t *testing.T) {
 		t.Fatal(again.Items, again.Active)
 	}
 }
+
+func TestStorageWarningAndRecovery(t *testing.T) {
+	b := newBook(t.TempDir())
+	n := fleetNode{ID: "local", Name: "office", Online: true, NodeSummary: NodeSummary{StorageWarning: "low disk", FirewallError: "test issue"}}
+	for i := 0; i < 3; i++ {
+		b.observe([]fleetNode{n})
+	}
+	if len(b.Items) != 2 || b.Items[0].Level != "warning" || b.Items[0].Message != "low disk" {
+		t.Fatal(b.Items)
+	}
+	n.StorageWarning = ""
+	b.observe([]fleetNode{n})
+	if len(b.Items) != 3 || b.Items[2].Level != "info" {
+		t.Fatal(b.Items)
+	}
+}
+
+func TestUnpairClearsOnlyActiveIssuesForRemovedServer(t *testing.T) {
+	a, b, c := newNode(t), newNode(t), newNode(t)
+	b.start()
+	c.start()
+	ab := a.pair(b.issue("manage"), "B")
+	ac := a.pair(c.issue("read"), "C")
+	bid := strings.TrimPrefix(ab, "/api/peers/servers/")
+	cid := strings.TrimPrefix(ac, "/api/peers/servers/")
+	book := a.api.alarms
+	book.Active = map[string]string{bid: "down", bid + "/quota/port/80/client/both": "quota", bid + "/storage": "disk", cid + "/storage": "other", "local": "local health"}
+	book.Items = []Alert{{ID: "kept", Server: bid, Message: "history"}}
+	a.send("DELETE", ab, nil, "", 200)
+	for _, got := range []*alarmBook{book, newBook(a.api.Engine.DataDir)} {
+		if len(got.Active) != 2 || got.Active["local"] == "" || got.Active[cid+"/storage"] == "" || len(got.Items) != 1 || got.Items[0].ID != "kept" {
+			t.Fatal(got.Active, got.Items)
+		}
+	}
+}

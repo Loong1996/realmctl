@@ -242,3 +242,27 @@ func TestCountersSurviveButRulesAreDetached(t *testing.T) {
 		t.Fatal("duplicate hook")
 	}
 }
+
+func TestPruneOnlyExpiredUnreferencedLifetimeTotals(t *testing.T) {
+	c := New(t.TempDir())
+	r := sampleRule()
+	r.Enabled = false
+	c.lastRules = []model.Rule{r}
+	c.lastConfig.Quotas = []model.Quota{{Scope: "port", Ref: "9999"}, {Scope: "target", Ref: "quota.example"}}
+	keep := []string{"", "@server", "@target/192.0.2.3", "@port/8400", "1234", "@port/9999", "@target/quota.example", "daily", "monthly"}
+	for _, key := range append(keep, "expired") {
+		c.data.Total[key] = Bytes{RX: 99}
+		c.data.Total[leg(key, true)] = Bytes{TX: 88}
+	}
+	c.data.Daily["2026-12-01"] = map[string]Bytes{"daily": {RX: 9}}
+	c.data.Monthly["2026-11"] = map[string]Bytes{">monthly": {TX: 8}}
+	c.pruneInactive()
+	for _, key := range keep {
+		if c.data.Total[key].RX != 99 || c.data.Total[leg(key, true)].TX != 88 {
+			t.Fatal(key, "lost usage")
+		}
+	}
+	if len(c.data.Total) != 2*len(keep) {
+		t.Fatal("retained orphan", c.data.Total)
+	}
+}

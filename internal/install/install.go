@@ -69,7 +69,12 @@ func DownloadRealm(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	dest := filepath.Join(dir, "realm")
-	tmp := dest + ".tmp"
+	stage, err := os.MkdirTemp(dir, ".realm-download-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	tmp := filepath.Join(stage, "realm")
 	if err := extractRealm(bytes.NewReader(payload), tmp); err != nil {
 		os.Remove(tmp)
 		return "", err

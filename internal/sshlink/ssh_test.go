@@ -50,3 +50,20 @@ func TestOnlyLocalInventoryAndLoopback(t *testing.T) {
 		t.Fatal("accepted writable inventory")
 	}
 }
+
+func TestCustomControlPortReachesLoopbackOnly(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct{ target, expected string }{
+		{"ops@node.example:2222", "-l ops -p 2222 -W 127.0.0.1:8688 node.example"},
+		{"root@[2001:db8::17]:6022", "-l root -p 6022 -W 127.0.0.1:8688 2001:db8::17"},
+		{"office", "-W 127.0.0.1:8688 office"},
+	} {
+		if err := UpdateInventory(dir, []string{tc.target}, false); err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := command(context.Background(), dir, tc.target, "127.0.0.1:8688", "")
+		if err != nil || !strings.HasSuffix(strings.Join(cmd.Args, " "), tc.expected) {
+			t.Fatal(tc, err)
+		}
+	}
+}

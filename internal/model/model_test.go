@@ -53,3 +53,15 @@ func TestCustomDNSPortsAreNotLegacyDefaults(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFreshPanelUsesLoopbackPreservesExistingListen(t *testing.T) {
+	st := NewState()
+	if st.Settings.APIListen != "127.0.0.1:8686" {
+		t.Fatal(st.Settings.APIListen)
+	}
+	st.Settings.APIListen = "10.2.3.4:7777"
+	Normalize(&st)
+	if st.Settings.APIListen != "10.2.3.4:7777" {
+		t.Fatal("changed existing address")
+	}
+}

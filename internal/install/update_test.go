@@ -25,10 +25,10 @@ func TestSelfAsset(t *testing.T) {
 }
 
 func TestSumOf(t *testing.T) {
-	sums := "abc  realmctl-linux-amd64\n" +
-		"def *realmctl-linux-arm64\n"
+	want := strings.Repeat("df", 32)
+	sums := strings.Repeat("ac", 32) + "  realmctl-linux-amd64\n" + strings.ToUpper(want) + " *realmctl-linux-arm64\n"
 	got, err := sumOf(sums, "realmctl-linux-arm64")
-	if err != nil || got != "def" {
+	if err != nil || got != want {
 		t.Fatal(got, err)
 	}
 	if _, err := sumOf(sums, "missing"); err == nil {
@@ -131,5 +131,30 @@ func TestReleaseURLUsesVersion(t *testing.T) {
 	got := releaseURL("v0.1.3", "realmctl-linux-amd64")
 	if !strings.Contains(got, "/download/v0.1.3/realmctl-linux-amd64") {
 		t.Fatal(got)
+	}
+}
+
+func TestOfficialManifestAndMirrorTrust(t *testing.T) {
+	line := strings.Repeat("a", 64) + "  controller\n"
+	for _, data := range []string{line + line, "abc  controller\n", strings.Repeat("z", 64) + "  controller\n"} {
+		if _, err := sumOf(data, "controller"); err == nil {
+			t.Fatal("accepted malformed digest")
+		}
+	}
+	if got, err := manifestVersion("# realmctl v0.2.0\n"+line, ""); err != nil || got != "v0.2.0" {
+		t.Fatal(got, err)
+	}
+	if got, err := manifestVersion(line, "v0.1.7"); err != nil || got != "v0.1.7" {
+		t.Fatal(got, err)
+	}
+	if _, err := manifestVersion("# realmctl v0.2.0\n"+line, "v0.1.7"); err == nil {
+		t.Fatal("mismatch")
+	}
+	raw := releaseURL("v0.2.0", "realmctl-linux-amd64")
+	for _, mode := range []string{"", "direct", "http://mirror.invalid", "https://u@mirror.invalid/"} {
+		t.Setenv("REALMCTL_MIRROR", mode)
+		if list := releaseCandidates(raw, true); len(list) != 1 || list[0] != raw {
+			t.Fatal(list)
+		}
 	}
 }

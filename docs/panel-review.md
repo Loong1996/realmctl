@@ -46,7 +46,7 @@
 
 | 优先级 | 观察和建议 | 验收方式 |
 | --- | --- | --- |
-| 高 | **明确远程访问方式。** 默认仍是 `0.0.0.0:8686` 上的 HTTP，本次保留兼容性并补充[本机监听与 SSH 隧道示例](../README.md#使用面板)。下一次发布可考虑新安装默认回环监听，显式选择远程访问。依据见 [OWASP 传输保护](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html#use-tls-for-all-pages) 和 [OpenSSH 本地端口转发](https://man.openbsd.org/ssh.1#L) | 旧安装保留原地址，新安装可通过本机或隧道访问，命令行明确提示实际监听范围 |
+| 高 | **明确远程访问方式。** v0.2.0 已将新安装默认值调整为 `127.0.0.1:8686`，升级时保留原监听地址。参见[本机监听与 SSH 隧道示例](../README.md#使用面板)。依据见 [OWASP 传输保护](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html#use-tls-for-all-pages) 和 [OpenSSH 本地端口转发](https://man.openbsd.org/ssh.1#L) | 旧安装保留原地址，新安装可通过本机或隧道访问，命令行明确提示实际监听范围 |
 | 高 | **对照编辑冲突。** 后续版本已在面板加入记录版本检查，拒绝用过期表单覆盖新配置。下一步可展示字段级差异 | 一个窗口改端口，另一个窗口保存旧表单时收到冲突提示，并可查看新旧差异 |
 | 高 | **补齐系统防火墙共存测试。** 本次验证了隔离环境内的 nftables、iptables 和 ipset。已开启 firewalld 或 ufw 的系统还需要单独验证 | 在独立测试机上用现有规则作为基线，验证启停、域名变化、重启后恢复和卸载清理，不影响其他服务 |
 | 中 | **让脚本识别部分失败。** `sync` 已区分成功与异常的文本，但同步接口返回成功时命令仍可能以 0 退出。现有脚本应检查 `--json` 的 `realm_error` 与 `firewall_error` | 为严格检查提供兼容选项，分别验证完全成功、进程失败和防火墙失败 |

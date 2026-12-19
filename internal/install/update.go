@@ -91,14 +91,18 @@ func releaseURL(version, name string) string {
 }
 
 func fetchSums(ctx context.Context, asset string) (string, string, error) {
-	raw, version, err := fetchFirst(ctx, releaseCandidates(releaseURL("", "SHA256SUMS"), false), "校验文件", 1<<20, func(buf []byte) error {
+	raw, version, err := fetchFirst(ctx, []string{releaseURL("", "SHA256SUMS")}, "校验文件", 1<<20, func(buf []byte) error {
 		_, err := sumOf(string(buf), asset)
 		return err
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("下载校验文件：%w", err)
 	}
-	return string(raw), version, nil
+	tag, err := manifestVersion(string(raw), version)
+	if err != nil {
+		return "", "", err
+	}
+	return string(raw), tag, nil
 }
 
 func fetchChecked(ctx context.Context, rawURL, label string, limit int64, check func([]byte) error) ([]byte, error) {
@@ -131,17 +135,21 @@ func fetchFirst(ctx context.Context, urls []string, label string, limit int64, c
 func releaseCandidates(raw string, mirrorsFirst bool) []string {
 	mode := strings.TrimSpace(os.Getenv("REALMCTL_MIRROR"))
 	switch mode {
-	case "direct", "off", "github":
+	case "", "direct", "off", "github":
 		return []string{raw}
 	}
 	var prefixes []string
-	if mode == "" || mode == "auto" {
+	if mode == "auto" {
 		prefixes = []string{
 			"https://gh-proxy.com/",
 			"https://ghfast.top/",
 			"https://api.gitproxy.dev/",
 		}
 	} else {
+		u, err := url.Parse(mode)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return []string{raw}
+		}
 		prefix := mode
 		if !strings.HasSuffix(prefix, "/") {
 			prefix += "/"
@@ -174,10 +182,16 @@ func fetchVersioned(ctx context.Context, rawURL, label string, limit int64) ([]b
 	if err != nil {
 		return nil, "", err
 	}
+	if req.URL.Scheme != "https" || req.URL.Hostname() == "" || req.URL.User != nil {
+		return nil, "", fmt.Errorf("下载地址必须使用 HTTPS")
+	}
 	req.Header.Set("User-Agent", "realmctl")
 	var version string
 	client := githubClient()
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || req.URL.User != nil {
+			return fmt.Errorf("拒绝非 HTTPS 下载重定向")
+		}
 		if version == "" {
 			version = versionFromURL(req.URL)
 		}
@@ -212,25 +226,44 @@ func versionFromURL(u *url.URL) string {
 	}
 	parts := strings.Split(u.Path, "/")
 	for i, part := range parts {
-		if part == "download" && i+1 < len(parts) && strings.HasPrefix(parts[i+1], "v") {
+		if part == "download" && i+1 < len(parts) && releaseTag.MatchString(parts[i+1]) {
 			return parts[i+1]
 		}
 	}
 	return ""
 }
 
+// Official manifests carry the release version so the binary remains
+// pinned even when a new release becomes latest during an update.
+func manifestVersion(raw, redirect string) (string, error) {
+	line, _, _ := strings.Cut(raw, "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 2 || fields[0] != "#" || fields[1] != "realmctl" {
+		return redirect, nil
+	}
+	if len(fields) != 3 || !releaseTag.MatchString(fields[2]) || redirect != "" && fields[2] != redirect {
+		return "", fmt.Errorf("下载版本和校验清单不一致")
+	}
+	return fields[2], nil
+}
+
 func sumOf(sums, name string) (string, error) {
+	var found string
 	for _, line := range strings.Split(sums, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) != 2 {
+		if len(fields) != 2 || strings.TrimPrefix(fields[1], "*") != name {
 			continue
 		}
-		file := strings.TrimPrefix(fields[1], "*")
-		if file == name {
-			return strings.ToLower(fields[0]), nil
+		raw, err := hex.DecodeString(fields[0])
+		if err != nil || len(raw) != sha256.Size || found != "" {
+			return "", fmt.Errorf("%s 的 SHA-256 无效或重复", name)
 		}
+		found = strings.ToLower(fields[0])
 	}
-	return "", fmt.Errorf("校验文件里没有 %s", name)
+	if found == "" {
+		return "", fmt.Errorf("校验文件里没有 %s", name)
+	}
+	return found, nil
 }
 
 func fileSum(path string) (string, error) {
@@ -262,6 +295,10 @@ func replaceFile(path string, data []byte) error {
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return fmt.Errorf("写入新程序：%w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
 	}
 	if err := f.Chmod(0o755); err != nil {
 		f.Close()

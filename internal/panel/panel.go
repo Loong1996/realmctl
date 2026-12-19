@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"realmctl/internal/access"
 	"realmctl/internal/daemon"
 	"realmctl/internal/model"
 	"realmctl/internal/web"
@@ -66,6 +67,8 @@ func RunWithOptions(dataDir, listen string, opts Options) error {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    32 << 10,
 	}
 	scheme := "http"
 	if opts.enabled() || st.Settings.PanelHTTPS {
@@ -115,6 +118,7 @@ func RunWithOptions(dataDir, listen string, opts Options) error {
 }
 
 func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
+	var attempts access.Failures
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setFrame(w.Header())
 		switch {
@@ -122,17 +126,30 @@ func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		case strings.HasPrefix(r.URL.Path, "/api/"):
 			login := r.URL.Path == "/api/login" && r.Method == http.MethodPost
-			got := bearer(r)
-			if login && got == "" {
+			if !sameOrigin(r) {
+				writeJSON(w, 403, map[string]string{"error": "面板只接受同源请求"})
+				return
+			}
+			if login {
+				if attempts.Blocked(r, 12) {
+					w.Header().Set("Retry-After", "60")
+					writeJSON(w, 429, map[string]string{"error": "登录失败次数过多，请在一分钟后重试"})
+					return
+				}
+				w = &loginResponse{ResponseWriter: w, request: r, failures: &attempts}
+			}
+			got, form := access.Token(r)
+			if login && form {
 				var body struct {
 					Token string `json:"token"`
 				}
-				raw, _ := io.ReadAll(io.LimitReader(r.Body, 2048))
+				raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
 				_ = r.Body.Close()
 				r.Body = http.NoBody
 				r.ContentLength = 0
-				_ = json.Unmarshal(raw, &body)
-				got = strings.TrimSpace(body.Token)
+				if err == nil && json.Unmarshal(raw, &body) == nil {
+					got = strings.TrimSpace(body.Token)
+				}
 			}
 			if strings.HasPrefix(got, "rctl_") && proxy != nil {
 				// The local API checks revocation and scope on every request.
@@ -166,20 +183,18 @@ func authorizeUpstream(r *http.Request, owner string) {
 	}
 	r.Header.Del("X-Realmctl-Token")
 	r.Header.Del("X-Realmctl-Operator")
+	r.Header.Del("Cookie")
+	r.Header.Del("Proxy-Authorization")
 	r.Header.Set("Authorization", "Bearer "+token)
-}
-
-func bearer(r *http.Request) string {
-	h := r.Header.Get("Authorization")
-	if strings.HasPrefix(strings.ToLower(h), "bearer ") {
-		return strings.TrimSpace(h[7:])
-	}
-	return strings.TrimSpace(r.Header.Get("X-Realmctl-Token"))
 }
 
 func setFrame(h http.Header) {
 	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
 	h.Set("X-Frame-Options", "DENY")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

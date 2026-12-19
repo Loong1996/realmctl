@@ -25,6 +25,7 @@ import (
 // credentials or other delegation data. Every server contributes its own
 // snapshot; no second-hop management calls are made.
 type NodeSummary struct {
+	StorageWarning       string                  `json:"storage_warning,omitempty"`
 	SupportsTraffic      bool                    `json:"supports_traffic_policy,omitempty"`
 	SupportsTransactions bool                    `json:"supports_rule_transactions,omitempty"`
 	Hostname             string                  `json:"hostname"`
@@ -72,7 +73,7 @@ func (s *Server) summary(role string) NodeSummary {
 	st := s.Engine.Store.Snapshot()
 	status := s.Engine.Status()
 	host, _ := os.Hostname()
-	return NodeSummary{SupportsTraffic: true, SupportsTransactions: true, Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
+	return NodeSummary{StorageWarning: s.storageWarning(), SupportsTraffic: true, SupportsTransactions: true, Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
 		EntryHost: st.Settings.EntryHost, RealmRunning: status.RealmRunning, RealmError: status.RealmError,
 		FirewallError: status.FirewallError, Firewall: status.FirewallBackend, Sync: status.LastSync,
 		Rules: st.Rules, Targets: st.Targets, Live: s.metrics.Snapshot()}
@@ -328,12 +329,17 @@ func (s *Server) Monitor(ctx context.Context) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	last := time.Time{}
+	var checkedDirectory time.Time
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		s.Engine.SampleTraffic(ctx)
 		st := s.Engine.Store.Snapshot()
+		if time.Since(checkedDirectory) >= time.Minute {
+			s.alarms.retainServers(st.Servers)
+			checkedDirectory = time.Now()
+		}
 		status := s.Engine.Status()
 		if status.LastSync != "" {
 			if st.Settings.Monitor && time.Since(last) >= 30*time.Second {

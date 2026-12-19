@@ -85,7 +85,7 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh app traffic doctor service update completion version help" "$cur"
+    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh app traffic doctor storage service update completion version help" "$cur"
     return
   fi
 
@@ -96,7 +96,7 @@ _realmctl() {
     serve)
       _realmctl_words "--listen --api-listen --api-origin --api-cert --api-key" "$cur"
       ;;
-    status|sync)
+    status|sync|storage)
       _realmctl_words "--json" "$cur"
       ;;
     doctor)

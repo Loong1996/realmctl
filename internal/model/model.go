@@ -130,7 +130,7 @@ type Event struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		APIListen:      "0.0.0.0:8686",
+		APIListen:      "127.0.0.1:8686",
 		LogLevel:       "warn",
 		DNSIntervalSec: 60,
 		Nameservers:    []string{"119.29.29.29", "223.5.5.5"},
@@ -155,7 +155,7 @@ func NewState() State {
 func NewToken() string {
 	buf := make([]byte, 18)
 	if _, err := rand.Read(buf); err != nil {
-		return hex.EncodeToString([]byte(time.Now().UTC().Format(time.RFC3339Nano)))
+		panic("secure randomness unavailable")
 	}
 	return hex.EncodeToString(buf)
 }

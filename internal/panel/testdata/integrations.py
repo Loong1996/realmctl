@@ -45,7 +45,7 @@ def exercise(browser, panel, origin, callback):
             page.route(panel + "/api/" + resource, labels)
     login(page, panel, "test-panel")
     if os.environ.get("REALMCTL_TEST_AXE"):
-        page.add_script_tag(path=os.environ["REALMCTL_TEST_AXE"])
+        page.evaluate(Path(os.environ["REALMCTL_TEST_AXE"]).read_text())
     click(page, "应用接入")
     sheet = page.locator("dialog.integration-sheet")
     expect(sheet).to_contain_text("还没有接入应用")

@@ -8,6 +8,8 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.2.0 升级说明](docs/releases/v0.2.0.md)
+
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript SDK](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
 **[多机管理与 SSH 批量安装](docs/fleet.md)** · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
@@ -81,27 +83,33 @@ sudo ./realmctl traffic quota list
 
 ## 一键安装
 
-在 Linux 上执行。脚本下载 GitHub 上最新发布的 realmctl（amd64、arm64 或 armv7），核对 SHA256，放进 `~/realmctl/`，并下载配套的 realm。要使用 `main` 分支中尚未发布的功能，请[从源码编译](#自己编译)。
+适用于 Linux amd64、ARM64 和 ARMv7。通过 [GitHub Release](https://github.com/Loong1996/realmctl/releases/latest) 安装最新稳定版。默认目录为 `~/realmctl`，下载并校验程序后才替换，保留 `data/` 和已有可执行的 Realm。安装脚本不会自动启动或重启服务。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh | sh
+```sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/latest/download/install.sh | sh
+cd ~/realmctl
+sudo ./realmctl doctor
 ```
 
-指定版本或目录：
+如需先审阅脚本或固定版本，使用以下命令。检查后再执行最后一行。升级时 `REALMCTL_HOME` 应指向现有程序目录。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh | \
-  REALMCTL_VERSION=v0.1.0 REALMCTL_HOME="$HOME/realmctl" sh
+```sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.2.0/install.sh -o install.sh
+less install.sh
+REALMCTL_VERSION=v0.2.0 REALMCTL_HOME="$HOME/realmctl" sh install.sh
 ```
 
-校验文件优先从 GitHub 下载。安装包默认先走 `gh-proxy.com`、`ghfast.top`、`api.gitproxy.dev`，用这份 SHA256 核对，对不上就换下一个，最后才直连 GitHub。GitHub 校验文件下不到时，才改从这些镜像取。只要官方源：`REALMCTL_MIRROR=direct`。换一个镜像前缀：`REALMCTL_MIRROR=https://example.com/`。`realm install` 和 `update` 用同一套地址。
+| 选项 | 含义 |
+|---|---|
+| `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
+| `REALMCTL_INSTALL_DEPS=1` | 使用本机软件源补齐缺失的系统工具，需 root。默认关闭，也可在安装后执行 `sudo ./realmctl doctor --install` |
+| `REALMCTL_COMPLETION=0` | 跳过 Bash 补全安装 |
+| `REALMCTL_MIRROR=direct` | 默认直连 GitHub。`auto` 对程序包先尝试内置镜像，或设置单个 HTTPS 镜像前缀。校验文件只从 GitHub 取得 |
+| `REALMCTL_SHA256` | 仅配合指定版本，使用从可信渠道核对的对应架构二进制 SHA-256，跳过清单下载 |
 
-这些文件由发版 workflow 编译，安装脚本按文件名直接下载：
+脚本本身需要 curl 或 wget、sha256sum、awk 和常用系统工具。`realmctl update` 也只信任官方校验清单。`realmctl realm install` 使用程序内固定的上游版本和摘要。跨版本升级请先核对[备份与回退步骤](docs/operations.md#升级备份与回退)。
 
-- `realmctl-linux-amd64`
-- `realmctl-linux-arm64`
-- `realmctl-linux-armv7`
-- `SHA256SUMS`
+**离线使用**　下载 [Linux 离线包](https://github.com/Loong1996/realmctl/releases/latest/download/realmctl-offline-linux.tar.gz) 和 [校验文件](https://github.com/Loong1996/realmctl/releases/latest/download/SHA256SUMS)，核对压缩包后解压。在 `realmctl-offline` 目录运行 `sh prepare.sh`。包内含三种架构的程序、Realm v2.9.6 原始压缩包、源码、使用说明和 SDK。第三方也可单独下载 [SDK 压缩包](https://github.com/Loong1996/realmctl/releases/latest/download/realmctl-sdk.zip)。
 
 ## 目录
 
@@ -122,10 +130,14 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh 
     traffic.recent.json # 两次完整保存之间的增量，合并后移除
     alerts.json        # 告警记录
     realm.toml
-    realm.log
+    realm.log          # Realm 标准输出
+    realm.stderr.log   # Realm 标准错误
+    log-archive/       # 每个流最多保留 3 份归档，旧版超大日志单独保留
 ```
 
 无论在哪个目录执行，数据都在可执行文件旁边的 `data/`。要用别的位置：`--data` 或环境变量 `REALMCTL_DATA`。
+
+执行 `sudo ./realmctl storage` 可查看运行日志、审计、流量和历史的磁盘占用。两类 Realm 运行日志分别按 8 MiB 滚动，合计最多 64 MiB。旧版大日志、手工备份和系统日志另计。详细限制见[长期运行说明](docs/operations.md#磁盘占用)。
 
 ## 在服务器上
 
@@ -164,7 +176,7 @@ sudo ./realmctl panel
 
 面板随 Go 程序一起编译，脚本、样式、图标和背景均从本机加载。要体验本地修改，请使用[自己编译](#自己编译)生成的程序。安装脚本下载已发版的文件。
 
-面板默认监听 `0.0.0.0:8686`，未启用 HTTPS 时使用明文 HTTP。远程访问请使用[HTTPS 和个人账号](docs/fleet.md#https-与个人账号)，或只监听回环地址，通过 [SSH 隧道](https://man.openbsd.org/ssh.1#L)访问。
+新安装的临时面板默认监听 `127.0.0.1:8686`。已有机器保留保存的地址。未启用 HTTPS 时使用明文 HTTP。远程访问请使用[HTTPS 和个人账号](docs/fleet.md#https-与个人账号)，或只监听回环地址，通过 [SSH 隧道](https://man.openbsd.org/ssh.1#L)访问。
 
 使用自有证书时指定 `--cert` 和 `--key`。内网自签名模式可用 `sudo ./realmctl panel --https`，启动时请核对终端打印的指纹。浏览器与面板的 HTTPS 证书和机器间的 mTLS 配对证书独立。
 
@@ -251,6 +263,7 @@ realmctl ssh check - < hosts.txt
 realmctl ssh install --manage --meter [--deps] --group 内网 - < hosts.txt
 realmctl peer list
 realmctl doctor [--install] [--json]
+realmctl storage [--json]
 realmctl traffic [on|off]
 realmctl traffic settings [--backend auto|nft|iptables] [--interfaces all|physical|eth0,eth1]
 realmctl traffic report --scope server --side host
@@ -308,9 +321,4 @@ arm64 把 `GOARCH` 换成 `arm64`。也可以用 `make linux-amd64`、`make linu
 
 ## 发版
 
-推送 `v*` 标签后，GitHub Actions 编译上面三个 Linux 文件和 `SHA256SUMS`，并挂到同名 Release 上。一键安装用的就是这组文件。
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
+对已验证提交推送未使用的 `vX.Y.Z` 标签。GitHub Actions 会校验、测试、构建三个架构的二进制，按固定摘要验证上游 Realm 并试运行离线包。发布附件包括三个程序、`install.sh`、`realmctl-offline-linux.tar.gz`、`realmctl-sdk.zip` 和 `SHA256SUMS`。如存在 `docs/releases/<标签>.md`，使用该文件作为发布说明。

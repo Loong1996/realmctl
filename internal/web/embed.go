@@ -1,7 +1,10 @@
 package web
 
 import (
+	"bytes"
+	"crypto/rand"
 	"embed"
+	"encoding/base64"
 	"net/http"
 	"path"
 	"strings"
@@ -35,6 +38,15 @@ func Serve(w http.ResponseWriter, r *http.Request) {
 	case "", "index.html":
 		typ = "text/html; charset=utf-8"
 		body, err = IndexHTML(version.Current())
+		var nonce [18]byte
+		if _, e := rand.Read(nonce[:]); e != nil {
+			http.Error(w, "无法准备面板", http.StatusInternalServerError)
+			return
+		}
+		token := base64.RawStdEncoding.EncodeToString(nonce[:])
+		body = bytes.Replace(body, []byte("<script>"), []byte(`<script nonce="`+token+`">`), 1)
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'nonce-"+token+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 	case "favicon.ico":
 		w.WriteHeader(http.StatusNoContent)
 		return
