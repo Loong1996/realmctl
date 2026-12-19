@@ -33,6 +33,9 @@ type envelope struct {
 	Code     int             `json:"code,omitempty"`
 }
 type dispatch struct {
+	ctx     context.Context
+	claimed chan struct{}
+	until   time.Time
 	peer    string
 	request envelope
 	result  chan envelope
@@ -48,7 +51,7 @@ func (m *Manager) reverseCall(ctx context.Context, id, method, path string, body
 	if !allowedOperation(method, path) {
 		return 0, nil, errors.New("不支持该操作")
 	}
-	item := dispatch{peer: id, result: make(chan envelope, 1), request: envelope{ID: model.NewToken(), Method: method, Path: path, Match: match, Operator: Operator(ctx)}}
+	item := dispatch{ctx: ctx, claimed: make(chan struct{}), until: time.Now().Add(4 * time.Second), peer: id, result: make(chan envelope, 1), request: envelope{ID: model.NewToken(), Method: method, Path: path, Match: match, Operator: Operator(ctx)}}
 	if body != nil {
 		raw, err := io.ReadAll(io.LimitReader(body, (1<<20)+1))
 		if err != nil || len(raw) > 1<<20 || len(raw) > 0 && !json.Valid(raw) {
@@ -63,12 +66,31 @@ func (m *Manager) reverseCall(ctx context.Context, id, method, path string, body
 	m.pending[item.request.ID] = item
 	m.mu.Unlock()
 	defer func() { m.mu.Lock(); delete(m.pending, item.request.ID); m.mu.Unlock() }()
-	select {
-	case q <- item:
-	case <-ctx.Done():
-		return 0, nil, ctx.Err()
-	case <-time.After(4 * time.Second):
-		return 0, nil, errors.New("被控端尚未连入或正忙，请检查主动连接和授权")
+	// A poll from a disconnected session can briefly remain readable. Only
+	// advertise the job ID until one authenticated poller claims it. Even if
+	// a notification is lost the operation itself is released at most once.
+	timer := time.NewTimer(time.Until(item.until))
+	defer timer.Stop()
+offer:
+	for {
+		select {
+		case q <- item:
+		case <-item.claimed:
+			break offer
+		case <-ctx.Done():
+			return 0, nil, ctx.Err()
+		case <-timer.C:
+			m.mu.Lock()
+			select {
+			case <-item.claimed:
+				m.mu.Unlock()
+				break offer
+			default:
+				delete(m.pending, item.request.ID)
+				m.mu.Unlock()
+				return 0, nil, errors.New("被控端尚未连入或正忙，请检查主动连接和授权")
+			}
+		}
 	}
 	select {
 	case <-ctx.Done():
@@ -115,12 +137,49 @@ func (m *Manager) nextReverse(w http.ResponseWriter, r *http.Request, id string)
 		// forgetting the pairing or changing to another transport.
 		for _, s := range m.store.Snapshot().Servers {
 			if s.ID == id && s.Reverse {
-				reply(w, 200, item.request)
+				reply(w, 200, envelope{ID: item.request.ID})
 				return
 			}
 		}
 		fail(w, 403, "该连接已移除")
 	}
+}
+
+func (m *Manager) claimReverse(w http.ResponseWriter, r *http.Request, id string) {
+	var offer envelope
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&offer) != nil || offer.ID == "" {
+		fail(w, 400, "无效的请求编号")
+		return
+	}
+	st := m.store.Snapshot()
+	authorized := false
+	for _, s := range st.Servers {
+		if s.ID == id && s.Reverse {
+			authorized = true
+			break
+		}
+	}
+	if !authorized || st.Settings.PeerListen == "" {
+		fail(w, 403, "没有反向连接授权")
+		return
+	}
+	m.mu.Lock()
+	item, ok := m.pending[offer.ID]
+	if !ok || item.peer != id || item.ctx.Err() != nil || !time.Now().Before(item.until) {
+		m.mu.Unlock()
+		fail(w, 404, "请求已过期")
+		return
+	}
+	select {
+	case <-item.claimed:
+		m.mu.Unlock()
+		fail(w, 409, "请求已领取")
+		return
+	default:
+		close(item.claimed)
+	}
+	m.mu.Unlock()
+	reply(w, 200, item.request)
 }
 
 func (m *Manager) acceptReverse(w http.ResponseWriter, r *http.Request, id string) {
@@ -294,7 +353,16 @@ func (m *Manager) poll(ctx context.Context, remote model.LinkedServer) {
 			continue
 		}
 		backoff = time.Second
-		if task.ID == "" {
+		if task.ID == "" || len(task.ID) > 128 {
+			continue
+		}
+		id := task.ID
+		offer, _ := json.Marshal(envelope{ID: id})
+		claimCtx, end := context.WithTimeout(ctx, 6*time.Second)
+		status, data, err = m.call(claimCtx, remote, http.MethodPost, "/reverse/claim", bytes.NewReader(offer), "")
+		end()
+		task = envelope{}
+		if err != nil || status != 200 || ctx.Err() != nil || json.Unmarshal(data, &task) != nil || task.ID != id {
 			continue
 		}
 		if len(task.ID) > 128 || len(task.Match) > 100 || len(task.Body) > 1<<20 || !allowedOperation(task.Method, task.Path) {

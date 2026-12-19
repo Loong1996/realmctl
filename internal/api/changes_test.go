@@ -18,14 +18,20 @@ func TestPreviewBatchRestoreAndTransfer(t *testing.T) {
 	cfg := func(path string) struct {
 		Revision string
 		Document model.Config
-	} { var res struct {
-		Revision string
-		Document model.Config
-	}; raw := a.send("GET", path+"/config", nil, "", 200); for _, hidden := range []string{a.token, b.token, c.token, `"token"`, `"certificate"`, `"realm_bin"`, `"servers"`, `"controllers"`, `"users"`, `"ssh"`} {
-		if bytes.Contains(raw, []byte(hidden)) {
-			t.Fatal("private data in backup")
+	} {
+		var res struct {
+			Revision string
+			Document model.Config
 		}
-	}; a.getResult(raw, &res); return res }
+		raw := a.send("GET", path+"/config", nil, "", 200)
+		for _, hidden := range []string{a.token, b.token, c.token, `"token"`, `"certificate"`, `"realm_bin"`, `"servers"`, `"controllers"`, `"users"`, `"ssh"`} {
+			if bytes.Contains(raw, []byte(hidden)) {
+				t.Fatal("private data in backup")
+			}
+		}
+		a.getResult(raw, &res)
+		return res
+	}
 	source := cfg(from)
 	a.send("POST", to+"/allows", map[string]any{"value": "203.0.113.15", "kind": "ip"}, "", 200)
 	original := cfg(to)

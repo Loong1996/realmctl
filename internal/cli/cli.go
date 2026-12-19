@@ -203,17 +203,25 @@ func (a *app) status() error {
 	if a.json {
 		// Offline status reads state.json directly, unlike the public overview.
 		// Keep its shape for scripts without printing the local control token.
-		st.Settings.Token = ""
-		for i := range st.Servers {
-			st.Servers[i].Certificate = nil
-		}
-		return printJSON(st)
+		return printJSON(redactStatus(st))
 	}
 	fmt.Printf("版本 %s\n", version.Current())
 	fmt.Println("守护进程没在跑")
 	fmt.Printf("转发 %d 条，白名单 %d 条\n", len(st.Rules), len(st.Allows))
 	fmt.Printf("数据 %s\n", a.dataDir)
 	return nil
+}
+
+func redactStatus(st model.State) model.State {
+	st.Settings.Token = ""
+	st.Operators = nil
+	st.Callbacks = nil
+	st.Servers = append([]model.LinkedServer(nil), st.Servers...)
+	for i := range st.Servers {
+		st.Servers[i].Certificate = nil
+		st.Servers[i].SSH = ""
+	}
+	return st
 }
 
 func (a *app) sync() error {

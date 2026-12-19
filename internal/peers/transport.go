@@ -86,6 +86,10 @@ func (m *Manager) servePeer(w http.ResponseWriter, r *http.Request) {
 		m.acceptReverse(w, r, id)
 		return
 	}
+	if r.Method == http.MethodPost && r.URL.Path == "/reverse/claim" {
+		m.claimReverse(w, r, id)
+		return
+	}
 	if r.Method == http.MethodPost && r.URL.Path == "/reverse/next" {
 		m.nextReverse(w, r, id)
 		return
