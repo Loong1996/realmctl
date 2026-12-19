@@ -62,11 +62,11 @@ func TestPanelBrowser(t *testing.T) {
 }
 
 func browserPanel(t *testing.T, seed func(*model.State)) string {
-	addr, _ := browserNode(t, seed)
+	addr, _ := browserNode(t, false, seed)
 	return addr
 }
 
-func browserNode(t *testing.T, seed func(*model.State)) (string, *api.Server) {
+func browserNode(t *testing.T, https bool, seed func(*model.State)) (string, *api.Server) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -111,7 +111,16 @@ func browserNode(t *testing.T, seed func(*model.State)) (string, *api.Server) {
 		direct(r)
 		authorizeUpstream(r, token)
 	}
-	panel := httptest.NewServer(handler("test-panel", proxy))
+	panel := httptest.NewUnstartedServer(handler("test-panel", proxy))
+	if https {
+		panel.TLS, err = (Options{HTTPS: true}).secure(dir, "127.0.0.1:8686")
+		if err != nil {
+			t.Fatal(err)
+		}
+		panel.StartTLS()
+	} else {
+		panel.Start()
+	}
 	t.Cleanup(panel.Close)
 
 	return panel.URL, service
@@ -121,7 +130,7 @@ func browserNode(t *testing.T, seed func(*model.State)) (string, *api.Server) {
 // requests; no OS firewall changes, external DNS, SSH or traffic collection.
 func fleetPanel(t *testing.T) string {
 	t.Helper()
-	root, a := browserNode(t, func(s *model.State) {
+	root, a := browserNode(t, true, func(s *model.State) {
 		s.Settings.EntryHost = "hk.example.com"
 		s.Allows = []model.Allow{{ID: "home", Kind: "ip", Value: "192.0.2.19", Enabled: true, Remark: "家庭网络"}, {ID: "office", Kind: "ip", Value: "198.51.100.18", Enabled: true, Remark: "办公室", Scoped: true}}
 		s.Rules = []model.Rule{
@@ -132,7 +141,7 @@ func fleetPanel(t *testing.T) string {
 		s.Targets = map[string]model.Target{"jp.example.com": {Name: "东京接入"}, "10.0.0.11": {Name: "家庭 NAS"}, "10.0.0.17": {Name: "会议主机"}}
 	})
 	for i, name := range []string{"东京中转", "杭州边缘"} {
-		_, peer := browserNode(t, func(s *model.State) {
+		_, peer := browserNode(t, false, func(s *model.State) {
 			s.Settings.EntryHost = []string{"jp.example.com", "hz.example.com"}[i]
 			s.Allows = []model.Allow{{ID: "src", Kind: "ip", Value: "192.0.2.9", Enabled: true}}
 			s.Rules = []model.Rule{{ID: "files", Name: "归档", Enabled: true, ListenAddr: "0.0.0.0", ListenPort: 22001 + i, RemoteHost: "10.9.0.1", RemotePort: 22000, TCP: true}}

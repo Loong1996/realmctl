@@ -275,6 +275,8 @@ func run(ctx context.Context, dir, host, script string, in io.Reader) ([]byte, e
 				return nil, errors.New("服务启动失败，已保留安装文件，请检查目标机的 systemd 日志")
 			case 44:
 				return nil, errors.New("已有管理监听地址不在回环接口，未更改。请核对并使用配对码")
+			case 46:
+				return nil, errors.New("目标已安装，但无法开启计量，请检查目标机版本或取消计量选项")
 			case 45:
 				return nil, errors.New("未能开启回环管理端口 8688，请检查端口占用")
 			}

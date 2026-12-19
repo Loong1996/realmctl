@@ -77,6 +77,23 @@ func (a *app) run(args []string) error {
 		return a.peer(args[1:])
 	case "ssh":
 		return a.ssh(args[1:])
+	case "traffic":
+		if len(args) == 2 && (args[1] == "on" || args[1] == "off") {
+			enabled := args[1] == "on"
+			if err := a.saveSettings(ops.SettingsIn{Metering: &enabled}); err != nil {
+				return err
+			}
+			fmt.Println("端口流量计量已设置为", args[1])
+			return nil
+		}
+		if len(args) != 1 {
+			return errors.New("用法：realmctl traffic [on|off]")
+		}
+		var data map[string]any
+		if err := a.call(http.MethodGet, "/api/metrics", nil, &data); err != nil {
+			return err
+		}
+		return printJSON(data)
 	case "sync":
 		return a.sync()
 	case "token", "password":
@@ -985,7 +1002,8 @@ const usage = `用法
   realmctl ssh allow 主机别名 [用户@主机:端口 …]
   realmctl ssh list | remove 主机别名
   realmctl ssh check 主机别名 …
-  realmctl ssh install [--manage] 主机别名 …
+  realmctl ssh install [--manage] [--meter] [--group 名称] 主机别名 …
+  realmctl traffic [on|off]
   realmctl realm install
       下载官方 realm 到程序旁边的 realm 文件。
   realmctl service install

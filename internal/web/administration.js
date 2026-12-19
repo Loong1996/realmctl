@@ -89,6 +89,8 @@ export function openDeploy(ctx, onDone) {
   const w = workSheet("SSH 批量安装", "deploy-sheet");
   const { body, actions, run, dlg, signal } = w;
   const report = h("div", { class: "report", role: "status" });
+  const group = text("", "选填，如亚太");
+  const meter = check("同时开启端口流量计量（需 nftables）", "metering");
   let poll, selected, permissions, runInstall, inspect;
   const update = job => {
     if (!dlg.open) return;
@@ -98,7 +100,7 @@ export function openDeploy(ctx, onDone) {
       h("ul", { class: "group" }, job.items.map(row => h("li", { class: "job-row" },
         h("strong", {}, row.host), h("span", { class: row.error ? "error" : "hint" }, row.error || row.stage),
         row.server && button("打开", "next", () => { dlg.close(); ctx.select(row.server); }, "link")))));
-    selected.disabled = permissions.disabled = inspect.disabled = runInstall.disabled = pending;
+    selected.disabled = group.disabled = meter.firstChild.disabled = permissions.disabled = inspect.disabled = runInstall.disabled = pending;
     if (pending) {
       clearTimeout(poll);
       poll = setTimeout(async () => {
@@ -106,6 +108,7 @@ export function openDeploy(ctx, onDone) {
         catch (e) { if (dlg.open) w.error.textContent = e.message + " 请重新打开安装窗口核对。"; }
       }, 1100);
     } else if (job.install && complete) onDone?.();
+    if (report.isConnected) report.scrollIntoView({ block: "nearest" });
   };
   async function start(install) {
     const hosts = checked(selected);
@@ -113,7 +116,7 @@ export function openDeploy(ctx, onDone) {
     if (install && !await confirmAction("安装并配对 " + hosts.length + " 台服务器？",
       "将在 " + hosts.join("、") + " 上安装 realmctl 和 realm，启用 systemd 服务并授予本机" + roles[permissions.value] +
       "权限。已有的托管安装将保留规则并重新授权。", "安装并配对", false)) return;
-    const job = await request("/api/ssh/jobs", "POST", { hosts, role: permissions.value, install });
+    const job = await request("/api/ssh/jobs", "POST", { hosts, role: permissions.value, install, group: group.value.trim(), metering: meter.firstChild.checked });
     update(job);
   }
   function load() {
@@ -138,7 +141,7 @@ export function openDeploy(ctx, onDone) {
       actions(...(hosts.length ? [inspect, runInstall] : [button("刷新清单", "reload", load, "primary")]));
       const parts = [hint("仅需目标 SSH 端口。目标机需 Linux、systemd、root 或免交互 sudo。管理服务只监听回环地址，连接时验证双向证书。"),
         add, line(h("h3", {}, "已授权主机 · " + hosts.length), hosts.length && all || ""), selected,
-        field("配对后权限", permissions), hint("关闭窗口不影响任务。重开可查看最近一次结果。"), report];
+        h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, hint("关闭窗口不影响任务。重开可查看最近一次结果。"), report];
       body.replaceChildren(...(hosts.length ? parts : [parts[0], add, hint("清单为空。授权后点「刷新清单」。")]));
       if (job) update(job);
     });

@@ -93,7 +93,7 @@ func Inspect(ctx context.Context, dir, target string) (Inspection, error) {
 
 // Bootstrap returns an invitation to the caller in memory only. Repeating a
 // failed job resumes an already placed installation without replacing data.
-func Bootstrap(ctx context.Context, dir, exeDir, target string, manage bool, stage func(string)) (string, error) {
+func Bootstrap(ctx context.Context, dir, target string, bundles *install.Payloads, manage, metering bool, stage func(string)) (string, error) {
 	stage("检查主机和权限")
 	info, err := Inspect(ctx, dir, target)
 	if err != nil {
@@ -101,7 +101,7 @@ func Bootstrap(ctx context.Context, dir, exeDir, target string, manage bool, sta
 	}
 	if !info.Existing {
 		stage("准备 Linux " + info.Arch + " 安装包")
-		payload, err := install.Payload(ctx, exeDir, info.Arch)
+		payload, err := bundles.For(ctx, info.Arch)
 		if err != nil {
 			return "", err
 		}
@@ -131,6 +131,9 @@ cd "$d"
 `
 	} else if !state.Running || !(strings.HasPrefix(state.Listen, "127.0.0.1:") || strings.HasPrefix(state.Listen, "[::1]:")) {
 		return "", errors.New("已有管理监听不在回环地址或未运行，已保留原配置，请核对后通过配对码连接")
+	}
+	if metering {
+		script += "./realmctl traffic on >/dev/null || exit 46\n"
 	}
 	script += "./realmctl peer invite --json"
 	if manage {

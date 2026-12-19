@@ -32,7 +32,10 @@ def fits(page):
 
 
 def exercise(browser, address):
-    context = browser.new_context(locale="zh-CN", reduced_motion="reduce")
+    # This isolated fixture generates a fresh self-signed certificate.
+    # Trust and hostname verification are tested separately in tls_test.go.
+    assert address.startswith("https://127.0.0.1:")
+    context = browser.new_context(locale="zh-CN", reduced_motion="reduce", ignore_https_errors=True)
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -120,7 +123,7 @@ def exercise(browser, address):
     click(accounts, "创建访问码")
     key = accounts.get_by_label("个人访问码").input_value()
     assert key.startswith("rctl_")
-    viewer = browser.new_context(locale="zh-CN", reduced_motion="reduce").new_page()
+    viewer = browser.new_context(locale="zh-CN", reduced_motion="reduce", ignore_https_errors=True).new_page()
     viewer.on("pageerror", lambda error: errors.append(str(error)))
     login(viewer, address, key)
     expect(viewer.locator(".fleet-server")).to_have_count(1)

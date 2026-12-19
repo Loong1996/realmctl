@@ -18,15 +18,40 @@ import (
 	"realmctl/internal/version"
 )
 
-var bundleLock sync.Mutex
+// Payloads is scoped to a single deployment. Even a large batch only
+// transfers the official archive to the controller once per architecture.
+type Payloads struct {
+	Dir   string
+	mu    sync.Mutex
+	cache map[string][]byte
+}
+
+func (p *Payloads) For(ctx context.Context, arch string) ([]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if payload := p.cache[arch]; payload != nil {
+		return payload, nil
+	}
+	payload, err := Payload(ctx, p.Dir, arch)
+	if err != nil {
+		return nil, err
+	}
+	if p.cache == nil {
+		p.cache = map[string][]byte{}
+	}
+	p.cache[arch] = payload
+	return payload, nil
+}
+
 var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // Payload builds a self-contained deployment archive on the controller. The
 // target never needs Internet access. Only official, pinned realm archives and
 // the running controller build (or an explicitly staged build) are admitted.
 func Payload(ctx context.Context, exeDir, arch string) ([]byte, error) {
-	bundleLock.Lock()
-	defer bundleLock.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

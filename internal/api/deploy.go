@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"realmctl/internal/install"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"realmctl/internal/model"
 	"realmctl/internal/peers"
@@ -61,12 +64,19 @@ func (s *Server) installStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Hosts   []string `json:"hosts"`
-		Install bool     `json:"install"`
-		Role    string   `json:"role"`
+		Hosts    []string `json:"hosts"`
+		Install  bool     `json:"install"`
+		Role     string   `json:"role"`
+		Group    string   `json:"group"`
+		Metering bool     `json:"metering"`
 	}
 	if err := readTargetBody(w, r, &in); err != nil || len(in.Hosts) < 1 || len(in.Hosts) > 64 || (in.Role != peers.Manage && in.Role != peers.Read) {
 		writeErr(w, 400, "请选择 1 到 64 台已授权主机并指定权限")
+		return
+	}
+	in.Group = strings.TrimSpace(in.Group)
+	if len([]rune(in.Group)) > 64 || strings.IndexFunc(in.Group, unicode.IsControl) >= 0 {
+		writeErr(w, 400, "分组名称最多 64 个字符")
 		return
 	}
 	job := &rollout{ID: model.NewToken(), Install: in.Install}
@@ -89,10 +99,11 @@ func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 	q.last = job
 	q.Unlock()
 	writeJSON(w, http.StatusAccepted, q.snapshot())
-	go s.runInstall(job, in.Role == peers.Manage)
+	go s.runInstall(job, in.Role == peers.Manage, in.Metering, in.Group)
 }
 
-func (s *Server) runInstall(job *rollout, manage bool) {
+func (s *Server) runInstall(job *rollout, manage, metering bool, group string) {
+	bundles := &install.Payloads{Dir: s.Engine.ExeDir}
 	q := &s.deployments
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 3)
@@ -119,11 +130,17 @@ func (s *Server) runInstall(job *rollout, manage bool) {
 				}
 			} else {
 				var code string
-				code, err = sshlink.Bootstrap(ctx, s.Engine.DataDir, s.Engine.ExeDir, item.Host, manage, stage)
+				code, err = sshlink.Bootstrap(ctx, s.Engine.DataDir, item.Host, bundles, manage, metering, stage)
 				if err == nil {
 					stage("通过 SSH 验证双向证书")
 					var v peers.ServerView
 					name := item.Host
+					for _, before := range s.Engine.Store.Snapshot().Servers {
+						if before.SSH == item.Host {
+							name = before.Name
+							break
+						}
+					}
 					if len([]rune(name)) > 64 {
 						name = ""
 					}
@@ -133,6 +150,11 @@ func (s *Server) runInstall(job *rollout, manage bool) {
 						item.Server = v.ID
 						item.Stage = "已配对"
 						q.Unlock()
+						if group != "" {
+							if e := s.Peers.Group(v.ID, group); e != nil {
+								err = errors.New("已配对，未能设置分组，请在服务器列表设置")
+							}
+						}
 					} else {
 						err = errors.New("服务已安装，配对未完成。" + err.Error())
 					}

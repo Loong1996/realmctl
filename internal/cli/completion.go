@@ -80,7 +80,7 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh service update completion version help" "$cur"
+    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh traffic service update completion version help" "$cur"
     return
   fi
 
@@ -94,8 +94,11 @@ _realmctl() {
     status|sync)
       _realmctl_words "--json" "$cur"
       ;;
+    traffic)
+      _realmctl_words "on off" "$cur"
+      ;;
     ssh)
-      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove check install" "$cur"; else _realmctl_words "--manage" "$cur"; fi
+      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove check install" "$cur"; else _realmctl_words "--manage --group --meter" "$cur"; fi
       ;;
     peer)
       if [ "$n" -eq 1 ]; then

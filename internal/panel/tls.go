@@ -1,7 +1,8 @@
 package panel
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -74,7 +75,9 @@ func (o Options) certificate(dir, listen string) (tls.Certificate, error) {
 	return pair, nil
 }
 func makeCertificate(listen, name string) ([]byte, error) {
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	// Browsers advertise P-256 support even when the peer certificate
+	// algorithm used for daemon links is not accepted for a web server.
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +108,7 @@ func makeCertificate(listen, name string) ([]byte, error) {
 			}
 		}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &cert, &cert, pub, key)
+	der, err := x509.CreateCertificate(rand.Reader, &cert, &cert, &key.PublicKey, key)
 	if err != nil {
 		return nil, err
 	}
