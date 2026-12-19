@@ -1,6 +1,6 @@
 # realmctl
 
-用一个面板管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。程序留在安装目录里，不往系统目录里拷贝。
+用一个面板管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。支持直接配对、SSH 隧道、被控端主动连接和 SSH 批量安装。
 
 ```
 来源 → 这台机器（realmctl + realm）→ 下一跳
@@ -8,19 +8,37 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[多对多服务器管理和多端口配置指南](docs/servers.md)** · [管理关系图](docs/images/management-graph.webp) · [手机路径图](docs/images/routes-mobile.webp)
+**[多机管理与 SSH 批量安装](docs/fleet.md)** · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
+
+**[多对多配对和多端口配置](docs/servers.md)** · [管理关系图](docs/images/management-graph.webp) · [手机路径图](docs/images/routes-mobile.webp)
 
 [面板使用说明](#使用面板) · [手机界面](docs/images/panel-mobile.webp) · [深色界面](docs/images/panel-dark.webp) · [操作体验评估与改进记录](docs/panel-review.md)
 
+![多机全局总览，离线示例数据](docs/images/fleet-overview.webp)
+
+## 批量接入服务器
+
+如果 A 已运行本版 `serve`，而 B 和 C 只开放 SSH 和业务端口，可在 A 一次完成安装和配对。先确认运行 `serve` 的系统用户已验证目标主机身份，并能用 SSH 密钥登录。目标机需 Linux、systemd 和相应管理权限。下列命令中的主机名均为示例。
+
+```sh
+sudo ./realmctl ssh allow edge-b ops@edge-c.example.org:2222
+sudo ./realmctl ssh check edge-b ops@edge-c.example.org:2222
+sudo ./realmctl ssh install --manage --group 内网 edge-b ops@edge-c.example.org:2222
+```
+
+也可仅执行第一行，再进入「全局视图 → SSH 安装」勾选目标。新安装使用 `/opt/realmctl`，被控端只在回环接口监听管理端口。此前手动安装的服务会保留原样。支持批量读取 `hosts.txt` 和管理端预备离线安装包，详见[安装指南](docs/fleet.md#通过-ssh-批量安装)。
+
+## 转发与来源
+
 ![按目标机器查看转发路径，示例数据](docs/images/routes-map.webp)
 
-默认开启防火墙管理。白名单对这台机器上的所有转发规则生效。
+默认开启防火墙管理。新规则继承全局白名单，也可以[只放行指定来源](docs/fleet.md#规则级白名单)。编辑来源时勾选「仅供指定规则使用」即可避免它进入全局名单。
 
 - 来源 IP、网段直接放行。0.0.0.0/0 表示全部 IPv4 来源，::/0 表示全部 IPv6 来源
 - 来源域名按间隔解析，默认 60 秒，解析到的 IP 才放行。解析失败时继续放行上次成功的地址，直到下一次解析成功
 - 转发端口就是规则里的监听端口，不用再单独加一份端口白名单
 - 这些监听端口上来源不在名单里的新连接会被丢掉
-- 名单为空时，这些端口拒绝所有新连接
+- 匹配的来源集合为空时，该端口拒绝外部新连接
 - SSH（22）、面板端口、本机控制端口 8687 和已配置的服务器管理端口不能用于转发
 
 下一跳可以是 IP 或域名。域名交给 realm 自己解析。来源域名的变化只改防火墙，不重启 realm。转发配置改变时会重写 `realm.toml` 并重启 realm。
@@ -58,6 +76,11 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/realmctl/main/install.sh 
   data/        # 第一次运行生成
     state.json
     peer-identity.pem  # 使用服务器互联后生成，包含本机私钥
+    panel-https.pem    # 使用自签名 HTTPS 时生成，包含独立私钥
+    ssh_hosts          # 管理端本地授权的 SSH 清单
+    history/           # 最近 50 次配置变更
+    traffic.json       # 流量历史
+    alerts.json        # 告警记录
     realm.toml
     realm.log
 ```
@@ -101,7 +124,11 @@ sudo ./realmctl panel
 
 面板随 Go 程序一起编译，脚本、样式、图标和背景均从本机加载。要体验本地修改，请使用[自己编译](#自己编译)生成的程序。安装脚本下载已发版的文件。
 
-面板默认监听 `0.0.0.0:8686`，使用 HTTP。远程管理建议让面板只监听回环地址，通过 [SSH 隧道](https://man.openbsd.org/ssh.1#L)访问。在服务器的程序目录执行下面的命令。
+面板默认监听 `0.0.0.0:8686`，未启用 HTTPS 时使用明文 HTTP。远程访问请使用[HTTPS 和个人账号](docs/fleet.md#https-与个人账号)，或只监听回环地址，通过 [SSH 隧道](https://man.openbsd.org/ssh.1#L)访问。
+
+使用自有证书时指定 `--cert` 和 `--key`。内网自签名模式可用 `sudo ./realmctl panel --https`，启动时请核对终端打印的指纹。浏览器与面板的 HTTPS 证书和机器间的 mTLS 配对证书独立。
+
+如果选择 SSH 本地转发，在服务器的程序目录执行下面的命令。
 
 ```bash
 sudo ./realmctl panel --listen 127.0.0.1:8686
@@ -114,6 +141,8 @@ ssh -N -L 127.0.0.1:8686:127.0.0.1:8686 user@server
 ```
 
 用浏览器打开 `http://127.0.0.1:8686`，输入服务器终端显示的本次密码。面板使用的凭据只保留在当前标签页的会话中。退出登录不会停止转发，也不会关闭面板。用完后在启动面板的终端按 `Ctrl+C`，再关闭隧道。
+
+「全局视图」支持分组、跨机搜索、拓扑、按日或月查看流量及离线告警。打开服务器会回到「单机视图」。可在转发规则中批量启停、修改目标和跨机迁移，在「事件记录 → 配置历史」预览变更、恢复或导入导出。详见[多机操作说明](docs/fleet.md#全局视图)。
 
 - **总览** 显示已启用的路径、上次同步时间和最近事件。图中的来源数按去重后的 IP 和网段统计，域名可以解析出多个地址。侧栏数字统计保存的条目，包含已停用的条目。
 - **转发规则** 可按名称、端口、地址或备注搜索。点铅笔编辑，点开关启停，点地址复制。添加和编辑时可以在主机栏粘贴 `主机:端口` 或 `[IPv6]:端口`。
@@ -171,7 +200,13 @@ Debian、Ubuntu、CentOS 8 及以后的 Rocky / Alma 走 nftables。更老的、
 ```
 realmctl version
 realmctl serve
-realmctl panel [--listen 0.0.0.0:8686]
+realmctl panel [--listen 127.0.0.1:8686] [--https] [--tls-name 名称] [--cert 证书 --key 私钥]
+realmctl ssh list
+realmctl ssh allow - < hosts.txt
+realmctl ssh check - < hosts.txt
+realmctl ssh install --manage --meter --group 内网 - < hosts.txt
+realmctl peer list
+realmctl traffic [on|off]
 realmctl status
 realmctl sync
 realmctl rule list
