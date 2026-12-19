@@ -122,9 +122,11 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   align-items: center; min-width: 0; text-align: center;
 }
 .route-hub::after { content: ""; position: absolute; width: calc(50% - 28px); right: 0; top: 52px; height: 2px; background: var(--wire); }
-.hub-inner { display: grid; justify-items: center; color: var(--muted); font-size: 13px; gap: 3px; }
+.hub-inner { display: grid; min-width: 0; justify-items: center; color: var(--muted); font-size: 13px; gap: 3px; overflow-wrap: anywhere; }
 .hub-inner img { filter: drop-shadow(0 4px 8px rgb(0 63 192 / .16)); }
 .hub-inner strong { color: var(--ink); font-size: 15px; }
+.hub-access { display: flex; align-items: center; gap: 4px; color: var(--ink); font-size: 12px; min-width: 0; }
+.hub-access .icon { color: var(--blue); }
 .route-branches { padding: 0; display: grid; min-width: 0; }
 .route-branches > .host-card { position: relative; margin: 0 0 16px 33px; }
 .route-branches > .host-card::before, .route-branches > .host-card::after {
@@ -174,7 +176,8 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
 .target-sheet .sheet-actions { padding-block: 16px 20px; border-top: 1px solid var(--line); }
 .target-sheet form > .error { padding-block: 10px; }
 .target-scroll { padding: 1px 26px 16px; scroll-padding: 12px; }
-.target-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 16px; }
+.target-fields { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 13px 16px; }
+.target-fields .field { min-width: 0; }
 .target-sheet fieldset > .hint { margin-top: 9px; }
 .mapping-preview {
   margin-block: 12px 18px; background: rgb(0 113 255 / .075); border-radius: 13px; padding: 12px;
@@ -234,8 +237,7 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   }
 }
 @media (max-width: 720px) {
-  .sheet.server-sheet, .sheet.mobile-mapping-hint { display: none; }
-.target-sheet { width: min(96vw, 600px); }
+  .sheet.server-sheet, .target-sheet { width: min(96vw, 600px); }
   .peer-content, .target-scroll { padding-inline: 17px; }
   .target-sheet .sheet-actions, .target-sheet form > .error { padding-inline: 17px; }
   .peer-content textarea, .port-import textarea { font-size: 16px; }
@@ -258,11 +260,18 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   .host-card > .rule-row { min-height: 56px; }
   .route-map { grid-template-columns: minmax(0,1fr); }
   .route-hub { position: relative; top: 0; padding: 0 0 14px 2px; }
-  .route-hub::after { left: 15px; top: 32px; height: 23px; width: 2px; }
+  .route-hub::after { left: 15px; top: 32px; bottom: -5px; height: auto; width: 2px; }
   .hub-inner { display: flex; gap: 9px; font-size: 12px; }
   .hub-inner strong { font-size: 14px; text-align: left; }
   .hub-inner span { flex-shrink: 0; }
   .hub-inner img { width: 31px; height: 32px; flex-shrink: 0; }
+  .hub-inner:has(.hub-access) {
+    display: grid; grid-template-columns: 32px minmax(0,1fr) auto; justify-items: start; gap: 1px 9px;
+  }
+  .hub-inner:has(.hub-access) img { grid-row: 1 / 3; align-self: start; }
+  .hub-inner:has(.hub-access) > span:first-of-type { display: none; }
+  .hub-inner:has(.hub-access) > span:last-child { grid-area: 1 / 3; }
+  .hub-access { grid-column: 2 / -1; text-align: left; }
   .route-branches > .host-card { margin-left: 30px; }
   .route-branches > .host-card::before, .route-branches > .host-card::after { width: 15px; left: -15px; }
   .route-branches > .host-card:first-child::before { top: -12px; }
@@ -281,7 +290,9 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   .remote-context { gap: 6px; padding-inline: 10px; flex-wrap: wrap; }
   .remote-context > span:first-of-type { flex: 1; }
   .remote-context .permission { display: none; }
-  .target-fields { gap: 12px; }
+  .target-fields { grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .target-fields .field { grid-template-columns: 90px minmax(0, 1fr); align-items: center; }
+  .target-fields .field input { font-size: 16px; }
   .mapping-labels { display: none; }
   .mapping-row:not(.mapping-labels) {
     border-radius: 15px; margin-top: 3px; padding: 10px; background: var(--fill); gap: 8px;
@@ -318,9 +329,6 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   .route-legend span:nth-child(2), .source-port { text-align: left; }
   .ingress { display: flex; align-items: center; gap: 8px; }
   .ingress strong { font-weight: 500; font-size: 13px; color: var(--muted); }
-  .target-fields { grid-template-columns: minmax(0,1fr); }
-  .target-fields .field { grid-template-columns: 90px minmax(0, 1fr); align-items: center; }
-  .target-fields .field input { font-size: 16px; }
   .mapping-head { margin-bottom: 6px; }
   .mapping-preview { font-size: 12px; }
   .mapping-defaults { font-size: 13px; }

@@ -93,15 +93,6 @@ func cleanTarget(in TargetIn) (string, model.Target, error) {
 	if err := cleanText(target.Name, 64); err != nil {
 		return "", target, fmt.Errorf("机器名称：%w", err)
 	}
-	if strings.TrimSpace(in.EntryHost) != "" {
-		target.EntryHost, err = cleanHost(in.EntryHost)
-		if err != nil {
-			return "", target, fmt.Errorf("中转入口：%w", err)
-		}
-		if ip := net.ParseIP(target.EntryHost); ip != nil && (ip.IsUnspecified() || ip.IsMulticast()) {
-			return "", target, fmt.Errorf("中转入口要填写客户端可以访问的 IP 或域名")
-		}
-	}
 	return host, target, nil
 }
 
@@ -157,6 +148,12 @@ func saveTarget(st *model.State, previous string, group []model.Rule, in TargetI
 	host, profile, err := cleanTarget(in)
 	if err != nil {
 		return TargetResult{}, err
+	}
+	// A port edit may retain a legacy address, never change a server setting.
+	// Old panels also send entry_host when it was shown but left untouched.
+	profile.EntryHost = st.Targets[previous].EntryHost
+	if in.EntryHost != "" && in.EntryHost != profile.EntryHost && in.EntryHost != st.Settings.EntryHost {
+		return TargetResult{}, fmt.Errorf("对外访问地址已移至服务器设置，请刷新面板后重试")
 	}
 	if len(in.Ports) == 0 {
 		return TargetResult{}, fmt.Errorf("至少保留一组端口映射。移除整台机器请使用删除操作。")

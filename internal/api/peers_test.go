@@ -121,7 +121,7 @@ func (n *node) revision(prefix string) string {
 }
 
 func ports() map[string]any {
-	return map[string]any{"name": "NAS", "host": "10.0.1.10", "entry_host": "relay.example.com", "ports": []any{
+	return map[string]any{"name": "NAS", "host": "10.0.1.10", "ports": []any{
 		map[string]any{"name": "网站", "listen_addr": "0.0.0.0", "listen_port": 1443, "remote_port": 443, "tcp": true, "udp": false},
 		map[string]any{"name": "文件", "listen_addr": "::", "listen_port": 22000, "remote_port": 22000, "tcp": true, "udp": true},
 	}}
@@ -318,5 +318,48 @@ func TestConnectionEditRequiresSameServerIdentity(t *testing.T) {
 	a.send("GET", path+"/overview", nil, "", 200)
 	if s := a.api.Peers.Directory().Servers[0]; s.Address != moved || s.Name != "新地址" {
 		t.Fatal("update not stored")
+	}
+}
+
+func TestEntryHostIsScopedToTheManagedServer(t *testing.T) {
+	a, b, c := newNode(t), newNode(t), newNode(t)
+	b.start()
+	ab := a.pair(b.issue("manage"), "B")
+	cb := c.pair(b.issue("read"), "B")
+	a.send("POST", ab+"/targets", ports(), "", 200)
+	before := b.send("GET", "/api/preview", nil, "", 200)
+	initial := b.api.Engine.Store.Snapshot()
+	syncs := b.syncs.Load()
+	var cfg struct {
+		EntryHost string `json:"entry_host"`
+		Revision  string `json:"revision"`
+	}
+	a.getResult(a.send("GET", ab+"/settings", nil, "", 200), &cfg)
+	old := cfg.Revision
+	edit := map[string]string{"entry_host": "Relay.Example.Org."}
+	c.send("PUT", cb+"/settings", edit, old, 403)
+	a.send("PUT", ab+"/settings", edit, "", 428)
+	a.send("PUT", ab+"/settings", map[string]string{"entry_host": "relay.example.org:8080"}, old, 400)
+	a.send("PUT", ab+"/settings", edit, old, 200)
+	a.send("PUT", ab+"/settings", map[string]string{"entry_host": ""}, old, 412)
+	for _, path := range []string{"settings", "overview", "rules"} {
+		var view map[string]any
+		c.getResult(c.send("GET", cb+"/"+path, nil, "", 200), &view)
+		if view["entry_host"] != "relay.example.org" {
+			t.Errorf("shared %s entry: %v", path, view["entry_host"])
+		}
+	}
+	after := b.api.Engine.Store.Snapshot()
+	if a.api.Engine.Store.Snapshot().Settings.EntryHost != "" || after.Settings.EntryHost != "relay.example.org" ||
+		after.Targets["10.0.1.10"].EntryHost != "" || ops.ConfigRevision(after) == ops.ConfigRevision(initial) {
+		t.Fatal("address not scoped to B")
+	}
+	if b.syncs.Load() != syncs || !bytes.Equal(before, b.send("GET", "/api/preview", nil, "", 200)) {
+		t.Fatal("a display-only edit triggered a sync or changed forwarding")
+	}
+	b.getResult(b.send("GET", "/api/settings", nil, "", 200), &cfg)
+	a.send("PUT", ab+"/settings", map[string]any{"entry_host": "", "dns_interval_sec": 95}, cfg.Revision, 200)
+	if b.syncs.Load() <= syncs || b.api.Engine.Store.Snapshot().Settings.EntryHost != "" {
+		t.Fatal("combined edit did not sync or clear")
 	}
 }

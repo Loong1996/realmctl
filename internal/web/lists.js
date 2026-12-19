@@ -1,5 +1,5 @@
 import { preference } from "./api.js";
-import { address, protocolName } from "./ports.js";
+import { address, entryHost, protocolName } from "./ports.js";
 import { groupActions, targetEditor } from "./targets.js";
 import { icon } from "./icons.js";
 import { h, button, iconButton, busy, confirmAction, empty, errorLine, showError, filterList, segment, formatTime, sheet, toast, endpoint, protocols } from "./ui.js";
@@ -205,13 +205,23 @@ function nameCell(title, remark) {
   return h("div", { class: "name" }, h("strong", {}, title), remark && h("span", {}, remark));
 }
 
-function ruleList(ctx, rows) {
+export function sourceCell(ctx, rule, target) {
+  const host = entryHost(ctx, target);
+  const bind = rule.listen || listen(rule);
+  if (!host || !rule.listen_port) return endpoint(bind, "监听");
+  const access = address(host, rule.listen_port);
+  if (access === bind) return endpoint(bind, "访问");
+  return h("div", { class: "source-addresses" }, endpoint(access, "访问"), endpoint(bind, "监听"));
+}
+
+function ruleList(ctx, rows, profiles) {
+  const hasAccess = rows.some(r => entryHost(ctx, profiles.get(r.remote_host)));
   return h("div", { class: "group rules-list" },
     h("div", { class: "rule-row list-heading", "aria-hidden": "true" },
-      h("span", {}, "名称"), h("span", {}, "本机监听"), h("span"), h("span", {}, "下一跳"),
+      h("span", {}, "名称"), h("span", {}, hasAccess ? "访问 / 监听" : ctx.server ? "被控端监听" : "本机监听"), h("span"), h("span", {}, "下一跳"),
       h("span", {}, "协议"), h("span", {}, "启用")),
     rows.map(r => h("div", { class: "rule-row" + (r.enabled ? "" : " disabled-row") },
-      nameCell(r.name, r.remark), endpoint(listen(r), "监听"), icon("arrow", 17), endpoint(remote(r), "下一跳"),
+      nameCell(r.name, r.remark), sourceCell(ctx, r, profiles.get(r.remote_host)), icon("arrow", 17), endpoint(remote(r), "下一跳"),
       protocols(r), controls(ctx, r, true))));
 }
 
@@ -262,13 +272,14 @@ export function listView(ctx) {
   function matches(item, state, query) {
     if (state !== "all" && item.enabled !== (state === "on")) return false;
     const target = profiles.get(item.remote_host);
-    const terms = isRule ? [target?.name, target?.entry_host, item.name, listen(item), remote(item), item.tcp && "TCP", item.udp && "UDP"] :
+    const host = isRule && entryHost(ctx, target);
+    const terms = isRule ? [target?.name, host && address(host, item.listen_port), item.name, listen(item), remote(item), item.tcp && "TCP", item.udp && "UDP"] :
       [item.value, kinds[item.kind], ...(item.resolved || [])];
     return [item.remark, item.id, ...terms].filter(Boolean).join(" ").toLowerCase().includes(query);
   }
   function draw(rows) {
     if (!isRule) return allowList(ctx, rows);
-    if (mode === "list") return ruleList(ctx, rows);
+    if (mode === "list") return ruleList(ctx, rows, profiles);
     return targetGroups(ctx, rows, profiles, mode === "map");
   }
   return h("div", {}, filterList(page, entries, placeholder, choices, matches, draw, layout || undefined),
@@ -300,7 +311,7 @@ function targetGroups(ctx, rows, profiles, map) {
       iconButton("为 " + label + " 添加端口", "plus", () => targetEditor(ctx, target, true)),
       button("配置端口", "edit", () => targetEditor(ctx, target), "secondary"),
       iconButton("管理整组 " + label, "more", () => groupActions(ctx, target, members)));
-    const content = map ? routeLines(ctx, target, group) : ruleList(ctx, group);
+    const content = map ? routeLines(ctx, target, group) : ruleList(ctx, group, profiles);
     const expand = h("button", { type: "button", class: "host-toggle", "aria-expanded": "true",
       title: "展开或收起 " + label, onclick: () => {
         content.hidden = !content.hidden;
@@ -316,24 +327,27 @@ function targetGroups(ctx, rows, profiles, map) {
     cards.push(card);
   }
   if (!map) return h("div", { class: "host-groups" }, cards);
+  const access = entryHost(ctx);
   return h("div", { class: "route-map" },
     h("div", { class: "route-hub" }, h("div", { class: "hub-inner" },
       h("img", { src: "relay.svg", alt: "", width: 70, height: 65 }),
       h("strong", {}, ctx.label), h("span", {}, "转发服务器"),
+      access && h("div", { class: "hub-access" }, icon("globe", 14), h("bdi", { dir: "ltr" }, access)),
       h("span", {}, visible.size + " 台目标机器"))),
     h("div", { class: "route-branches" }, cards));
 }
 
 function routeLines(ctx, target, group) {
   const lines = h("div", { class: "route-lines" });
-  const gateways = target.entry_host;
-  const common = gateways || (group.every(r => r.listen_addr === group[0].listen_addr) ? group[0].listen_addr : "");
-  if (common) lines.append(h("div", { class: "route-origin" }, icon(gateways ? "globe" : "monitor", 15),
-    gateways ? "客户端入口" : "监听地址", h("bdi", {}, common)));
+  const access = entryHost(ctx, target);
+  const legacy = !entryHost(ctx) && access;
+  const common = group.every(r => r.listen_addr === group[0].listen_addr) ? group[0].listen_addr : "";
+  if (legacy || common) lines.append(h("div", { class: "route-origin" }, icon(legacy ? "globe" : "monitor", 15),
+    legacy ? "对外访问" : "监听地址", h("bdi", {}, legacy || common)));
   lines.append(h("div", { class: "route-legend" },
     h("span", {}, "服务"), h("span", {}, "监听端口"), h("span", {}, "协议"), h("span", {}, "目标端口")));
   for (const rule of group) {
-    const ingress = gateways ? address(gateways, rule.listen_port) : listen(rule);
+    const ingress = access ? address(access, rule.listen_port) : listen(rule);
     const connection = h("button", {
       type: "button", class: "route-line", "aria-expanded": "false",
       "aria-description": [ingress, protocolName(rule), remote(rule), rule.enabled ? "已启用" : "已停用"].join(" "),
@@ -346,7 +360,7 @@ function routeLines(ctx, target, group) {
     h("span", { class: "route-wire" }, h("span", {}, protocolName(rule)), icon("next", 13)),
     h("strong", { class: "destination-port" }, rule.remote_port), icon("down", 14));
     const detail = h("div", { class: "route-detail", hidden: true },
-      h("div", {}, gateways && h("div", {}, "入口 ", endpoint(ingress)),
+      h("div", {}, access && h("div", {}, "访问 ", endpoint(ingress, "访问")),
         h("div", {}, "监听 ", endpoint(listen(rule))), h("div", {}, "目标 ", endpoint(remote(rule))),
         rule.remark && h("p", { class: "hint" }, rule.remark)), controls(ctx, rule, true));
     lines.append(h("div", { class: "map-path" + (rule.enabled ? "" : " idle") }, connection, detail));

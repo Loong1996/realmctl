@@ -239,7 +239,7 @@ export function openServers(ctx) {
     const title = grant.name + " · " + shortID(grant.id);
     const path = "/api/peers/controllers/" + grant.id;
     const edit = button(manage ? "改为只读" : "允许管理", null, async () => {
-      if (!await confirmAction("更改权限？", title + (manage ? " 将只能查看本机配置。" : " 将可以修改本机的转发、白名单和运行参数。"), "更改权限", false)) return;
+      if (!await confirmAction("更改权限？", title + (manage ? " 将只能查看本机配置。" : " 将可以修改本机的转发、白名单、对外访问地址和运行参数。"), "更改权限", false)) return;
       await action(edit, async () => {
         directory = await request(path, "PUT", { role: manage ? "read" : "manage" });
         render();
@@ -303,7 +303,7 @@ export function openServers(ctx) {
     cancel.hidden = !directory.invitations;
     const generate = button("生成配对码", "link", async () => {
       if (!address.reportValidity()) return;
-      if (role.value === "manage" && !await confirmAction("授予管理权限？", "使用此码的服务器可以编辑 " + directory.hostname + " 的转发、白名单、DNS 和超时等参数，可随时单独撤销。", "生成管理配对码", false)) return;
+      if (role.value === "manage" && !await confirmAction("授予管理权限？", "使用此码的服务器可以编辑 " + directory.hostname + " 的转发、白名单、对外访问地址、DNS 和超时等参数，可随时单独撤销。", "生成管理配对码", false)) return;
       const selectedRole = role.value;
       await action(generate, async () => {
         const inv = await request("/api/peers/invites", "POST", { address: address.value.trim(), role: selectedRole });

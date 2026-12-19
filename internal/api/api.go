@@ -145,6 +145,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		"hostname":           host,
 		"version":            version.Current(),
 		"listen":             st.Settings.APIListen,
+		"entry_host":         st.Settings.EntryHost,
 		"data_dir":           s.Engine.DataDir,
 		"realm_bin":          status.RealmBin,
 		"realm_bin_ok":       status.RealmBinOK,
@@ -196,7 +197,7 @@ func (s *Server) listRules(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"rules": st.Rules, "can_patch_enabled": true, "revisions": revisions,
-		"targets": ops.Targets(st),
+		"targets": ops.Targets(st), "entry_host": st.Settings.EntryHost,
 	})
 }
 
@@ -309,16 +310,18 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	st := s.Engine.Store.Snapshot()
 	cfg := st.Settings
 	writeJSON(w, http.StatusOK, map[string]any{
-		"revision":         ops.SettingsRevision(cfg),
-		"api_listen":       cfg.APIListen,
-		"token_set":        cfg.Token != "",
-		"realm_bin":        cfg.RealmBin,
-		"log_level":        cfg.LogLevel,
-		"dns_interval_sec": cfg.DNSIntervalSec,
-		"nameservers":      cfg.Nameservers,
-		"firewall":         cfg.Firewall,
-		"tcp_timeout":      cfg.TCPTimeout,
-		"udp_timeout":      cfg.UDPTimeout,
+		"entry_host":         cfg.EntryHost,
+		"legacy_entry_hosts": ops.LegacyEntryHosts(st),
+		"revision":           ops.SettingsRevision(st),
+		"api_listen":         cfg.APIListen,
+		"token_set":          cfg.Token != "",
+		"realm_bin":          cfg.RealmBin,
+		"log_level":          cfg.LogLevel,
+		"dns_interval_sec":   cfg.DNSIntervalSec,
+		"nameservers":        cfg.Nameservers,
+		"firewall":           cfg.Firewall,
+		"tcp_timeout":        cfg.TCPTimeout,
+		"udp_timeout":        cfg.UDPTimeout,
 	})
 }
 

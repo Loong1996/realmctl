@@ -36,7 +36,17 @@ func TestPanelBrowser(t *testing.T) {
 	if browser == "" {
 		t.Skip("set REALMCTL_TEST_BROWSER to chromium, chrome, webkit or firefox to run with Python Playwright")
 	}
-	local, remote := browserPanel(t), browserPanel(t)
+	local, remote := browserPanel(t, nil), browserPanel(t, nil)
+	legacy := browserPanel(t, func(s *model.State) {
+		s.Rules = []model.Rule{
+			{ID: "one", Name: "网站", Enabled: true, ListenAddr: "0.0.0.0", ListenPort: 8443, RemoteHost: "10.0.0.1", RemotePort: 443, TCP: true},
+			{ID: "two", Name: "文件", Enabled: true, ListenAddr: "0.0.0.0", ListenPort: 9000, RemoteHost: "10.0.0.2", RemotePort: 9000, TCP: true},
+		}
+		s.Targets = map[string]model.Target{
+			"10.0.0.1": {EntryHost: "web.example.org"},
+			"10.0.0.2": {EntryHost: "files.example.org"},
+		}
+	})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -45,13 +55,13 @@ func TestPanelBrowser(t *testing.T) {
 	_ = ln.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "testdata/panel.py", local, browser, remote, address)
+	cmd := exec.CommandContext(ctx, "python3", "testdata/panel.py", local, browser, remote, address, legacy)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v\n%s", browser, err, output)
 	}
 }
 
-func browserPanel(t *testing.T) string {
+func browserPanel(t *testing.T, seed func(*model.State)) string {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -61,6 +71,9 @@ func browserPanel(t *testing.T) string {
 	// Pin the preview to a known backend even on hosts without firewall tools.
 	if err := st.Update(func(s *model.State) error {
 		s.Settings.Firewall = "nft"
+		if seed != nil {
+			seed(s)
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

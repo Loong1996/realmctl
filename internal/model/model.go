@@ -44,6 +44,8 @@ type Controller struct {
 }
 
 type Settings struct {
+	// EntryHost is used in the panel only. It never changes the bind address.
+	EntryHost      string   `json:"entry_host,omitempty"`
 	PeerListen     string   `json:"peer_listen,omitempty"`
 	APIListen      string   `json:"api_listen"`
 	Token          string   `json:"token"`
@@ -60,7 +62,9 @@ type Settings struct {
 // Target stores optional settings shared by all rules with the same canonical
 // RemoteHost. Rules remain the source of truth for membership and ports.
 type Target struct {
-	Name      string `json:"name,omitempty"`
+	Name string `json:"name,omitempty"`
+	// Older panels stored a different address per destination. Keep these
+	// only while the owner has not chosen a common address.
 	EntryHost string `json:"entry_host,omitempty"`
 }
 
@@ -185,9 +189,45 @@ func Normalize(st *State) {
 	if st.Events == nil {
 		st.Events = []Event{}
 	}
+	st.mergeEntryHosts()
 	for i := range st.Allows {
 		if st.Allows[i].Resolved == nil {
 			st.Allows[i].Resolved = []string{}
+		}
+	}
+}
+
+// Promote a legacy address only if every destination explicitly used it.
+// A missing address counts as different: never guess where a client connects.
+func (st *State) mergeEntryHosts() {
+	if len(st.Targets) == 0 || len(st.Rules) == 0 || st.Settings.EntryHost != "" {
+		return
+	}
+	host := st.Targets[st.Rules[0].RemoteHost].EntryHost
+	if host == "" {
+		return
+	}
+	for _, r := range st.Rules {
+		if st.Targets[r.RemoteHost].EntryHost != host {
+			return
+		}
+	}
+	st.SetEntryHost(host)
+}
+
+// SetEntryHost also handles an explicit clear. Remove obsolete per-target
+// values so a later edit or a restart cannot bring them back.
+func (st *State) SetEntryHost(host string) {
+	st.Settings.EntryHost = host
+	for key, target := range st.Targets {
+		if target.EntryHost == "" {
+			continue
+		}
+		target.EntryHost = ""
+		if target == (Target{}) {
+			delete(st.Targets, key)
+		} else {
+			st.Targets[key] = target
 		}
 	}
 }

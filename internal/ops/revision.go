@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sort"
 
 	"realmctl/internal/model"
 )
@@ -25,8 +26,34 @@ func AllowRevision(item model.Allow) string {
 	return digest(item)
 }
 
-func SettingsRevision(settings model.Settings) string {
+// LegacyEntryHosts supplies the address choices when a server previously
+// had different addresses across groups. Do not depend on map or row order.
+func LegacyEntryHosts(st model.State) []string {
+	hosts := []string{}
+	if st.Settings.EntryHost == "" {
+		seen := make(map[string]bool)
+		for _, item := range st.Targets {
+			if item.EntryHost != "" && !seen[item.EntryHost] {
+				hosts = append(hosts, item.EntryHost)
+				seen[item.EntryHost] = true
+			}
+		}
+		sort.Strings(hosts)
+	}
+	return hosts
+}
+
+func SettingsRevision(st model.State) string {
+	settings := st.Settings
 	settings.Token, settings.PeerListen = "", ""
+	// Clearing legacy addresses changes this form even when the server's
+	// own address is empty both before and after the change.
+	if old := LegacyEntryHosts(st); len(old) != 0 {
+		return digest(struct {
+			model.Settings
+			Previous []string
+		}{settings, old})
+	}
 	return digest(settings)
 }
 

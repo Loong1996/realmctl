@@ -1,6 +1,6 @@
 import { h, button, iconButton, sheet, errorLine, showError, busy, confirmAction } from "./ui.js";
 import { icon } from "./icons.js";
-import { parsePorts, address } from "./ports.js";
+import { parsePorts, address, entryHost } from "./ports.js";
 
 function textField(name, label, value, placeholder, options = {}) {
   return h("input", { name, type: "text", "aria-label": label, value, placeholder, autocomplete: "off",
@@ -37,7 +37,7 @@ export function targetEditor(ctx, target, append = false) {
   const host = textField("host", "目标主机", target?.host, "目标 IP 或域名", { required: true, autofocus: !target });
   const listen = textField("listen_addr", "统一监听地址", mixed ? "" : (original[0]?.listen_addr || "0.0.0.0"),
     mixed ? "保留各端口原地址" : "本机 IP", { required: !mixed });
-  const entry = textField("entry_host", "客户端入口", target?.entry_host, "选填，如 edge.example.com");
+  const access = entryHost(ctx, target);
   const error = errorLine();
   const table = h("div", { class: "mapping-rows" });
   const preview = h("div", { class: "mapping-preview" });
@@ -54,8 +54,8 @@ export function targetEditor(ctx, target, append = false) {
     const sample = rows.find(r => r.local.value) || rows[0];
     const localPort = sample?.local.value || "端口";
     const remotePort = sample?.remote.value || localPort;
-    const entryHost = entry.value.trim() || ctx.label;
-    preview.replaceChildren(h("span", {}, address(entryHost, localPort)), icon("arrow", 16),
+    const source = access || listen.value.trim() || sample?.rule.listen_addr || "0.0.0.0";
+    preview.replaceChildren(h("span", {}, access ? "访问 " : "监听 ", h("bdi", {}, address(source, localPort))), icon("arrow", 16),
       h("strong", {}, address(host.value.trim() || "目标机器", remotePort)),
       h("span", {}, enabled + " / " + rows.length + " 启用"));
   }
@@ -134,7 +134,9 @@ export function targetEditor(ctx, target, append = false) {
         remote_port: Number(remote.value || port), tcp: proto.value !== "udp", udp: proto.value !== "tcp",
       };
     });
-    return { name: name.value.trim(), host: host.value.trim(), entry_host: entry.value.trim(), ports,
+    // Keep a previous address intact when editing a server running the old API.
+    const legacy = ctx.data.entry_host === undefined && target?.entry_host ? { entry_host: target.entry_host } : {};
+    return { name: name.value.trim(), host: host.value.trim(), ...legacy, ports,
       remove_ids: original.filter(r => !ids.has(r.id)).map(r => r.id) };
   }
 
@@ -173,9 +175,8 @@ export function targetEditor(ctx, target, append = false) {
   const controls = h("fieldset", {},
     h("p", { class: "target-on" }, icon("server", 16), "转发服务器", h("strong", {}, ctx.label)),
     h("div", { class: "target-fields" }, field("目标主机", host), field("机器名称", name),
-      field("统一监听地址", listen), field("客户端入口", entry)),
-    h("p", { class: "hint" }, mixed ? "现有端口使用不同监听地址。留空保留原地址，新端口默认监听 0.0.0.0。"
-      : "客户端入口用于展示和复制访问地址，可填中转机的 IP 或域名，不改变实际监听。"),
+      field("统一监听地址", listen)),
+    mixed && h("p", { class: "hint" }, "现有端口使用不同监听地址。留空保留原地址，新端口默认监听 0.0.0.0。"),
     preview,
     h("div", { class: "mapping-head" }, h("h3", {}, "端口映射"), addButton),
     h("div", { class: "mapping-defaults" }, "默认协议", defaultProto, applyProto),

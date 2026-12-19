@@ -1,6 +1,9 @@
 package store
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -29,5 +32,64 @@ func TestExplicitDNSPersistsAcrossReload(t *testing.T) {
 		if got := instance.Snapshot().Settings.Nameservers; !reflect.DeepEqual(got, want) {
 			t.Fatalf("nameservers = %v, want %v", got, want)
 		}
+	}
+}
+
+func TestLegacyAddressesOnReload(t *testing.T) {
+	for _, tc := range []struct {
+		name, other, want string
+	}{
+		{"unanimous", "edge.example.com", "edge.example.com"},
+		{"different", "alt.example.com", ""},
+		{"partially configured", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			st := model.NewState()
+			st.Rules = []model.Rule{{RemoteHost: "one", ListenPort: 9011}, {RemoteHost: "two", ListenPort: 9012}}
+			st.Targets = map[string]model.Target{
+				"one": {Name: "NAS", EntryHost: "edge.example.com"},
+				"two": {EntryHost: tc.other},
+			}
+			raw, err := json.Marshal(st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "state.json"), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			read := func() *Store {
+				s, err := Open(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			s := read()
+			got := s.Snapshot()
+			if got.Settings.EntryHost != tc.want || got.Targets["one"].Name != "NAS" {
+				t.Fatal(got.Targets)
+			}
+			if tc.want == "" {
+				if got.Targets["one"].EntryHost != "edge.example.com" || got.Targets["two"].EntryHost != tc.other {
+					t.Fatal("conflicting addresses lost")
+				}
+			} else if len(got.Targets) != 1 || got.Targets["one"].EntryHost != "" {
+				t.Fatal("legacy metadata retained")
+			}
+			for _, host := range []string{"", "gateway.example.com", ""} {
+				if err := s.Update(func(next *model.State) error {
+					_, err := ops.UpdateSettings(next, ops.SettingsIn{EntryHost: &host})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				s = read()
+				updated := s.Snapshot()
+				if updated.Settings.EntryHost != host || updated.Targets["one"].Name != "NAS" || updated.Targets["one"].EntryHost != "" || updated.Targets["two"].EntryHost != "" || !reflect.DeepEqual(updated.Rules, st.Rules) {
+					t.Fatal("stale address returned on reload or rules changed")
+				}
+			}
+		})
 	}
 }

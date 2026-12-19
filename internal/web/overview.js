@@ -1,7 +1,8 @@
 import { preference } from "./api.js";
 import { icon } from "./icons.js";
 import { h, button, iconButton, busy, toast, empty, segment, formatTime, sheet, copyText, filterList, endpoint, protocols } from "./ui.js";
-import { ruleEditor, allowEditor } from "./lists.js";
+import { ruleEditor, allowEditor, sourceCell } from "./lists.js";
+import { entryHost } from "./ports.js";
 
 function heading(title, label, url) {
   return h("div", { class: "section-head" }, h("h2", {}, title),
@@ -100,11 +101,12 @@ function paths(ctx) {
       busy(control, false);
     }
   }
+  const hasAccess = entries.some(p => entryHost(ctx, p.target));
   return h("div", { class: "group path-list" },
     h("div", { class: "path-row list-heading", "aria-hidden": "true" },
-      h("span", {}, "名称"), h("span", {}, ov.remote ? "被控端监听" : "本机监听"), h("span"), h("span", {}, "下一跳"), h("span", {}, "协议")),
+      h("span", {}, "名称"), h("span", {}, hasAccess ? "访问 / 监听" : ov.remote ? "被控端监听" : "本机监听"), h("span"), h("span", {}, "下一跳"), h("span", {}, "协议")),
     entries.map(p => h("div", { class: "path-row" },
-      h("strong", { class: "name" }, p.name), endpoint(p.listen, "监听"), icon("arrow", 17),
+      h("strong", { class: "name" }, p.name), sourceCell(ctx, p, p.target), icon("arrow", 17),
       endpoint(p.remote, "下一跳"), protocols(p), !ctx.readOnly && p.id && iconButton("编辑 " + p.name, "edit", e => edit(p, e.currentTarget)))));
 }
 

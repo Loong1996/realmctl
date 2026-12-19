@@ -38,7 +38,7 @@ func TestTargetsGroupLegacyRulesAndRetainIdentities(t *testing.T) {
 	if _, err := SetRuleEnabled(&st, ids[1], false); err != nil {
 		t.Fatal(err)
 	}
-	body := &TargetIn{Host: "192.0.2.20", Target: model.Target{Name: "文件服务", EntryHost: "Relay.Example.Com."},
+	body := &TargetIn{Host: "192.0.2.20", Target: model.Target{Name: "文件服务"},
 		Ports: []PortIn{mapping(10003, 80), mapping(10001, 443), mapping(10443, 8443)}}
 	body.Ports[0].ID = ids[0]
 	body.Ports[1].ID = ids[2]
@@ -56,7 +56,7 @@ func TestTargetsGroupLegacyRulesAndRetainIdentities(t *testing.T) {
 			t.Fatal("lost rule identity")
 		}
 	}
-	if st.Targets[body.Host].EntryHost != "relay.example.com" {
+	if st.Targets[body.Host].Name != "文件服务" || st.Targets[body.Host].EntryHost != "" {
 		t.Fatal(st.Targets)
 	}
 	if _, err := ChangeTarget(&st, change); !errors.Is(err, ErrStaleTarget) {
@@ -101,7 +101,7 @@ func TestTargetBatchRejectsPartialChanges(t *testing.T) {
 		{"foreign delete", func(in *TargetIn) { in.RemoveIDs = []string{st.Rules[1].ID} }},
 		{"merge", func(in *TargetIn) { in.Host = "192.0.2.2" }},
 		{"wildcard destination", func(in *TargetIn) { in.Host = "0.0.0.0" }},
-		{"invalid entry", func(in *TargetIn) { in.EntryHost = "https://relay.example.com" }},
+		{"per-target address", func(in *TargetIn) { in.EntryHost = "relay.example.com" }},
 		{"bad alias", func(in *TargetIn) { in.Name = strings.Repeat("字", 65) }},
 		{"empty", func(in *TargetIn) { in.Ports = nil }},
 	} {

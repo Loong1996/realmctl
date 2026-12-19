@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"reflect"
 	"sync"
 
 	"realmctl/internal/firewall"
@@ -220,19 +221,24 @@ func (e *Engine) SetAllowEnabled(id string, enabled bool) (model.Allow, error) {
 }
 
 func (e *Engine) UpdateSettings(in ops.SettingsIn, expected string) (bool, error) {
-	var restart bool
+	var restart, displayOnly bool
 	err := e.Store.Update(func(st *model.State) error {
-		if expected != "" && ops.SettingsRevision(st.Settings) != expected {
+		if expected != "" && ops.SettingsRevision(*st) != expected {
 			return ops.ErrConflict
 		}
+		before := st.Settings
 		changed, err := ops.UpdateSettings(st, in)
+		before.EntryHost = st.Settings.EntryHost
+		displayOnly = in.EntryHost != nil && reflect.DeepEqual(before, st.Settings)
 		restart = changed
 		return err
 	})
 	if err != nil {
 		return false, err
 	}
-	e.Sync(context.Background())
+	if !displayOnly {
+		e.Sync(context.Background())
+	}
 	return restart, nil
 }
 

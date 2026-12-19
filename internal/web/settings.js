@@ -38,7 +38,7 @@ export function settingsView(ctx) {
   const form = h("form", { id: "settings", autocomplete: "off" });
   function text(name, placeholder) {
     return h("input", { type: "text", name, value: cfg[name], placeholder,
-      autocapitalize: "none", spellcheck: "false", required: name !== "realm_bin" });
+      autocapitalize: "none", spellcheck: "false", required: name === "api_listen" });
   }
   function seconds(name, min) {
     return h("input", { type: "number", name, value: cfg[name], min, max: 86400, required: true, inputmode: "numeric" });
@@ -51,8 +51,22 @@ export function settingsView(ctx) {
     value: (cfg.nameservers || []).join(" "), placeholder: "119.29.29.29 223.5.5.5" });
   const fw = select("firewall", [["auto", "自动选择"], ["nft", "nftables"], ["iptables", "iptables"], ["off", "关闭管理"]]);
   const level = select("log_level", [["warn", "警告"], ["info", "信息"], ["debug", "调试"], ["error", "错误"], ["off", "关闭"]]);
+  const entry = text("entry_host", "选填，如 edge.example.com");
+  entry.inputMode = "url";
+  const legacy = cfg.legacy_entry_hosts || [];
+  const clearLegacy = h("button", { type: "submit", class: "btn link remove" }, "清除旧地址");
+  if (legacy.length) entry.setAttribute("list", "previous-addresses");
+  // Old servers ignore unrecognized settings. Never report a successful
+  // address change when the selected peer cannot persist it.
+  if (cfg.entry_host === undefined) entry.disabled = true;
   form.append(
     section("network", "网络与防火墙",
+      row("对外访问地址", entry, entry.disabled ? "升级这台服务器的 realmctl 后可设置。"
+        : "填写客户端访问这台服务器的 IP 或域名。所有规则共用，复制时自动补上端口。"),
+      legacy.length > 0 && h("div", { class: "setting" },
+        h("span", {}, "旧版地址", h("span", { class: "hint" },
+          ctx.readOnly ? "这台服务器仍沿用各组原地址。" : "各组仍沿用原地址。可在上方选择旧地址或填写新地址，保存后统一使用。")),
+        h("datalist", { id: "previous-addresses" }, legacy.map(value => h("option", { value }))), !ctx.readOnly && clearLegacy),
       row("防火墙", fw, "关闭管理将撤掉 realmctl 的过滤规则。"),
       row("DNS 服务器", servers, "用于来源和下一跳域名，最多 4 个，用空格或逗号分隔。"),
       row("解析间隔（秒）", seconds("dns_interval_sec", 15), "每 15 至 86400 秒刷新一次来源域名。")),
@@ -61,7 +75,8 @@ export function settingsView(ctx) {
       row("日志级别", level), row("TCP 超时（秒）", seconds("tcp_timeout", 1)), row("UDP 超时（秒）", seconds("udp_timeout", 1))),
     section("monitor", "面板",
       row("监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。只允许本机访问可填 127.0.0.1:8686。")),
-    error, h("div", { class: "settings-actions" }, revert));
+    h("div", { class: "settings-actions" }, revert));
+  form.prepend(error);
   if (ctx.server) {
     for (const item of form.elements) {
       if (ctx.readOnly || ["realm_bin", "api_listen", "firewall"].includes(item.name)) item.disabled = true;
@@ -77,6 +92,7 @@ export function settingsView(ctx) {
   function reflect() {
     const dirty = ctx.dirty();
     if (!ctx.readOnly) document.getElementById("save").disabled = !dirty;
+    clearLegacy.hidden = dirty;
     revert.hidden = !dirty;
     error.textContent = "";
   }
@@ -87,13 +103,19 @@ export function settingsView(ctx) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const submit = document.getElementById("save");
-    if (!submit || submit.disabled || !ctx.dirty()) return;
+    const clearing = event.submitter === clearLegacy && !ctx.dirty();
+    if (!submit || (!clearing && (submit.disabled || !ctx.dirty()))) return;
     const body = {};
+    if (clearing) body.entry_host = "";
     for (const control of changes()) {
       const value = control.value.trim();
       if (control.name === "nameservers") body.nameservers = value.split(/[\s,，]+/).filter(Boolean);
       else body[control.name] = control.type === "number" ? Number(value) : value;
     }
+    if (legacy.length && body.entry_host !== undefined && !await confirmAction(
+      body.entry_host ? "统一对外访问地址？" : "清除旧地址？",
+      "将移除这台服务器上各组原有的访问地址。实际监听和转发不受影响。",
+      body.entry_host ? "统一使用" : "清除地址", !body.entry_host)) return;
     if (body.firewall === "off" && !await confirmAction("关闭防火墙管理？",
       "realmctl 将撤掉自己的防火墙规则。来源白名单不再限制连接，请先确认其他访问限制已生效。", "关闭管理")) return;
     busy(submit, true);
@@ -104,6 +126,7 @@ export function settingsView(ctx) {
     } catch (e) {
       form.inert = false;
       busy(submit, false);
+      reflect();
       showError(error, e.message);
     }
   });

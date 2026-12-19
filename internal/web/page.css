@@ -211,6 +211,8 @@
 .endpoint bdi { overflow-wrap: anywhere; min-width: 0; }
 .endpoint .icon { opacity: 0; }
 .endpoint:focus-visible .icon { opacity: 1; }
+.source-addresses { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); }
+.source-addresses .endpoint + .endpoint { color: var(--muted); font-size: 12px; min-height: 25px; }
 :is(.path-row, .rule-row) > .icon-arrow { color: var(--blue); }
 .protocols { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .protocols span {
@@ -315,7 +317,7 @@ body:has(.confirm[open]) .editor { filter: blur(5px); }
 .theme-setting .theme button span { display: inline; }
 .theme-setting .theme button { gap: 4px; padding: 0 4px; min-height: 34px; }
 .settings-actions { text-align: right; }
-.settings .error { margin-top: 12px; }
+.settings .error { margin: 0 5px 12px; }
 .about { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 24px 12px 0; }
 .about > div { min-width: 0; }
 @media (hover: hover) {
@@ -380,7 +382,10 @@ body:has(.confirm[open]) .editor { filter: blur(5px); }
   .side nav::before {
     box-shadow: none; background-color: rgb(117 147 194 / .18);
     width: calc((100% - 4px) / 5); height: 100%;
-    transform: translateX(calc(var(--index) * (100% + 1px)));
+    /* Calculate each stop from the whole dock. WebKit rounds repeated
+       fractional translate offsets past the last tab on narrow screens. */
+    left: calc(var(--index) * (100% + 1px) / 5); right: auto;
+    transform: none; transition: left .34s cubic-bezier(.22,.75,.23,1);
   }
   #toast { bottom: var(--dock); }
   .events li { gap: 9px; }
@@ -441,8 +446,10 @@ body:has(.confirm[open]) .editor { filter: blur(5px); }
   .rule-row .name { padding: 5px 0 8px; }
   .rule-row .name > span { font-size: 12px; }
   .endpoint { font-size: 14px; min-height: 28px; }
-  :is(.rule-row, .path-row) > .endpoint { grid-area: source; gap: 8px; }
-  :is(.rule-row, .path-row) > .endpoint::before {
+  :is(.rule-row, .path-row) > :is(.endpoint, .source-addresses) { grid-area: source; }
+  :is(.rule-row, .path-row) .endpoint { gap: 8px; }
+  .source-addresses .endpoint + .endpoint { font-size: 14px; min-height: 28px; color: inherit; }
+  :is(.rule-row, .path-row) .endpoint::before {
     content: attr(data-side); width: 3.2em; flex-shrink: 0; font: 13px/1.4 var(--font); letter-spacing: normal; color: var(--muted);
   }
   :is(.rule-row, .path-row) > .endpoint[data-side="下一跳"] { grid-area: target; }

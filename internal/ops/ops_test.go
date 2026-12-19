@@ -96,3 +96,58 @@ func TestPeerAddressesAndPortReservation(t *testing.T) {
 		t.Fatal("accepted peer listener as panel port")
 	}
 }
+
+func TestEntryHostSettings(t *testing.T) {
+	st := model.NewState()
+	for raw, want := range map[string]string{
+		"  Edge.Example.COM. ": "edge.example.com",
+		"192.0.2.18":           "192.0.2.18",
+		"[2001:0db8::2]":       "2001:db8::2",
+		"2001:db8::f":          "2001:db8::f",
+		" ":                    "",
+	} {
+		restart, err := UpdateSettings(&st, SettingsIn{EntryHost: &raw})
+		if err != nil || restart || st.Settings.EntryHost != want {
+			t.Fatalf("address %q: got %q, restart=%v err=%v", raw, st.Settings.EntryHost, restart, err)
+		}
+	}
+	before := st.Settings.EntryHost
+	for _, raw := range []string{"https://edge.example.com", "edge.example.com:8443", "1.2.3.4/24",
+		"[2001:db8::1]:443", "::", "0.0.0.0", "ff02::1", "224.0.0.1", "999.1.2.3", "[example.org]", "[2001:db8::1", "*.example.net"} {
+		if _, err := UpdateSettings(&st, SettingsIn{EntryHost: &raw}); err == nil || st.Settings.EntryHost != before {
+			t.Fatalf("invalid address %q persisted or accepted", raw)
+		}
+	}
+}
+
+func TestPortEditsKeepUnmergedEntryHosts(t *testing.T) {
+	st := model.NewState()
+	st.Targets = map[string]model.Target{}
+	for i, host := range []string{"192.0.2.1", "192.0.2.2"} {
+		in := mapping(8001+i, 443).RuleIn
+		in.RemoteHost = host
+		if _, err := AddRule(&st, in); err != nil {
+			t.Fatal(err)
+		}
+		st.Targets[host] = model.Target{Name: host, EntryHost: []string{"one.example.org", "two.example.org"}[i]}
+	}
+	model.Normalize(&st)
+	first := Targets(st)[0]
+	edit := &TargetIn{Host: first.Host, Target: model.Target{Name: "NAS"}, Ports: []PortIn{mapping(8111, 443)}}
+	edit.Ports[0].ID = st.Rules[0].ID
+	if _, err := ChangeTarget(&st, TargetChange{Host: first.Host, Revision: first.Revision, Save: edit}); err != nil {
+		t.Fatal(err)
+	}
+	if st.Settings.EntryHost != "" || st.Targets[first.Host].EntryHost != "one.example.org" || st.Targets[first.Host].Name != "NAS" {
+		t.Fatalf("port edit overwrote the old address: %v", st.Targets)
+	}
+	shared := "relay.example.org"
+	if _, err := UpdateSettings(&st, SettingsIn{EntryHost: &shared}); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range st.Targets {
+		if target.EntryHost != "" || target.Name == "" {
+			t.Fatal(target)
+		}
+	}
+}

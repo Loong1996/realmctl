@@ -29,6 +29,12 @@ export function address(host, port) {
   return (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
 }
 
+// Prefer the address from the same snapshot as the rules. Older servers and
+// pending migrations can still have addresses on individual destinations.
+export function entryHost(ctx, target) {
+  return (ctx.data.entry_host ?? ctx.ov.entry_host) || target?.entry_host || "";
+}
+
 export function protocolName(rule) {
   return rule.tcp && rule.udp ? "TCP + UDP" : rule.tcp ? "TCP" : "UDP";
 }

@@ -23,3 +23,21 @@ func TestResolverAndLogDoNotInvalidateConfiguration(t *testing.T) {
 		t.Fatal("did not detect disabled source")
 	}
 }
+
+func TestSettingsRevisionIncludesClearingLegacyAddresses(t *testing.T) {
+	st := model.NewState()
+	st.Targets = map[string]model.Target{
+		"one":   {EntryHost: "b.example.com"},
+		"two":   {EntryHost: "a.example.com"},
+		"three": {EntryHost: "a.example.com"},
+	}
+	choices := LegacyEntryHosts(st)
+	if len(choices) != 2 || choices[0] != "a.example.com" || choices[1] != "b.example.com" {
+		t.Fatal(choices)
+	}
+	old := SettingsRevision(st)
+	st.SetEntryHost("")
+	if old == SettingsRevision(st) {
+		t.Fatal("clearing legacy addresses did not invalidate open settings forms")
+	}
+}

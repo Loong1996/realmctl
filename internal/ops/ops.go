@@ -30,6 +30,7 @@ type AllowIn struct {
 }
 
 type SettingsIn struct {
+	EntryHost      *string  `json:"entry_host"`
 	APIListen      *string  `json:"api_listen"`
 	Token          *string  `json:"token"`
 	RealmBin       *string  `json:"realm_bin"`
@@ -238,7 +239,35 @@ func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 		}
 		st.Settings.UDPTimeout = *in.UDPTimeout
 	}
+	if in.EntryHost != nil {
+		host, err := cleanEntryHost(*in.EntryHost)
+		if err != nil {
+			return false, err
+		}
+		st.SetEntryHost(host)
+	}
 	return restartListen, nil
+}
+
+func cleanEntryHost(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") && strings.Contains(raw, ":") {
+		raw = raw[1 : len(raw)-1]
+	}
+	if ip := net.ParseIP(raw); ip != nil {
+		if ip.IsUnspecified() || ip.IsMulticast() {
+			return "", fmt.Errorf("对外访问地址请填写客户端可连接的具体 IP 或域名")
+		}
+		return ip.String(), nil
+	}
+	host, err := cleanDomain(raw)
+	if err != nil || strings.Trim(host, "0123456789.") == "" {
+		return "", fmt.Errorf("对外访问地址只填 IP 或域名，请去掉协议、端口和路径")
+	}
+	return host, nil
 }
 
 func normalizeRule(st *model.State, in RuleIn, ignoreID string) (model.Rule, error) {

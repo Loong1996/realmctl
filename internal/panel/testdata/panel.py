@@ -23,9 +23,11 @@ def check(page, url):
         return page.locator('[name="' + name + '"]')
 
     def fits():
-        assert page.evaluate("""() => [document.documentElement, ...document.querySelectorAll(
+        overflow = page.evaluate("""() => [document.documentElement, ...document.querySelectorAll(
           "main, .view, nav, .toolbar, .group, dialog[open]"
-        )].every(e => e.scrollWidth <= e.clientWidth + 1)"""), page.url
+        )].filter(e => e.scrollWidth > e.clientWidth + 1)
+           .map(e => [e.className, e.clientWidth, e.scrollWidth])""")
+        assert not overflow, (page.url, overflow)
 
     dialog = page.locator("dialog.editor[open]")
     confirm = page.locator("dialog.confirm[open]")
@@ -122,6 +124,31 @@ def check(page, url):
     for tab in ("总览", "转发规则", "白名单", "事件记录", "设置"):
         navigate(tab)
         fits()
+    field("entry_host").fill("https://relay.example.com:443")
+    click("保存设置")
+    expect(page.locator("#settings").get_by_role("alert")).to_contain_text("对外访问地址")
+    field("entry_host").fill("[2001:db8::5]")
+    click("保存设置")
+    expect(field("entry_host")).to_have_value("2001:db8::5")
+    navigate("总览")
+    expect(page.get_by_role("button", name="复制访问地址 [2001:db8::5]:443")).to_be_visible()
+    expect(page.get_by_role("button", name="复制监听地址 0.0.0.0:443")).to_be_visible()
+    fits()
+    navigate("转发规则")
+    click("路径图")
+    expect(page.locator(".hub-access")).to_contain_text("2001:db8::5")
+    fits()
+    click("按机器")
+    page.locator(".server-picker:visible").click()
+    expect(page.locator("dialog.server-sheet[open]")).to_be_visible()
+    page.keyboard.press("Escape")
+    navigate("设置")
+    field("entry_host").fill("")
+    click("保存设置")
+    expect(page.locator("#save")).to_be_disabled()
+    navigate("总览")
+    expect(page.locator(".source-addresses")).to_have_count(0)
+    navigate("设置")
     field("nameservers").fill("1.1.1.1，8.8.8.8")
     field("dns_interval_sec").fill("90")
     page.get_by_role("navigation").get_by_text("总览").click()
@@ -213,12 +240,16 @@ def check_managed(context, local_url, remote_url, listen):
     a.locator("textarea[name=pair_code]").fill(code)
     click(a, "配对并切换")
     expect(a.locator(".remote-context")).to_contain_text("测试中转机")
+    nav(a, "设置")
+    a.locator("[name=entry_host]").fill("Edge.Example.Com.")
+    click(a, "保存设置")
+    expect(a.locator("[name=entry_host]")).to_have_value("edge.example.com")
     nav(a, "转发规则")
     click(a, "多端口配置")
     editor = a.locator("dialog.target-sheet")
     editor.get_by_label("目标主机").fill("10.0.1.15")
     editor.get_by_label("机器名称").fill("NAS")
-    editor.get_by_label("客户端入口").fill("edge.example.com")
+    expect(editor.locator("[name=entry_host]")).to_have_count(0)
     editor.locator("summary").click()
     editor.locator("textarea").fill("1443:443, 1443:8443")
     click(editor, "展开到表格")
@@ -226,12 +257,21 @@ def check_managed(context, local_url, remote_url, listen):
     editor.locator("textarea").fill("1443:443/tcp, 8010-8012:9010-9012/udp")
     click(editor, "展开到表格")
     expect(editor.locator(".mapping-rows .mapping-row")).to_have_count(4)
+    expect(editor.locator(".mapping-preview")).to_contain_text("edge.example.com:1443")
     a.keyboard.press("Escape")
     expect(a.locator("dialog.confirm")).to_contain_text("放弃未保存的端口配置")
     click(a.locator("dialog.confirm"), "取消")
     expect(editor.locator(".mapping-rows .mapping-row")).to_have_count(4)
-    click(editor, "保存 4 条转发")
+    with a.expect_request(lambda req: req.method == "POST" and req.url.endswith("/targets")) as save:
+        click(editor, "保存 4 条转发")
+    assert "entry_host" not in save.value.post_data_json
     expect(a.locator(".host-card")).to_have_count(1)
+    expect(a.locator(".source-addresses")).to_have_count(4)
+    click(a, "列表")
+    a.get_by_role("searchbox").fill("edge.example.com:8012")
+    expect(a.locator(".rule-row:not(.list-heading)")).to_have_count(1)
+    expect(a.get_by_role("button", name="复制访问地址 edge.example.com:8012")).to_be_visible()
+    a.get_by_role("searchbox").fill("")
     click(a, "路径图")
     expect(a.locator(".route-line")).to_have_count(4)
     a.locator(".route-line").first.click()
@@ -239,6 +279,8 @@ def check_managed(context, local_url, remote_url, listen):
     expect(a.get_by_text("10.0.1.15:443", exact=True)).to_be_visible()
     nav(b, "转发规则")
     expect(b.locator(".host-card")).to_have_count(1)
+    click(b, "路径图")
+    expect(b.locator(".hub-access")).to_contain_text("edge.example.com")
     click(a, "配置端口")
     click(b, "配置端口")
     b.get_by_label("目标端口", exact=True).first.fill("9443")
@@ -281,6 +323,8 @@ def check_managed(context, local_url, remote_url, listen):
     expect(a.locator(".host-commands")).to_have_count(0)
     nav(a, "设置")
     expect(a.locator("[name=dns_interval_sec]")).to_be_disabled()
+    expect(a.locator("[name=entry_host]")).to_be_disabled()
+    expect(a.locator("[name=entry_host]")).to_have_value("edge.example.com")
     click(b, "撤销")
     click(b.locator("dialog.confirm"), "撤销授权")
     expect(b.locator(".grant")).to_have_count(0)
@@ -292,18 +336,52 @@ def check_managed(context, local_url, remote_url, listen):
     expect(a.get_by_text("无法读取 测试中转机")).to_be_visible()
     click(a, "回到本机")
     expect(a.locator("[name=dns_interval_sec]")).to_be_enabled()
+    expect(a.locator("[name=entry_host]")).to_have_value("")
     b.keyboard.press("Escape")
     expect(b.locator(".host-card")).to_have_count(1)
     assert not errors, errors
 
 
+def check_legacy(page, url):
+    page.set_default_timeout(5500)
+    page.goto(url, wait_until="networkidle")
+    page.locator("[name=password]").fill("test-panel")
+    page.get_by_role("button", name="进入面板").click()
+    expect(page.get_by_text("web.example.org:8443", exact=True)).to_be_visible()
+    expect(page.get_by_text("files.example.org:9000", exact=True)).to_be_visible()
+    page.get_by_role("navigation").get_by_text("设置").click()
+    field = page.locator("[name=entry_host]")
+    expect(field).to_have_value("")
+    expect(page.locator("#previous-addresses option")).to_have_count(2)
+    page.get_by_role("button", name="清除旧地址").click()
+    page.locator("dialog.confirm").get_by_text("取消").click()
+    field.fill("shared.example.org")
+    page.get_by_role("button", name="保存设置").click()
+    page.locator("dialog.confirm").get_by_text("统一使用", exact=True).click()
+    expect(page.get_by_text("清除旧地址")).to_have_count(0)
+    page.get_by_role("navigation").get_by_text("总览").click()
+    for port in (8443, 9000):
+        expect(page.get_by_text(f"shared.example.org:{port}", exact=True)).to_be_visible()
+    page.get_by_role("navigation").get_by_text("设置").click()
+    field.fill("")
+    with page.expect_response(lambda res: res.request.method == "PUT" and res.url.endswith("/settings")):
+        page.get_by_role("button", name="保存设置").click()
+    page.reload(wait_until="networkidle")
+    expect(field).to_have_value("")
+    expect(page.get_by_text("清除旧地址")).to_have_count(0)
+    page.get_by_role("navigation").get_by_text("总览").click()
+    expect(page.locator(".path-row:not(.list-heading)")).to_have_count(2)
+    expect(page.locator(".source-addresses")).to_have_count(0)
+
+
 if __name__ == "__main__":
-    address, engine, remote, listen = sys.argv[1:]
+    address, engine, remote, listen, legacy = sys.argv[1:]
     with sync_playwright() as playwright:
         browser = (playwright.chromium.launch(channel="chrome", headless=True) if engine == "chrome"
                    else getattr(playwright, engine).launch(headless=True))
         try:
             check(browser.new_context(locale="zh-CN").new_page(), address)
             check_managed(browser.new_context(locale="zh-CN"), address, remote, listen)
+            check_legacy(browser.new_context(locale="zh-CN").new_page(), legacy)
         finally:
             browser.close()
