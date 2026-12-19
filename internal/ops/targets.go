@@ -188,7 +188,7 @@ func saveTarget(st *model.State, previous string, group []model.Rule, in TargetI
 
 	updated := make(map[string]model.Rule, len(old))
 	var added []model.Rule
-	settings := model.State{Settings: st.Settings}
+	settings := model.State{Settings: st.Settings, Allows: st.Allows}
 	created := model.Stamp(now())
 	for i, row := range in.Ports {
 		r := row.RuleIn
@@ -196,6 +196,9 @@ func saveTarget(st *model.State, previous string, group []model.Rule, in TargetI
 			return TargetResult{}, fmt.Errorf("第 %d 行的目标主机与机器配置不同", i+1)
 		}
 		r.RemoteHost = host
+		if prev, ok := old[row.ID]; ok {
+			inheritPreviousPolicy(&r, prev)
+		}
 		rule, err := normalizeRule(&settings, r, "")
 		if err != nil {
 			return TargetResult{}, fmt.Errorf("第 %d 行：%w", i+1, err)

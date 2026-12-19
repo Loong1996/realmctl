@@ -48,7 +48,7 @@ func (m *Manager) reverseCall(ctx context.Context, id, method, path string, body
 	if !allowedOperation(method, path) {
 		return 0, nil, errors.New("不支持该操作")
 	}
-	item := dispatch{peer: id, result: make(chan envelope, 1), request: envelope{ID: model.NewToken(), Method: method, Path: path, Match: match}}
+	item := dispatch{peer: id, result: make(chan envelope, 1), request: envelope{ID: model.NewToken(), Method: method, Path: path, Match: match, Operator: Operator(ctx)}}
 	if body != nil {
 		raw, err := io.ReadAll(io.LimitReader(body, (1<<20)+1))
 		if err != nil || len(raw) > 1<<20 || len(raw) > 0 && !json.Valid(raw) {
@@ -302,6 +302,7 @@ func (m *Manager) poll(ctx context.Context, remote model.LinkedServer) {
 		}
 		req := &http.Request{Method: task.Method, URL: &url.URL{Path: task.Path}, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(task.Body))}
 		req.Header.Set("If-Match", task.Match)
+		req.Header.Set("X-Realmctl-Operator", task.Operator)
 		rec := &operationResponse{header: http.Header{}, code: 200}
 		m.serveOperation(rec, req.WithContext(ctx), remote.ID, true)
 		response = envelope{ID: task.ID, Code: rec.code, Body: rec.Bytes()}

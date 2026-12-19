@@ -13,7 +13,21 @@ const Version = 1
 // ControlListen is the loopback API used by the CLI and the panel proxy.
 const ControlListen = "127.0.0.1:8687"
 
+// Operator keys are high-entropy machine-generated credentials. Only a
+// digest is persisted. No operator data is included in portable exports.
+type Operator struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Role    string   `json:"role"`
+	Servers []string `json:"servers"`
+	Hash    string   `json:"hash,omitempty"`
+	Created string   `json:"created"`
+}
+
 type State struct {
+	Operators   []Operator        `json:"operators,omitempty"`
+	History     []VersionRecord   `json:"history,omitempty"`
+	Change      Change            `json:"-"`
 	Version     int               `json:"version"`
 	Settings    Settings          `json:"settings"`
 	Rules       []Rule            `json:"rules"`
@@ -49,6 +63,7 @@ type Controller struct {
 }
 
 type Settings struct {
+	PanelHTTPS bool `json:"panel_https,omitempty"`
 	// EntryHost is used in the panel only. It never changes the bind address.
 	EntryHost      string   `json:"entry_host,omitempty"`
 	PeerListen     string   `json:"peer_listen,omitempty"`
@@ -74,20 +89,23 @@ type Target struct {
 }
 
 type Rule struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Enabled    bool   `json:"enabled"`
-	ListenAddr string `json:"listen_addr"`
-	ListenPort int    `json:"listen_port"`
-	RemoteHost string `json:"remote_host"`
-	RemotePort int    `json:"remote_port"`
-	TCP        bool   `json:"tcp"`
-	UDP        bool   `json:"udp"`
-	Remark     string `json:"remark"`
-	Created    string `json:"created"`
+	Policy     string   `json:"policy,omitempty"`
+	SourceIDs  []string `json:"source_ids,omitempty"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Enabled    bool     `json:"enabled"`
+	ListenAddr string   `json:"listen_addr"`
+	ListenPort int      `json:"listen_port"`
+	RemoteHost string   `json:"remote_host"`
+	RemotePort int      `json:"remote_port"`
+	TCP        bool     `json:"tcp"`
+	UDP        bool     `json:"udp"`
+	Remark     string   `json:"remark"`
+	Created    string   `json:"created"`
 }
 
 type Allow struct {
+	Scoped       bool     `json:"scoped,omitempty"`
 	ID           string   `json:"id"`
 	Kind         string   `json:"kind"`
 	Value        string   `json:"value"`

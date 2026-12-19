@@ -85,7 +85,10 @@ _realmctl() {
   fi
 
   case "$a1" in
-    serve|panel)
+    panel)
+      _realmctl_words "--listen --https --tls-name --cert --key" "$cur"
+      ;;
+    serve)
       _realmctl_words "--listen" "$cur"
       ;;
     status|sync)

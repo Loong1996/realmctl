@@ -69,10 +69,21 @@ func (s *Store) Update(fn func(*model.State) error) error {
 		return err
 	}
 	model.Normalize(&next)
+	added, expired, err := s.archive(&next)
+	if err != nil {
+		return fmt.Errorf("保存变更历史失败，未修改配置：%w", err)
+	}
+	next.Change = model.Change{}
 	if err := s.persist(next); err != nil {
+		if added != "" {
+			_ = os.Remove(added)
+		}
 		return err
 	}
 	s.st = next
+	if expired != "" {
+		_ = os.Remove(expired)
+	}
 	return nil
 }
 

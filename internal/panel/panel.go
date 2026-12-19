@@ -25,7 +25,9 @@ import (
 	"realmctl/internal/web"
 )
 
-func Run(dataDir, listen string) error {
+func Run(dataDir, listen string) error { return RunWithOptions(dataDir, listen, Options{}) }
+
+func RunWithOptions(dataDir, listen string, opts Options) error {
 	st, err := readState(dataDir)
 	if err != nil {
 		return err
@@ -56,7 +58,7 @@ func Run(dataDir, listen string) error {
 		r.URL.Scheme = upstream.Scheme
 		r.URL.Host = upstream.Host
 		r.Host = upstream.Host
-		r.Header.Set("Authorization", "Bearer "+st.Settings.Token)
+		authorizeUpstream(r, st.Settings.Token)
 	}
 	srv := &http.Server{
 		Addr:              listen,
@@ -65,11 +67,21 @@ func Run(dataDir, listen string) error {
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      60 * time.Second,
 	}
+	scheme := "http"
+	if opts.enabled() || st.Settings.PanelHTTPS {
+		srv.TLSConfig, err = opts.secure(dataDir, listen)
+		if err != nil {
+			return err
+		}
+		scheme = "https"
+	} else if h, _, _ := net.SplitHostPort(listen); !net.ParseIP(h).IsLoopback() {
+		fmt.Fprintln(os.Stderr, "当前面板为 HTTP 明文连接，远程访问请使用 --https、可信证书或本机监听和 SSH 隧道。")
+	}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return fmt.Errorf("监听 %s：%w", listen, err)
 	}
-	fmt.Printf("面板 http://%s\n", listen)
+	fmt.Printf("面板 %s://%s\n", scheme, listen)
 	fmt.Printf("密码 %s\n", password)
 	fmt.Println("用完按 Ctrl+C 关闭。关闭后面板端口和这次的密码一起失效。")
 
@@ -77,7 +89,12 @@ func Run(dataDir, listen string) error {
 	defer stop()
 	errCh := make(chan error, 1)
 	go func() {
-		err := srv.Serve(ln)
+		var err error
+		if srv.TLSConfig != nil {
+			err = srv.ServeTLS(ln, "", "")
+		} else {
+			err = srv.Serve(ln)
+		}
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 			stop()
@@ -103,15 +120,32 @@ func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
 		switch {
 		case r.URL.Path == "/api/health":
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		case r.URL.Path == "/api/login" && r.Method == http.MethodPost:
-			if !allowed(r, password) {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "密码不对"})
+		case strings.HasPrefix(r.URL.Path, "/api/"):
+			login := r.URL.Path == "/api/login" && r.Method == http.MethodPost
+			got := bearer(r)
+			if login && got == "" {
+				var body struct {
+					Token string `json:"token"`
+				}
+				raw, _ := io.ReadAll(io.LimitReader(r.Body, 2048))
+				_ = r.Body.Close()
+				r.Body = http.NoBody
+				r.ContentLength = 0
+				_ = json.Unmarshal(raw, &body)
+				got = strings.TrimSpace(body.Token)
+			}
+			if strings.HasPrefix(got, "rctl_") && proxy != nil {
+				// The local API checks revocation and scope on every request.
+				r = r.WithContext(context.WithValue(r.Context(), personalKey{}, got))
+				proxy.ServeHTTP(w, r)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
-		case strings.HasPrefix(r.URL.Path, "/api/"):
-			if !allowed(r, password) {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "密码不对"})
+			if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(password)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "登录凭据无效"})
+				return
+			}
+			if login {
+				writeJSON(w, 200, map[string]string{"ok": "true"})
 				return
 			}
 			proxy.ServeHTTP(w, r)
@@ -123,20 +157,16 @@ func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
 	})
 }
 
-func allowed(r *http.Request, password string) bool {
-	got := bearer(r)
-	if got == "" && r.URL.Path == "/api/login" {
-		var body struct {
-			Token string `json:"token"`
-		}
-		raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		_ = json.Unmarshal(raw, &body)
-		got = strings.TrimSpace(body.Token)
+type personalKey struct{}
+
+func authorizeUpstream(r *http.Request, owner string) {
+	token, ok := r.Context().Value(personalKey{}).(string)
+	if !ok {
+		token = owner
 	}
-	if got == "" || len(got) != len(password) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(password)) == 1
+	r.Header.Del("X-Realmctl-Token")
+	r.Header.Del("X-Realmctl-Operator")
+	r.Header.Set("Authorization", "Bearer "+token)
 }
 
 func bearer(r *http.Request) string {
@@ -161,7 +191,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func newPassword() (string, error) {
-	buf := make([]byte, 8)
+	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}

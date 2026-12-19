@@ -20,31 +20,39 @@ type Port struct {
 }
 
 type Plan struct {
-	Idle  bool
-	V4    []string
-	V6    []string
-	Ports []Port
+	Scoped map[int]Sources
+	Idle   bool
+	V4     []string
+	V6     []string
+	Ports  []Port
 }
 
 func Build(st model.State) Plan {
-	var v4, v6 []string
-	for _, item := range st.Allows {
-		if !item.Enabled {
-			continue
-		}
-		switch item.Kind {
-		case "ip", "cidr":
-			addNet(&v4, &v6, item.Value)
-		case "domain":
-			for _, ip := range item.Resolved {
-				addNet(&v4, &v6, ip)
-			}
+	byID := map[string]model.Allow{}
+	var global []model.Allow
+	for _, a := range st.Allows {
+		byID[a.ID] = a
+		if !a.Scoped {
+			global = append(global, a)
 		}
 	}
+	src := resolveSources(global)
+	scoped := map[int]Sources{}
 	var ports []Port
 	for _, rule := range st.Rules {
 		if !rule.Enabled {
 			continue
+		}
+		if rule.Policy != "" && rule.Policy != "inherit" {
+			var selections []model.Allow
+			if rule.Policy == "selected" {
+				for _, id := range rule.SourceIDs {
+					if item, ok := byID[id]; ok && id != "" {
+						selections = append(selections, item)
+					}
+				}
+			}
+			scoped[rule.ListenPort] = resolveSources(selections)
 		}
 		for _, addr := range listenScopes(rule.ListenAddr) {
 			if rule.TCP {
@@ -56,8 +64,7 @@ func Build(st model.State) Plan {
 		}
 	}
 	plan := Plan{
-		V4:    uniqueSorted(v4),
-		V6:    uniqueSorted(v6),
+		V4: src.V4, V6: src.V6, Scoped: scoped,
 		Ports: UnionPorts(ports, nil),
 	}
 	plan.Idle = len(plan.Ports) == 0
@@ -134,9 +141,10 @@ func SamePorts(a, b []Port) bool {
 }
 
 type portGroup struct {
-	proto string
-	addr  string
-	ports []int
+	suffix string
+	proto  string
+	addr   string
+	ports  []int
 }
 
 // groups bundles ports by protocol and destination address, in a stable order.
@@ -168,16 +176,14 @@ func (p Plan) NFT() string {
 	b.WriteString("table inet realmctl {\n")
 	// auto-merge: an address inside an allowed network (or two overlapping
 	// networks) would otherwise make nft reject the whole ruleset.
-	if len(p.V4) > 0 {
-		fmt.Fprintf(&b, "  set src4 {\n    type ipv4_addr\n    flags interval\n    auto-merge\n    elements = { %s }\n  }\n", strings.Join(p.V4, ", "))
-	}
-	if len(p.V6) > 0 {
-		fmt.Fprintf(&b, "  set src6 {\n    type ipv6_addr\n    flags interval\n    auto-merge\n    elements = { %s }\n  }\n", strings.Join(p.V6, ", "))
-	}
+	writeNFTSet(&b, "4", "", p.V4)
+	writeNFTSet(&b, "6", "", p.V6)
+	allGroups := p.nftGroups(&b)
 	b.WriteString("  chain input {\n")
 	b.WriteString("    type filter hook input priority filter - 10; policy accept;\n")
 	b.WriteString("    iif \"lo\" accept\n")
-	for _, g := range groups(p.Ports) {
+	for _, g := range allGroups {
+		src := p.SourcesFor(g.ports[0])
 		fam := family(g.addr)
 		match := g.proto + " dport { " + joinPorts(g.ports) + " }"
 		if wildcard(g.addr) {
@@ -191,11 +197,11 @@ func (p Plan) NFT() string {
 		} else {
 			match = "ip6 daddr " + g.addr + " " + match
 		}
-		if fam == "4" && len(p.V4) > 0 {
-			fmt.Fprintf(&b, "    %s ip saddr @src4 accept\n", match)
+		if fam == "4" && len(src.V4) > 0 {
+			fmt.Fprintf(&b, "    %s ip saddr @src4%s accept\n", match, g.suffix)
 		}
-		if fam == "6" && len(p.V6) > 0 {
-			fmt.Fprintf(&b, "    %s ip6 saddr @src6 accept\n", match)
+		if fam == "6" && len(src.V6) > 0 {
+			fmt.Fprintf(&b, "    %s ip6 saddr @src6%s accept\n", match, g.suffix)
 		}
 		fmt.Fprintf(&b, "    %s drop\n", match)
 	}
@@ -302,10 +308,18 @@ func ruleLines(plan Plan, useSet bool, src []string, setName string, v6 bool) []
 		if !wildcard(p.Addr) {
 			dest = " -d " + p.Addr
 		}
-		if useSet && len(src) > 0 {
+		sources, custom := plan.Scoped[p.Port]
+		active := src
+		if custom {
+			active = sources.V4
+			if v6 {
+				active = sources.V6
+			}
+		}
+		if useSet && !custom && len(active) > 0 {
 			lines = append(lines, fmt.Sprintf("-A REALMCTL -p %s%s -m set --match-set %s src --dport %d -j ACCEPT", p.Proto, dest, setName, p.Port))
 		} else {
-			for _, addr := range src {
+			for _, addr := range active {
 				lines = append(lines, fmt.Sprintf("-A REALMCTL -p %s%s -s %s --dport %d -j ACCEPT", p.Proto, dest, addr, p.Port))
 			}
 		}
@@ -361,6 +375,6 @@ func joinPorts(ports []int) string {
 }
 
 func SourceCount(st model.State) int {
-	plan := Build(st)
-	return len(plan.V4) + len(plan.V6)
+	src := resolveSources(st.Allows)
+	return len(src.V4) + len(src.V6)
 }

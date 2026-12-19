@@ -52,7 +52,7 @@ func (s *Server) changeTarget(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		change.Delete = true
 	}
-	target, sync, err := s.Engine.ChangeTarget(change)
+	target, sync, err := s.Engine.ChangeTarget(change, attribution(r, "编辑端口组"))
 	if errors.Is(err, ops.ErrStaleTarget) {
 		writeErr(w, http.StatusPreconditionFailed, err.Error())
 		return

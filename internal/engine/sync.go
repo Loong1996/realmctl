@@ -220,13 +220,18 @@ func Warnings(st model.State, status Status) []string {
 	} else if filtering && enabled > 0 && firewall.SourceCount(st) == 0 {
 		out = append(out, "白名单中没有可用的来源地址。转发端口将拒绝所有外部新连接。")
 	}
+	if filtering && enabled > 0 && firewall.SourceCount(st) > 0 {
+		if count := firewall.Build(st).BlockedPorts(); count > 0 {
+			out = append(out, fmt.Sprintf("%d 个监听端口没有可用的匹配来源，将拒绝外部新连接。", count))
+		}
+	}
 	for _, item := range st.Allows {
 		if filtering && item.Enabled && item.Kind == "cidr" {
 			switch item.Value {
 			case "0.0.0.0/0":
-				out = append(out, "白名单允许所有 IPv4 来源访问转发端口。")
+				out = append(out, "白名单允许所有 IPv4 来源访问采用此来源的端口。")
 			case "::/0":
-				out = append(out, "白名单允许所有 IPv6 来源访问转发端口。")
+				out = append(out, "白名单允许所有 IPv6 来源访问采用此来源的端口。")
 			}
 		}
 		if item.Enabled && item.Kind == "domain" && item.ResolveError != "" {
@@ -347,10 +352,7 @@ func (e *Engine) reconcile(spec supervise.RunSpec) supervise.RunStatus {
 }
 
 func coverPlan(prev, next firewall.Plan) firewall.Plan {
-	out := next
-	out.Ports = firewall.UnionPorts(prev.Ports, next.Ports)
-	out.Idle = len(out.Ports) == 0
-	return out
+	return firewall.Cover(prev, next)
 }
 
 func samePorts(a, b firewall.Plan) bool {

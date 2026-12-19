@@ -1,7 +1,7 @@
 package api
 
 import (
-	"crypto/subtle"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -39,6 +39,7 @@ func New(eng *engine.Engine) *Server {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.mountOperators(mux)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/login", s.login)
 	s.mountOperations(mux, s.auth)
@@ -49,6 +50,10 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) mountOperations(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /api/overview", auth(s.overview))
+	mux.HandleFunc("GET /api/config", auth(s.exportConfig))
+	mux.HandleFunc("GET /api/history", auth(s.history))
+	mux.HandleFunc("GET /api/history/{id}", auth(s.readArchive))
+	mux.HandleFunc("POST /api/changes", auth(s.batch))
 	mux.HandleFunc("GET /api/rules", auth(s.listRules))
 	mux.HandleFunc("POST /api/rules", auth(s.createRule))
 	mux.HandleFunc("PUT /api/rules/{id}", auth(s.updateRule))
@@ -83,7 +88,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = strings.TrimSpace(body.Token)
 	}
-	if !s.match(token) {
+	if _, ok := s.identify(token); !ok {
 		writeErr(w, http.StatusUnauthorized, "密码不对")
 		return
 	}
@@ -133,6 +138,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			"remote_host": rule.RemoteHost,
 			"remote_port": rule.RemotePort,
 			"target":      st.Targets[rule.RemoteHost],
+			"policy":      rule.Policy, "source_ids": rule.SourceIDs,
 		})
 	}
 	if paths == nil {
@@ -146,6 +152,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		"hostname":           host,
 		"version":            version.Current(),
 		"listen":             st.Settings.APIListen,
+		"panel_https":        st.Settings.PanelHTTPS,
 		"entry_host":         st.Settings.EntryHost,
 		"data_dir":           s.Engine.DataDir,
 		"realm_bin":          status.RealmBin,
@@ -165,6 +172,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		"port_count":         enabled,
 		"target_count":       len(targets),
 		"can_manage_targets": true,
+		"supports_policy":    true,
 		"warnings":           engine.Warnings(st, status),
 		"paths":              paths,
 	})
@@ -172,7 +180,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 
 // Toggle inside the store transaction, using the latest fields rather than a
 // copy of the entire record from an older browser tab.
-func setEnabled[T any](update func(string, bool) (T, error)) http.HandlerFunc {
+func setEnabled[T any](update func(string, bool, ...model.Change) (T, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Enabled *bool `json:"enabled"`
@@ -181,7 +189,7 @@ func setEnabled[T any](update func(string, bool) (T, error)) http.HandlerFunc {
 			writeErr(w, http.StatusBadRequest, "请指定启用或停用")
 			return
 		}
-		item, err := update(r.PathValue("id"), *in.Enabled)
+		item, err := update(r.PathValue("id"), *in.Enabled, attribution(r, "切换启用状态"))
 		if err != nil {
 			writeChangeError(w, err)
 			return
@@ -198,7 +206,7 @@ func (s *Server) listRules(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"rules": st.Rules, "can_patch_enabled": true, "revisions": revisions,
-		"targets": ops.Targets(st), "entry_host": st.Settings.EntryHost,
+		"targets": ops.Targets(st), "entry_host": st.Settings.EntryHost, "allows": st.Allows, "config_revision": ops.ConfigRevision(st), "supports_policy": true,
 	})
 }
 
@@ -208,7 +216,7 @@ func (s *Server) createRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求读不懂")
 		return
 	}
-	rule, err := s.Engine.AddRule(in)
+	rule, err := s.Engine.AddRule(in, attribution(r, "新增转发"))
 	if err != nil {
 		writeChangeError(w, err)
 		return
@@ -225,7 +233,7 @@ func (s *Server) updateRule(w http.ResponseWriter, r *http.Request) {
 	if !canReplace(w, r) {
 		return
 	}
-	rule, err := s.Engine.UpdateRule(r.PathValue("id"), in, expected(r))
+	rule, err := s.Engine.UpdateRule(r.PathValue("id"), in, expected(r), attribution(r, "编辑转发"))
 	if err != nil {
 		writeChangeError(w, err)
 		return
@@ -237,7 +245,7 @@ func (s *Server) deleteRule(w http.ResponseWriter, r *http.Request) {
 	if !canReplace(w, r) {
 		return
 	}
-	if err := s.Engine.DeleteRule(r.PathValue("id"), expected(r)); err != nil {
+	if err := s.Engine.DeleteRule(r.PathValue("id"), expected(r), attribution(r, "删除转发")); err != nil {
 		writeChangeError(w, err)
 		return
 	}
@@ -259,7 +267,7 @@ func (s *Server) createAllow(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求读不懂")
 		return
 	}
-	item, err := s.Engine.AddAllow(in)
+	item, err := s.Engine.AddAllow(in, attribution(r, "新增来源"))
 	if err != nil {
 		writeChangeError(w, err)
 		return
@@ -276,7 +284,7 @@ func (s *Server) updateAllow(w http.ResponseWriter, r *http.Request) {
 	if !canReplace(w, r) {
 		return
 	}
-	item, err := s.Engine.UpdateAllow(r.PathValue("id"), in, expected(r))
+	item, err := s.Engine.UpdateAllow(r.PathValue("id"), in, expected(r), attribution(r, "编辑来源"))
 	if err != nil {
 		writeChangeError(w, err)
 		return
@@ -288,7 +296,7 @@ func (s *Server) deleteAllow(w http.ResponseWriter, r *http.Request) {
 	if !canReplace(w, r) {
 		return
 	}
-	if err := s.Engine.DeleteAllow(r.PathValue("id"), expected(r)); err != nil {
+	if err := s.Engine.DeleteAllow(r.PathValue("id"), expected(r), attribution(r, "删除来源")); err != nil {
 		writeChangeError(w, err)
 		return
 	}
@@ -315,6 +323,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"legacy_entry_hosts": ops.LegacyEntryHosts(st),
 		"revision":           ops.SettingsRevision(st),
 		"api_listen":         cfg.APIListen,
+		"panel_https":        cfg.PanelHTTPS,
 		"token_set":          cfg.Token != "",
 		"realm_bin":          cfg.RealmBin,
 		"log_level":          cfg.LogLevel,
@@ -332,14 +341,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求读不懂")
 		return
 	}
-	if _, remote := peers.Caller(r.Context()); remote && (in.Token != nil || in.APIListen != nil || in.RealmBin != nil || in.Firewall != nil) {
+	if _, remote := peers.Caller(r.Context()); (remote || !operator(r).admin()) && (in.PanelHTTPS != nil || in.Token != nil || in.APIListen != nil || in.RealmBin != nil || in.Firewall != nil) {
 		writeErr(w, http.StatusForbidden, "面板、程序路径、控制令牌和防火墙模式只能在被控端本机修改")
 		return
 	}
 	if !canReplace(w, r) {
 		return
 	}
-	restart, err := s.Engine.UpdateSettings(in, expected(r))
+	restart, err := s.Engine.UpdateSettings(in, expected(r), attribution(r, "编辑设置"))
 	if err != nil {
 		writeChangeError(w, err)
 		return
@@ -364,23 +373,25 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.match(bearer(r)) {
-			writeErr(w, http.StatusUnauthorized, "密码不对")
+		w.Header().Set("Cache-Control", "no-store")
+		who, ok := s.identify(bearer(r))
+		if !ok {
+			writeErr(w, http.StatusUnauthorized, "登录凭据无效或已撤销")
+			return
+		}
+		if !who.permits(r) {
+			writeErr(w, http.StatusForbidden, "当前账号没有此操作或服务器的权限")
+			return
+		}
+		ctx := context.WithValue(r.Context(), accountKey{}, who)
+		ctx = peers.WithOperator(ctx, who.Name)
+		r = r.WithContext(ctx)
+		if r.Method != "GET" && r.Method != "HEAD" {
+			s.auditAction(w, r, next)
 			return
 		}
 		next(w, r)
 	}
-}
-
-func (s *Server) match(token string) bool {
-	want := s.Engine.Store.Snapshot().Settings.Token
-	if want == "" || token == "" {
-		return false
-	}
-	if len(token) != len(want) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1
 }
 
 func bearer(r *http.Request) string {

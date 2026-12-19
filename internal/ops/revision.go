@@ -83,6 +83,8 @@ func CheckAllow(st *model.State, id, expected string) error {
 // snapshot; copy the allows before dropping the resolver's dynamic fields.
 func ConfigRevision(st model.State) string {
 	st.Settings.Token, st.Settings.PeerListen = "", ""
+	st.Operators = nil
+	st.History = nil
 	st.Callbacks = nil
 	st.Events, st.Servers, st.Controllers, st.LastResolve = nil, nil, nil, ""
 	st.Allows = append([]model.Allow(nil), st.Allows...)

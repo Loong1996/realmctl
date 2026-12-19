@@ -117,10 +117,15 @@ func (a *app) panel(args []string) error {
 	fs := flag.NewFlagSet("panel", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	listen := fs.String("listen", "", "面板监听地址")
-	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("realmctl panel [--listen 0.0.0.0:8686]")
+	var opts panel.Options
+	fs.BoolVar(&opts.HTTPS, "https", false, "使用独立的 HTTPS 证书")
+	fs.StringVar(&opts.Cert, "cert", "", "PEM 证书")
+	fs.StringVar(&opts.Key, "key", "", "PEM 私钥")
+	fs.StringVar(&opts.Name, "tls-name", "", "生成自签名证书使用的域名或 IP")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return fmt.Errorf("realmctl panel [--listen 127.0.0.1:8686] [--https] [--tls-name 域名] [--cert 文件 --key 文件]")
 	}
-	return panel.Run(a.dataDir, *listen)
+	return panel.RunWithOptions(a.dataDir, *listen, opts)
 }
 
 func (a *app) token() error {
@@ -148,7 +153,11 @@ func (a *app) status() error {
 		if remote, _ := out["version"].(string); remote != "" && remote != version.Current() {
 			fmt.Printf("正在跑的服务是 %s\n", remote)
 		}
-		fmt.Printf("面板配置地址 http://%s（需单独执行 realmctl panel）\n", out["listen"])
+		scheme := "http"
+		if out["panel_https"] == true {
+			scheme = "https"
+		}
+		fmt.Printf("面板配置地址 %s://%s（需单独执行 realmctl panel）\n", scheme, out["listen"])
 		fmt.Printf("数据 %s\n", out["data_dir"])
 		running, _ := out["realm_running"].(bool)
 		if running {
@@ -923,7 +932,7 @@ const usage = `用法
       看当前这个程序的版本。--version 一样。
   realmctl serve
       一直跑转发、域名解析和防火墙。不打开网页。
-  realmctl panel [--listen 0.0.0.0:8686]
+  realmctl panel [--listen 127.0.0.1:8686] [--https] [--tls-name 域名] [--cert 文件 --key 文件]
       手动打开面板。终端打印这次的地址和随机密码。Ctrl+C 关掉，密码同时失效。
   realmctl peer list
       列出本机管理的服务器与授权的管理端。

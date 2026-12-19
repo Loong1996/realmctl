@@ -58,12 +58,13 @@ func grantsOf(plan Plan) []grant {
 		if wildcard(dest) {
 			dest = ""
 		}
+		sources := plan.SourcesFor(p.Port)
 		if family(p.Addr) == "4" {
-			for _, src := range plan.V4 {
+			for _, src := range sources.V4 {
 				out = append(out, grant{Source: src, Dest: dest, Proto: p.Proto, Port: p.Port})
 			}
 		} else {
-			for _, src := range plan.V6 {
+			for _, src := range sources.V6 {
 				out = append(out, grant{Source: src, Dest: dest, Proto: p.Proto, Port: p.Port})
 			}
 		}

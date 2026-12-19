@@ -104,9 +104,9 @@ func (e *Engine) StopRealm() {
 	}
 }
 
-func (e *Engine) AddRule(in ops.RuleIn) (model.Rule, error) {
+func (e *Engine) AddRule(in ops.RuleIn, who ...model.Change) (model.Rule, error) {
 	var out model.Rule
-	err := e.Store.Update(func(st *model.State) error {
+	err := e.update(who, func(st *model.State) error {
 		rule, err := ops.AddRule(st, in)
 		out = rule
 		return err
@@ -118,9 +118,9 @@ func (e *Engine) AddRule(in ops.RuleIn) (model.Rule, error) {
 	return out, nil
 }
 
-func (e *Engine) UpdateRule(id string, in ops.RuleIn, expected string) (model.Rule, error) {
+func (e *Engine) UpdateRule(id string, in ops.RuleIn, expected string, who ...model.Change) (model.Rule, error) {
 	var out model.Rule
-	err := e.Store.Update(func(st *model.State) error {
+	err := e.update(who, func(st *model.State) error {
 		if err := ops.CheckRule(st, id, expected); err != nil {
 			return err
 		}
@@ -135,8 +135,8 @@ func (e *Engine) UpdateRule(id string, in ops.RuleIn, expected string) (model.Ru
 	return out, nil
 }
 
-func (e *Engine) DeleteRule(id, expected string) error {
-	if err := e.Store.Update(func(st *model.State) error {
+func (e *Engine) DeleteRule(id, expected string, who ...model.Change) error {
+	if err := e.update(who, func(st *model.State) error {
 		if err := ops.CheckRule(st, id, expected); err != nil {
 			return err
 		}
@@ -148,9 +148,9 @@ func (e *Engine) DeleteRule(id, expected string) error {
 	return nil
 }
 
-func (e *Engine) SetRuleEnabled(id string, enabled bool) (model.Rule, error) {
+func (e *Engine) SetRuleEnabled(id string, enabled bool, who ...model.Change) (model.Rule, error) {
 	var out model.Rule
-	err := e.Store.Update(func(st *model.State) error {
+	err := e.update(who, func(st *model.State) error {
 		rule, err := ops.SetRuleEnabled(st, id, enabled)
 		out = rule
 		return err
@@ -162,9 +162,9 @@ func (e *Engine) SetRuleEnabled(id string, enabled bool) (model.Rule, error) {
 	return out, nil
 }
 
-func (e *Engine) AddAllow(in ops.AllowIn) (model.Allow, error) {
+func (e *Engine) AddAllow(in ops.AllowIn, who ...model.Change) (model.Allow, error) {
 	var out model.Allow
-	err := e.Store.Update(func(st *model.State) error {
+	err := e.update(who, func(st *model.State) error {
 		item, err := ops.AddAllow(st, in)
 		out = item
 		return err
@@ -176,9 +176,9 @@ func (e *Engine) AddAllow(in ops.AllowIn) (model.Allow, error) {
 	return out, nil
 }
 
-func (e *Engine) UpdateAllow(id string, in ops.AllowIn, expected string) (model.Allow, error) {
+func (e *Engine) UpdateAllow(id string, in ops.AllowIn, expected string, who ...model.Change) (model.Allow, error) {
 	var out model.Allow
-	err := e.Store.Update(func(st *model.State) error {
+	err := e.update(who, func(st *model.State) error {
 		if err := ops.CheckAllow(st, id, expected); err != nil {
 			return err
 		}
@@ -193,8 +193,8 @@ func (e *Engine) UpdateAllow(id string, in ops.AllowIn, expected string) (model.
 	return out, nil
 }
 
-func (e *Engine) DeleteAllow(id, expected string) error {
-	if err := e.Store.Update(func(st *model.State) error {
+func (e *Engine) DeleteAllow(id, expected string, who ...model.Change) error {
+	if err := e.update(who, func(st *model.State) error {
 		if err := ops.CheckAllow(st, id, expected); err != nil {
 			return err
 		}
@@ -206,9 +206,9 @@ func (e *Engine) DeleteAllow(id, expected string) error {
 	return nil
 }
 
-func (e *Engine) SetAllowEnabled(id string, enabled bool) (model.Allow, error) {
+func (e *Engine) SetAllowEnabled(id string, enabled bool, who ...model.Change) (model.Allow, error) {
 	var out model.Allow
-	err := e.Store.Update(func(st *model.State) error {
+	err := e.update(who, func(st *model.State) error {
 		item, err := ops.SetAllowEnabled(st, id, enabled)
 		out = item
 		return err
@@ -220,9 +220,9 @@ func (e *Engine) SetAllowEnabled(id string, enabled bool) (model.Allow, error) {
 	return out, nil
 }
 
-func (e *Engine) UpdateSettings(in ops.SettingsIn, expected string) (bool, error) {
+func (e *Engine) UpdateSettings(in ops.SettingsIn, expected string, who ...model.Change) (bool, error) {
 	var restart, displayOnly bool
-	err := e.Store.Update(func(st *model.State) error {
+	err := e.update(who, func(st *model.State) error {
 		if expected != "" && ops.SettingsRevision(*st) != expected {
 			return ops.ErrConflict
 		}
@@ -244,9 +244,9 @@ func (e *Engine) UpdateSettings(in ops.SettingsIn, expected string) (bool, error
 
 // ChangeTarget persists all of the machine's mappings in one transaction and
 // reconciles the resulting configuration once, even for a large port change.
-func (e *Engine) ChangeTarget(change ops.TargetChange) (ops.TargetResult, Result, error) {
+func (e *Engine) ChangeTarget(change ops.TargetChange, who ...model.Change) (ops.TargetResult, Result, error) {
 	var result ops.TargetResult
-	err := e.Store.Update(func(st *model.State) error {
+	err := e.update(who, func(st *model.State) error {
 		var err error
 		result, err = ops.ChangeTarget(st, change)
 		return err
@@ -255,4 +255,13 @@ func (e *Engine) ChangeTarget(change ops.TargetChange) (ops.TargetResult, Result
 		return ops.TargetResult{}, Result{}, err
 	}
 	return result, e.Sync(context.Background()), nil
+}
+
+func (e *Engine) update(who []model.Change, fn func(*model.State) error) error {
+	return e.Store.Update(func(st *model.State) error {
+		if len(who) > 0 {
+			st.Change = who[0]
+		}
+		return fn(st)
+	})
 }

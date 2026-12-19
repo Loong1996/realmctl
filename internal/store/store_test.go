@@ -93,3 +93,32 @@ func TestLegacyAddressesOnReload(t *testing.T) {
 		})
 	}
 }
+
+func TestBoundedHistoryDoesNotRecordRuntimeOrSecrets(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < limitHistory+3; i++ {
+		if err = s.Update(func(st *model.State) error { st.Settings.TCPTimeout++; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.Update(func(st *model.State) error {
+		st.LastResolve = "now"
+		st.Settings.Token = model.NewToken()
+		model.AddEvent(st, "info", "ok")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st := s.Snapshot()
+	fs, err := os.ReadDir(filepath.Join(s.Dir(), "history"))
+	if err != nil || len(st.History) != limitHistory || len(fs) != limitHistory {
+		t.Fatal(err, len(fs))
+	}
+	record, err := ReadArchive(s.Dir(), st, st.History[len(st.History)-1].ID)
+	if err != nil || record.Document.Settings.TCPTimeout != st.Settings.TCPTimeout-1 {
+		t.Fatal(err, record)
+	}
+}

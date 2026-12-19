@@ -27,7 +27,7 @@ func (s *Server) mountPeers(mux *http.ServeMux) {
 }
 
 func (s *Server) directory(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.Peers.Directory())
+	writeJSON(w, http.StatusOK, s.visibleDirectory(operator(r)))
 }
 
 func (s *Server) peerListen(w http.ResponseWriter, r *http.Request) {

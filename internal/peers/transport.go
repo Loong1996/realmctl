@@ -29,6 +29,8 @@ func allowedOperation(method, path string) bool {
 			return false
 		}
 		switch parts[0] {
+		case "history":
+			return method == http.MethodGet
 		case "rules", "allows", "targets":
 			return method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
 		}
@@ -39,12 +41,12 @@ func allowedOperation(method, path string) bool {
 	switch method {
 	case http.MethodGet:
 		switch parts[0] {
-		case "overview", "rules", "allows", "settings", "events", "preview":
+		case "overview", "rules", "allows", "settings", "events", "preview", "history", "config":
 			return true
 		}
 	case http.MethodPost:
 		switch parts[0] {
-		case "rules", "allows", "targets", "sync":
+		case "rules", "allows", "targets", "sync", "changes":
 			return true
 		}
 	case http.MethodPut:
@@ -128,7 +130,11 @@ func (m *Manager) serveOperation(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	logged := &auditWriter{ResponseWriter: w, status: http.StatusOK}
-	req := r.WithContext(context.WithValue(r.Context(), callerKey{}, actor))
+	ctx := context.WithValue(r.Context(), callerKey{}, actor)
+	if by := r.Header.Get("X-Realmctl-Operator"); validName(by) {
+		ctx = WithOperator(ctx, by)
+	}
+	req := r.WithContext(ctx)
 	m.operations.ServeHTTP(logged, req)
 	if r.Method != http.MethodGet && logged.status >= 200 && logged.status < 300 {
 		_ = m.store.Update(func(st *model.State) error {
@@ -201,6 +207,9 @@ func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, pat
 		return 0, nil, errors.New("服务器地址无效")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if by := Operator(ctx); by != "" {
+		req.Header.Set("X-Realmctl-Operator", by)
+	}
 	if match != "" {
 		req.Header.Set("If-Match", match)
 	}

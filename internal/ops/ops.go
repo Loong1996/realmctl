@@ -11,18 +11,21 @@ import (
 )
 
 type RuleIn struct {
-	Name       string `json:"name"`
-	Enabled    *bool  `json:"enabled"`
-	ListenAddr string `json:"listen_addr"`
-	ListenPort int    `json:"listen_port"`
-	RemoteHost string `json:"remote_host"`
-	RemotePort int    `json:"remote_port"`
-	TCP        *bool  `json:"tcp"`
-	UDP        *bool  `json:"udp"`
-	Remark     string `json:"remark"`
+	Policy     string   `json:"policy,omitempty"`
+	SourceIDs  []string `json:"source_ids,omitempty"`
+	Name       string   `json:"name"`
+	Enabled    *bool    `json:"enabled"`
+	ListenAddr string   `json:"listen_addr"`
+	ListenPort int      `json:"listen_port"`
+	RemoteHost string   `json:"remote_host"`
+	RemotePort int      `json:"remote_port"`
+	TCP        *bool    `json:"tcp"`
+	UDP        *bool    `json:"udp"`
+	Remark     string   `json:"remark"`
 }
 
 type AllowIn struct {
+	Scoped  *bool  `json:"scoped,omitempty"`
 	Kind    string `json:"kind"`
 	Value   string `json:"value"`
 	Enabled *bool  `json:"enabled"`
@@ -30,6 +33,7 @@ type AllowIn struct {
 }
 
 type SettingsIn struct {
+	PanelHTTPS     *bool    `json:"panel_https"`
 	EntryHost      *string  `json:"entry_host"`
 	APIListen      *string  `json:"api_listen"`
 	Token          *string  `json:"token"`
@@ -58,6 +62,7 @@ func UpdateRule(st *model.State, id string, in RuleIn) (model.Rule, error) {
 	if idx < 0 {
 		return model.Rule{}, fmt.Errorf("没有这条转发")
 	}
+	inheritPreviousPolicy(&in, st.Rules[idx])
 	rule, err := normalizeRule(st, in, id)
 	if err != nil {
 		return model.Rule{}, err
@@ -120,6 +125,9 @@ func UpdateAllow(st *model.State, id string, in AllowIn) (model.Allow, error) {
 	if idx < 0 {
 		return model.Allow{}, fmt.Errorf("没有这条白名单")
 	}
+	if in.Scoped == nil {
+		in.Scoped = &st.Allows[idx].Scoped
+	}
 	item, err := normalizeAllow(st, in, id)
 	if err != nil {
 		return model.Allow{}, err
@@ -143,6 +151,13 @@ func DeleteAllow(st *model.State, id string) error {
 	if idx < 0 {
 		return fmt.Errorf("没有这条白名单")
 	}
+	for _, r := range st.Rules {
+		for _, ref := range r.SourceIDs {
+			if ref == id {
+				return fmt.Errorf("监听端口 %d 仍使用此来源，请先调整其白名单或停用该来源", r.ListenPort)
+			}
+		}
+	}
 	st.Allows = append(st.Allows[:idx], st.Allows[idx+1:]...)
 	return nil
 }
@@ -159,6 +174,10 @@ func SetAllowEnabled(st *model.State, id string, enabled bool) (model.Allow, err
 
 func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 	restartListen := false
+	if in.PanelHTTPS != nil && st.Settings.PanelHTTPS != *in.PanelHTTPS {
+		restartListen = true
+		st.Settings.PanelHTTPS = *in.PanelHTTPS
+	}
 	if in.APIListen != nil {
 		addr, err := splitListen(*in.APIListen)
 		if err != nil {
@@ -322,7 +341,12 @@ func normalizeRule(st *model.State, in RuleIn, ignoreID string) (model.Rule, err
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
+	policy, ids, err := normalizePolicy(st, in.Policy, in.SourceIDs)
+	if err != nil {
+		return model.Rule{}, err
+	}
 	return model.Rule{
+		Policy: policy, SourceIDs: ids,
 		Name:       name,
 		Enabled:    enabled,
 		ListenAddr: addr,
@@ -369,7 +393,7 @@ func normalizeAllow(st *model.State, in AllowIn, ignoreID string) (model.Allow, 
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
-	return model.Allow{Kind: kind, Value: value, Enabled: enabled, Remark: remark}, nil
+	return model.Allow{Kind: kind, Value: value, Enabled: enabled, Remark: remark, Scoped: in.Scoped != nil && *in.Scoped}, nil
 }
 
 func cleanIP(raw string) (string, error) {

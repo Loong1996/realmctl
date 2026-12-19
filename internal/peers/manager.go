@@ -330,3 +330,10 @@ func (m *Manager) Group(id, group string) error {
 		return errors.New("未找到这台服务器")
 	})
 }
+
+type operatorKey struct{}
+
+func WithOperator(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, operatorKey{}, name)
+}
+func Operator(ctx context.Context) string { name, _ := ctx.Value(operatorKey{}).(string); return name }

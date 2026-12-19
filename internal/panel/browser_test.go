@@ -104,7 +104,7 @@ func browserPanel(t *testing.T, seed func(*model.State)) string {
 	token := st.Snapshot().Settings.Token
 	proxy.Director = func(r *http.Request) {
 		direct(r)
-		r.Header.Set("Authorization", "Bearer "+token)
+		authorizeUpstream(r, token)
 	}
 	panel := httptest.NewServer(handler("test-panel", proxy))
 	t.Cleanup(panel.Close)
