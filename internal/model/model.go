@@ -22,12 +22,16 @@ type State struct {
 	Events      []Event           `json:"events"`
 	LastResolve string            `json:"last_resolve"`
 	Servers     []LinkedServer    `json:"servers,omitempty"`
+	Callbacks   []LinkedServer    `json:"callbacks,omitempty"`
 	Controllers []Controller      `json:"controllers,omitempty"`
 }
 
 // Links are directional. The controller stores the peer's public certificate.
 // The managed host stores the pinned identity and permission of each caller.
 type LinkedServer struct {
+	SSH         string `json:"ssh,omitempty"`
+	Reverse     bool   `json:"reverse,omitempty"`
+	Group       string `json:"group,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Address     string `json:"address"`
@@ -37,6 +41,7 @@ type LinkedServer struct {
 }
 
 type Controller struct {
+	Reverse bool   `json:"reverse,omitempty"`
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Role    string `json:"role"`

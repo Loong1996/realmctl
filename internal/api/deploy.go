@@ -1,0 +1,159 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+
+	"realmctl/internal/model"
+	"realmctl/internal/peers"
+	"realmctl/internal/sshlink"
+)
+
+type rollout struct {
+	ID      string        `json:"id"`
+	Install bool          `json:"install"`
+	Done    bool          `json:"done"`
+	Items   []rolloutItem `json:"items"`
+}
+
+type rolloutItem struct {
+	Host   string `json:"host"`
+	Stage  string `json:"stage"`
+	Error  string `json:"error,omitempty"`
+	Server string `json:"server,omitempty"`
+}
+
+type deploymentQueue struct {
+	sync.Mutex
+	last *rollout
+}
+
+func (q *deploymentQueue) snapshot() *rollout {
+	q.Lock()
+	defer q.Unlock()
+	if q.last == nil {
+		return nil
+	}
+	copyJob := *q.last
+	copyJob.Items = append([]rolloutItem(nil), q.last.Items...)
+	return &copyJob
+}
+func (s *Server) sshInventory(w http.ResponseWriter, r *http.Request) {
+	hosts, err := sshlink.Inventory(s.Engine.DataDir)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"hosts": hosts, "job": s.deployments.snapshot()})
+}
+
+func (s *Server) installStatus(w http.ResponseWriter, r *http.Request) {
+	job := s.deployments.snapshot()
+	if job == nil || job.ID != r.PathValue("id") {
+		writeErr(w, 404, "任务已结束或已被新的任务替换，请刷新服务器列表")
+		return
+	}
+	writeJSON(w, 200, job)
+}
+
+func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Hosts   []string `json:"hosts"`
+		Install bool     `json:"install"`
+		Role    string   `json:"role"`
+	}
+	if err := readTargetBody(w, r, &in); err != nil || len(in.Hosts) < 1 || len(in.Hosts) > 64 || (in.Role != peers.Manage && in.Role != peers.Read) {
+		writeErr(w, 400, "请选择 1 到 64 台已授权主机并指定权限")
+		return
+	}
+	job := &rollout{ID: model.NewToken(), Install: in.Install}
+	seen := map[string]bool{}
+	for _, host := range in.Hosts {
+		if seen[host] || sshlink.Allowed(s.Engine.DataDir, host) != nil {
+			writeErr(w, 400, "SSH 主机重复或不在授权清单中")
+			return
+		}
+		seen[host] = true
+		job.Items = append(job.Items, rolloutItem{Host: host, Stage: "等待处理"})
+	}
+	q := &s.deployments
+	q.Lock()
+	if q.last != nil && !q.last.Done {
+		q.Unlock()
+		writeErr(w, 409, "已有任务进行中，请等待当前任务结束")
+		return
+	}
+	q.last = job
+	q.Unlock()
+	writeJSON(w, http.StatusAccepted, q.snapshot())
+	go s.runInstall(job, in.Role == peers.Manage)
+}
+
+func (s *Server) runInstall(job *rollout, manage bool) {
+	q := &s.deployments
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 3)
+	for i := range job.Items {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func(item *rolloutItem) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			stage := func(name string) { q.Lock(); item.Stage = name; q.Unlock() }
+			var err error
+			if !job.Install {
+				stage("检查主机和权限")
+				var info sshlink.Inspection
+				info, err = sshlink.Inspect(ctx, s.Engine.DataDir, item.Host)
+				if err == nil {
+					status := "可安装"
+					if info.Existing {
+						status = "已安装，可重新配对"
+					}
+					stage("Linux " + info.Arch + " · " + status)
+				}
+			} else {
+				var code string
+				code, err = sshlink.Bootstrap(ctx, s.Engine.DataDir, s.Engine.ExeDir, item.Host, manage, stage)
+				if err == nil {
+					stage("通过 SSH 验证双向证书")
+					var v peers.ServerView
+					name := item.Host
+					if len([]rune(name)) > 64 {
+						name = ""
+					}
+					v, err = s.Peers.ConnectSSH(ctx, code, name, item.Host)
+					if err == nil {
+						q.Lock()
+						item.Server = v.ID
+						item.Stage = "已配对"
+						q.Unlock()
+					} else {
+						err = errors.New("服务已安装，配对未完成。" + err.Error())
+					}
+				}
+			}
+			if err != nil {
+				q.Lock()
+				item.Error = err.Error()
+				item.Stage = "失败"
+				q.Unlock()
+			}
+			if job.Install {
+				_ = s.Engine.Store.Update(func(st *model.State) error {
+					model.AddEvent(st, "info", "SSH 安装 "+item.Host+" · "+item.Stage)
+					return nil
+				})
+			}
+		}(&job.Items[i])
+	}
+	wg.Wait()
+	q.Lock()
+	job.Done = true
+	q.Unlock()
+}

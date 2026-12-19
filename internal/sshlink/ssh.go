@@ -1,0 +1,285 @@
+// Package sshlink implements the two SSH operations available to the server
+// owner: a tunnel to a local realmctl TLS listener, and a fixed installation
+// workflow. No panel or peer may select an arbitrary remote command or SSH flag.
+package sshlink
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const inventory = "ssh_hosts"
+
+var (
+	userName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$`)
+	hostName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,252}$`)
+)
+
+func arguments(target string) ([]string, error) {
+	invalid := errors.New("SSH 主机格式应为别名或 [用户@]主机[:端口]，IPv6 地址请加方括号")
+	args := []string{"-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no",
+		"-oPasswordAuthentication=no", "-oKbdInteractiveAuthentication=no", "-oForwardAgent=no",
+		"-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oControlMaster=no", "-oControlPath=none",
+		"-oForwardX11=no", "-oConnectTimeout=8", "-oServerAliveInterval=15", "-oServerAliveCountMax=2",
+		"-oLogLevel=ERROR"}
+	host := target
+	if user, h, ok := strings.Cut(target, "@"); ok {
+		if !userName.MatchString(user) {
+			return nil, invalid
+		}
+		args = append(args, "-l", user)
+		host = h
+	}
+	if strings.Contains(host, ":") {
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			host = host[1 : len(host)-1]
+			if net.ParseIP(host) == nil {
+				return nil, invalid
+			}
+		} else {
+			h, port, err := net.SplitHostPort(host)
+			n, e := strconv.Atoi(port)
+			if err != nil || e != nil || strconv.Itoa(n) != port || n < 1 || n > 65535 {
+				return nil, invalid
+			}
+			args = append(args, "-p", port)
+			host = h
+		}
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() || ip.IsMulticast() {
+			return nil, invalid
+		}
+	} else if !hostName.MatchString(host) {
+		return nil, invalid
+	}
+	return append(args, host), nil
+}
+
+// Inventory is written only from the local CLI. Knowing the panel password
+// does not grant access to arbitrary destinations using the daemon's SSH key.
+func Inventory(dir string) ([]string, error) {
+	p := filepath.Join(dir, inventory)
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 1<<20 {
+		return nil, errors.New("SSH 清单必须为不可由组或其他用户写入的普通文件，最大 1 MiB")
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		target, _, _ := strings.Cut(line, "#")
+		target = strings.TrimSpace(target)
+		if target == "" {
+			continue
+		}
+		if _, err := arguments(target); err != nil {
+			return nil, err
+		}
+		out = append(out, target)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func UpdateInventory(dir string, hosts []string, remove bool) error {
+	if len(hosts) == 0 {
+		return errors.New("请指定至少一台 SSH 主机")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	prev, err := Inventory(dir)
+	if err != nil {
+		return err
+	}
+	set := map[string]bool{}
+	for _, target := range prev {
+		set[target] = true
+	}
+	for _, target := range hosts {
+		if _, err := arguments(target); err != nil {
+			return err
+		}
+		if remove {
+			delete(set, target)
+		} else {
+			set[target] = true
+		}
+	}
+	lines := make([]string, 0, len(set))
+	for name := range set {
+		lines = append(lines, name)
+	}
+	sort.Strings(lines)
+	raw := strings.Join(lines, "\n") + "\n"
+	if len(raw) > 1<<20 {
+		return errors.New("SSH 清单过大")
+	}
+	f, err := os.CreateTemp(dir, ".ssh-hosts-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(raw)
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, inventory))
+}
+
+func Allowed(dir, target string) error {
+	hosts, err := Inventory(dir)
+	if err != nil {
+		return err
+	}
+	i := sort.SearchStrings(hosts, target)
+	if i >= len(hosts) || hosts[i] != target {
+		return errors.New("该 SSH 主机未在本机授权清单中，请在管理端执行 realmctl ssh allow")
+	}
+	return nil
+}
+
+func command(ctx context.Context, dir, target, forward, script string) (*exec.Cmd, error) {
+	if err := Allowed(dir, target); err != nil {
+		return nil, err
+	}
+	args, err := arguments(target)
+	if err != nil {
+		return nil, err
+	}
+	if forward != "" {
+		host, port, err := net.SplitHostPort(forward)
+		n, e := strconv.Atoi(port)
+		if err != nil || e != nil || n < 1 || n > 65535 || n == 8687 || n == 22 || (host != "127.0.0.1" && host != "::1") {
+			return nil, errors.New("SSH 隧道只能连接对端回环地址上的 realmctl 管理端口")
+		}
+		dest := args[len(args)-1]
+		args = append(args[:len(args)-1], "-W", net.JoinHostPort(host, strconv.Itoa(n)), dest)
+	} else if script != "" {
+		args = append(args, script)
+	} else {
+		return nil, errors.New("缺少 SSH 操作")
+	}
+	cmd := exec.CommandContext(ctx, "ssh", args...)
+	cmd.WaitDelay = 3 * time.Second
+	return cmd, nil
+}
+
+type tunnel struct {
+	net.Conn
+	cmd  *exec.Cmd
+	once sync.Once
+}
+
+func (t *tunnel) Close() error {
+	err := t.Conn.Close()
+	t.once.Do(func() { _ = t.cmd.Process.Kill() })
+	return err
+}
+
+// Dial uses ssh -W rather than reserving a local TCP port. TLS still pins the
+// remote identity and authenticates every operation inside the SSH channel.
+func Dial(ctx context.Context, dir, target, forward string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cmd, err := command(context.Background(), dir, target, forward, "")
+	if err != nil {
+		return nil, err
+	}
+	local, remote := net.Pipe()
+	cmd.Stdin = remote
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		local.Close()
+		remote.Close()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		local.Close()
+		remote.Close()
+		return nil, err
+	}
+	t := &tunnel{Conn: local, cmd: cmd}
+	go func() { _, _ = io.Copy(remote, stdout); _ = remote.Close(); _ = cmd.Wait() }()
+	return t, nil
+}
+
+// Never send remote stderr, installation output or one-time codes to a log.
+type capped struct{ buf bytes.Buffer }
+
+func (c *capped) Write(p []byte) (int, error) {
+	n := len(p)
+	if left := (64 << 10) - c.buf.Len(); left > 0 {
+		_, _ = c.buf.Write(p[:min(n, left)])
+	}
+	return n, nil
+}
+func run(ctx context.Context, dir, host, script string, in io.Reader) ([]byte, error) {
+	cmd, err := command(ctx, dir, host, "", script)
+	if err != nil {
+		return nil, err
+	}
+	var out, diagnostic capped
+	cmd.Stdout = &out
+	cmd.Stderr = &diagnostic
+	cmd.Stdin = in
+	if err = cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, errors.New("SSH 操作超时或已取消，请核对目标机状态")
+		}
+		msg := diagnostic.buf.String()
+		switch {
+		case strings.Contains(msg, "Host key verification failed"), strings.Contains(msg, "HOST IDENTIFICATION HAS CHANGED"):
+			return nil, errors.New("SSH 主机身份未确认或已变化，请核实后更新管理端 known_hosts")
+		case strings.Contains(msg, "Permission denied"), strings.Contains(msg, "authentication methods"):
+			return nil, errors.New("SSH 登录失败，请检查服务用户的密钥和远端授权")
+		case strings.Contains(msg, "sudo:"):
+			return nil, errors.New("安装需要 root 或已配置的免交互 sudo 权限")
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			switch exit.ExitCode() {
+			case 40:
+				return nil, errors.New("目标机需要 Linux、systemd、tar 和 sha256sum")
+			case 41:
+				return nil, errors.New("发现已有服务或安装目录，已保留原配置。请使用现有服务生成配对码")
+			case 42:
+				return nil, errors.New("安装包校验失败，未启用服务")
+			case 43:
+				return nil, errors.New("服务启动失败，已保留安装文件，请检查目标机的 systemd 日志")
+			case 44:
+				return nil, errors.New("已有管理监听地址不在回环接口，未更改。请核对并使用配对码")
+			case 45:
+				return nil, errors.New("未能开启回环管理端口 8688，请检查端口占用")
+			}
+		}
+		return nil, fmt.Errorf("SSH 操作未完成，请检查连接、主机身份和执行权限（%v）", err)
+	}
+	return bytes.TrimSpace(out.buf.Bytes()), nil
+}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"realmctl/internal/engine"
 	"realmctl/internal/firewall"
@@ -361,5 +362,46 @@ func TestEntryHostIsScopedToTheManagedServer(t *testing.T) {
 	a.send("PUT", ab+"/settings", map[string]any{"entry_host": "", "dns_interval_sec": 95}, cfg.Revision, 200)
 	if b.syncs.Load() <= syncs || b.api.Engine.Store.Snapshot().Settings.EntryHost != "" {
 		t.Fatal("combined edit did not sync or clear")
+	}
+}
+
+func TestOutboundOnlyManagedServer(t *testing.T) {
+	a, b, c := newNode(t), newNode(t), newNode(t)
+	a.start()
+	var inv peers.Invitation
+	a.getResult(a.send("POST", "/api/peers/receive", map[string]string{}, "", 200), &inv)
+	// Neither invitation type authorizes the opposite direction.
+	b.send("POST", "/api/peers/servers", map[string]string{"code": inv.Code}, "", 400)
+	b.send("POST", "/api/peers/reverse", map[string]string{"code": a.issue("manage"), "role": "manage"}, "", 400)
+	b.send("POST", "/api/peers/reverse", map[string]string{"code": inv.Code, "name": "branch", "role": "read"}, "", 200)
+	c.send("POST", "/api/peers/reverse", map[string]string{"code": inv.Code, "name": "other", "role": "manage"}, "", 400)
+	d := a.api.Peers.Directory()
+	if len(d.Servers) != 1 || !d.Servers[0].Reverse || len(d.Controllers) != 0 || b.api.Peers.Directory().Running {
+		t.Fatal("incorrect reverse pairing", d)
+	}
+	ab := "/api/peers/servers/" + d.Servers[0].ID
+	a.send("GET", ab+"/overview", nil, "", 200)
+	a.send("POST", ab+"/targets", ports(), "", 403)
+	a.send("GET", ab+"/peers", nil, "", 404)
+	cID := b.api.Peers.Directory().Controllers[0].ID
+	b.send("PUT", "/api/peers/controllers/"+cID, map[string]string{"role": "manage"}, "", 200)
+	a.send("POST", ab+"/targets", ports(), "", 200)
+	a.send("PUT", ab+"/settings", map[string]string{"realm_bin": "/other"}, "", 403)
+	b.api.Peers.Close()
+	if err := b.api.Peers.Start(); err != nil {
+		t.Fatal(err)
+	}
+	a.send("PATCH", ab+"/targets/10.0.1.10", map[string]bool{"enabled": false}, a.revision(ab), 200)
+	if got := b.api.Engine.Store.Snapshot().Rules; len(got) != 2 || got[1].Enabled {
+		t.Fatal(got)
+	}
+	b.send("DELETE", "/api/peers/controllers/"+cID, nil, "", 200)
+	if st := b.api.Engine.Store.Snapshot(); len(st.Callbacks) != 0 || len(st.Controllers) != 0 {
+		t.Fatal("revocation did not persist")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if _, _, err := a.api.Peers.Read(ctx, a.api.Engine.Store.Snapshot().Servers[0], "/api/overview"); err == nil {
+		t.Fatal("unexpected result after revocation")
 	}
 }

@@ -75,6 +75,8 @@ func (a *app) run(args []string) error {
 		return a.status()
 	case "peer":
 		return a.peer(args[1:])
+	case "ssh":
+		return a.ssh(args[1:])
 	case "sync":
 		return a.sync()
 	case "token", "password":
@@ -929,7 +931,11 @@ const usage = `用法
       被控端开启 TLS 管理监听。关闭用 realmctl peer off。
   realmctl peer invite [--manage] [--address 10.0.0.2:8688]
       生成一次性配对码。默认只读，--manage 允许管理转发。取消未使用的配对码用 realmctl peer cancel。
-  realmctl peer connect [--name 名称]
+  realmctl peer receive [--address 管理端地址]
+      在管理端生成接收码。被控端主动连接时使用。
+  realmctl peer reverse [--manage] [--name 名称]
+      在被控端粘贴接收码，默认只读，--manage 允许管理本机。
+  realmctl peer connect [--name 名称] [--ssh 清单主机]
       从标准输入读取配对码，在本机面板中加入对端。
   realmctl peer revoke 管理端ID
       撤销对方管理本机的权限。仅移除本机保存的连接用 realmctl peer remove 服务器ID。
@@ -967,6 +973,10 @@ const usage = `用法
       换成这些 DNS。来源域名和 realm 的下一跳域名都用这份名单。默认是腾讯 119.29.29.29 和阿里 223.5.5.5。
   realmctl dns interval 60
       改来源域名的解析间隔，单位秒，最短 15。
+  realmctl ssh allow 主机别名 [用户@主机:端口 …]
+  realmctl ssh list | remove 主机别名
+  realmctl ssh check 主机别名 …
+  realmctl ssh install [--manage] 主机别名 …
   realmctl realm install
       下载官方 realm 到程序旁边的 realm 文件。
   realmctl service install

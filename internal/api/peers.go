@@ -6,8 +6,14 @@ import (
 )
 
 func (s *Server) mountPeers(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/ssh", s.auth(s.sshInventory))
+	mux.HandleFunc("POST /api/ssh/jobs", s.auth(s.startInstall))
+	mux.HandleFunc("GET /api/ssh/jobs/{id}", s.auth(s.installStatus))
+	mux.HandleFunc("PUT /api/peers/servers/{id}/group", s.auth(s.groupServer))
 	mux.HandleFunc("GET /api/peers", s.auth(s.directory))
 	mux.HandleFunc("PUT /api/peers/listen", s.auth(s.peerListen))
+	mux.HandleFunc("POST /api/peers/reverse", s.auth(s.reversePair))
+	mux.HandleFunc("POST /api/peers/receive", s.auth(s.receive))
 	mux.HandleFunc("POST /api/peers/invites", s.auth(s.invite))
 	mux.HandleFunc("DELETE /api/peers/invites", s.auth(s.cancelInvites))
 	mux.HandleFunc("POST /api/peers/servers", s.auth(s.connect))
@@ -66,12 +72,13 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 		Code string `json:"code"`
+		SSH  string `json:"ssh"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "请检查服务器名称和配对码")
 		return
 	}
-	server, err := s.Peers.Connect(r.Context(), body.Code, body.Name)
+	server, err := s.Peers.ConnectSSH(r.Context(), body.Code, body.Name, body.SSH)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -115,6 +122,50 @@ func (s *Server) editServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Peers.EditServer(r.Context(), r.PathValue("id"), in.Name, in.Address); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.directory(w, r)
+}
+
+func (s *Server) groupServer(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Group *string `json:"group"`
+	}
+	if err := decode(r, &input); err != nil || input.Group == nil {
+		writeErr(w, 400, "请填写分组名称")
+		return
+	}
+	if err := s.Peers.Group(r.PathValue("id"), *input.Group); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	s.directory(w, r)
+}
+
+func (s *Server) receive(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Address string `json:"address"`
+	}
+	if decode(r, &in) != nil {
+		writeErr(w, 400, "接收地址无效")
+		return
+	}
+	offer, err := s.Peers.InviteReverse(in.Address)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, offer)
+}
+func (s *Server) reversePair(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Name, Role, Code string }
+	if decode(r, &in) != nil {
+		writeErr(w, 400, "请输入接收码和授权范围")
+		return
+	}
+	if err := s.Peers.JoinReverse(r.Context(), in.Code, in.Role, in.Name); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	s.directory(w, r)

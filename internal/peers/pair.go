@@ -23,6 +23,7 @@ const (
 )
 
 type invitation struct {
+	reverse bool
 	role    string
 	expires time.Time
 }
@@ -54,6 +55,14 @@ func (m *Manager) CancelInvites() {
 }
 
 func (m *Manager) Invite(address, role string) (Invitation, error) {
+	return m.invite(address, role, false)
+}
+
+func (m *Manager) InviteReverse(address string) (Invitation, error) {
+	return m.invite(address, Read, true)
+}
+
+func (m *Manager) invite(address, role string, reverse bool) (Invitation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.srv == nil {
@@ -79,12 +88,16 @@ func (m *Manager) Invite(address, role string) (Invitation, error) {
 	}
 	secret := base64.RawURLEncoding.EncodeToString(raw[:])
 	expires := time.Now().Add(inviteLife)
-	m.invites[secret] = invitation{role, expires}
+	m.invites[secret] = invitation{reverse, role, expires}
 	data, err := json.Marshal(pairingOffer{addr, m.identity.Certificate[0], secret})
 	if err != nil {
 		return Invitation{}, err
 	}
-	return Invitation{invitePrefix + base64.RawURLEncoding.EncodeToString(data), model.Stamp(expires)}, nil
+	prefix := invitePrefix
+	if reverse {
+		prefix = reversePrefix
+	}
+	return Invitation{prefix + base64.RawURLEncoding.EncodeToString(data), model.Stamp(expires)}, nil
 }
 
 type claim struct {
@@ -104,13 +117,14 @@ func (m *Manager) accept(id string, client claim) (receipt, error) {
 	defer m.mu.Unlock()
 	m.expireLocked()
 	inv, ok := m.invites[client.Secret]
-	if !ok || m.srv == nil || !validName(client.Name) {
+	if !ok || inv.reverse || m.srv == nil || !validName(client.Name) {
 		return receipt{}, errors.New("配对码无效、已使用或已过期")
 	}
 	if id == fingerprint(m.identity.Certificate[0]) {
 		return receipt{}, errors.New("不能将本机添加为自身的管理端")
 	}
 	err := m.store.Update(func(st *model.State) error {
+		removeCallback(st, id)
 		grant := model.Controller{ID: id, Name: client.Name, Role: inv.role, Created: model.Stamp(time.Now())}
 		i := 0
 		for i < len(st.Controllers) && st.Controllers[i].ID != id {
@@ -127,12 +141,17 @@ func (m *Manager) accept(id string, client claim) (receipt, error) {
 	if err != nil {
 		return receipt{}, err
 	}
+	m.stopCallbackLocked(id)
 	delete(m.invites, client.Secret)
 	hostname, _ := os.Hostname()
 	return receipt{hostname, inv.role}, nil
 }
 
 func (m *Manager) Connect(ctx context.Context, code, alias string) (ServerView, error) {
+	return m.ConnectSSH(ctx, code, alias, "")
+}
+
+func (m *Manager) ConnectSSH(ctx context.Context, code, alias, ssh string) (ServerView, error) {
 	alias = strings.TrimSpace(alias)
 	if alias != "" && !validName(alias) {
 		return ServerView{}, errors.New("服务器名称请使用 1 到 64 个字符")
@@ -150,7 +169,7 @@ func (m *Manager) Connect(ctx context.Context, code, alias string) (ServerView, 
 	if err != nil {
 		return ServerView{}, err
 	}
-	server := model.LinkedServer{ID: fingerprint(offer.Certificate), Address: address, Certificate: offer.Certificate}
+	server := model.LinkedServer{SSH: ssh, ID: fingerprint(offer.Certificate), Address: address, Certificate: offer.Certificate}
 	hostname, _ := os.Hostname()
 	if !validName(hostname) {
 		hostname = "realmctl"
@@ -181,6 +200,7 @@ func (m *Manager) Connect(ctx context.Context, code, alias string) (ServerView, 
 		if i == len(st.Servers) {
 			st.Servers = append(st.Servers, server)
 		} else {
+			server.Group = st.Servers[i].Group
 			st.Servers[i] = server
 		}
 		model.AddEvent(st, "info", "已连接服务器 "+alias)

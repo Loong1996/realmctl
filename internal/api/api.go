@@ -22,8 +22,9 @@ import (
 )
 
 type Server struct {
-	Engine *engine.Engine
-	Peers  *peers.Manager
+	Engine      *engine.Engine
+	Peers       *peers.Manager
+	deployments deploymentQueue
 }
 
 func New(eng *engine.Engine) *Server {

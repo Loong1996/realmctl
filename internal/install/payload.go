@@ -1,0 +1,144 @@
+package install
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+
+	"realmctl/internal/version"
+)
+
+var bundleLock sync.Mutex
+var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// Payload builds a self-contained deployment archive on the controller. The
+// target never needs Internet access. Only official, pinned realm archives and
+// the running controller build (or an explicitly staged build) are admitted.
+func Payload(ctx context.Context, exeDir, arch string) ([]byte, error) {
+	bundleLock.Lock()
+	defer bundleLock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	name, err := SelfAsset("linux", arch)
+	if err != nil {
+		return nil, err
+	}
+	ctl, err := controllerBytes(ctx, exeDir, name, arch)
+	if err != nil {
+		return nil, err
+	}
+	asset, err := Asset("linux", arch)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := smallFile(filepath.Join(exeDir, asset), maxArchive)
+	if os.IsNotExist(err) {
+		u := "https://github.com/zhboner/realm/releases/download/" + RealmVersion + "/" + asset
+		raw, err = fetchChecked(ctx, u, "realm", maxArchive, func(b []byte) error { return checkDigest(asset, b) })
+	}
+	if err != nil {
+		return nil, fmt.Errorf("请在管理端程序旁放置官方 %s 或检查管理端的下载连接：%w", asset, err)
+	}
+	if err = checkDigest(asset, raw); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "realmctl-payload-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	dest := filepath.Join(dir, "realm")
+	if err = extractRealm(bytes.NewReader(raw), dest); err != nil {
+		return nil, err
+	}
+	realm, err := smallFile(dest, maxMember)
+	if err != nil {
+		return nil, err
+	}
+	return pack(ctl, realm)
+}
+
+func smallFile(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, e := f.Stat(); e != nil || !info.Mode().IsRegular() || info.Size() < 1 {
+		return nil, errors.New("需要非空的普通文件")
+	}
+	return readLimited(f, limit)
+}
+
+func controllerBytes(ctx context.Context, dir, name, arch string) ([]byte, error) {
+	if runtime.GOOS == "linux" && runtime.GOARCH == arch {
+		// /proc/self/exe refers to the running binary even during an upgrade.
+		return smallFile("/proc/self/exe", maxSelf)
+	}
+	sums, err := smallFile(filepath.Join(dir, "SHA256SUMS"), 1<<20)
+	tag := version.Current()
+	local := err == nil
+	if os.IsNotExist(err) && releaseTag.MatchString(tag) {
+		sums, _, err = fetchVersioned(ctx, releaseURL(tag, "SHA256SUMS"), "校验文件", 1<<20)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("在管理端程序旁放置 %s 及 SHA256SUMS 后重试", name)
+	}
+	sum, err := sumOf(string(sums), name)
+	if err != nil {
+		return nil, err
+	}
+	check := func(b []byte) error {
+		if fmt.Sprintf("%x", sha256.Sum256(b)) != sum {
+			return fmt.Errorf("%s 校验失败", name)
+		}
+		return nil
+	}
+	if !local {
+		return fetchChecked(ctx, releaseURL(tag, name), name, maxSelf, check)
+	}
+	ctl, err := smallFile(filepath.Join(dir, name), maxSelf)
+	if err != nil {
+		return nil, err
+	}
+	return ctl, check(ctl)
+}
+
+func pack(ctl, realm []byte) ([]byte, error) {
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	var sums strings.Builder
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{{"realmctl", ctl}, {"realm", realm}} {
+		if err := tw.WriteHeader(&tar.Header{Name: file.name, Mode: 0755, Size: int64(len(file.data))}); err != nil {
+			return nil, err
+		}
+		if _, err := tw.Write(file.data); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(file.data), file.name)
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: "SHA256SUMS", Mode: 0600, Size: int64(sums.Len())}); err != nil {
+		return nil, err
+	}
+	if _, err := io.WriteString(tw, sums.String()); err != nil {
+		return nil, err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}

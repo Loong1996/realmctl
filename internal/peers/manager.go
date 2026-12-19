@@ -37,10 +37,15 @@ type Manager struct {
 	identity   *tls.Certificate
 	lastErr    string
 	invites    map[string]invitation
+	transports map[string]*http.Transport
+	callbacks  map[string]context.CancelFunc
+	queues     map[string]chan dispatch
+	pending    map[string]dispatch
+	closed     bool
 }
 
 func New(store Store, operations http.Handler) *Manager {
-	return &Manager{store: store, operations: operations, invites: make(map[string]invitation)}
+	return &Manager{store: store, operations: operations, invites: make(map[string]invitation), transports: make(map[string]*http.Transport), callbacks: map[string]context.CancelFunc{}, queues: map[string]chan dispatch{}, pending: map[string]dispatch{}}
 }
 
 type callerKey struct{}
@@ -53,6 +58,10 @@ func Caller(ctx context.Context) (model.Controller, bool) {
 // Start restores only an explicitly configured listener. A bind failure must
 // not stop existing forwarding or the local API that can fix the setting.
 func (m *Manager) Start() error {
+	m.mu.Lock()
+	m.closed = false
+	m.restoreCallbacksLocked()
+	m.mu.Unlock()
 	addr := m.store.Snapshot().Settings.PeerListen
 	if addr == "" {
 		return nil
@@ -70,6 +79,15 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closeLocked()
+	m.closed = true
+	for id, cancel := range m.callbacks {
+		cancel()
+		delete(m.callbacks, id)
+	}
+	for _, tr := range m.transports {
+		tr.CloseIdleConnections()
+	}
+	clear(m.transports)
 }
 
 func (m *Manager) closeLocked() {
@@ -150,6 +168,9 @@ func (m *Manager) Listen(raw string) error {
 }
 
 type ServerView struct {
+	SSH     string `json:"ssh,omitempty"`
+	Reverse bool   `json:"reverse,omitempty"`
+	Group   string `json:"group,omitempty"`
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Address string `json:"address"`
@@ -158,7 +179,7 @@ type ServerView struct {
 }
 
 func view(s model.LinkedServer) ServerView {
-	return ServerView{ID: s.ID, Name: s.Name, Address: s.Address, Role: s.Role, Created: s.Created}
+	return ServerView{ID: s.ID, SSH: s.SSH, Reverse: s.Reverse, Group: s.Group, Name: s.Name, Address: s.Address, Role: s.Role, Created: s.Created}
 }
 
 type Directory struct {
@@ -205,13 +226,16 @@ func (m *Manager) Controller(id, role string) error {
 	if role != "" && role != Read && role != Manage {
 		return errors.New("权限应为只读或管理")
 	}
-	return m.store.Update(func(st *model.State) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	err := m.store.Update(func(st *model.State) error {
 		for i, c := range st.Controllers {
 			if c.ID != id {
 				continue
 			}
 			if role == "" {
 				st.Controllers = append(st.Controllers[:i], st.Controllers[i+1:]...)
+				removeCallback(st, id)
 				model.AddEvent(st, "info", "已撤销 "+c.Name+" 对本机的管理权限")
 			} else {
 				st.Controllers[i].Role = role
@@ -221,6 +245,10 @@ func (m *Manager) Controller(id, role string) error {
 		}
 		return errors.New("找不到该授权")
 	})
+	if err == nil && role == "" {
+		m.stopCallbackLocked(id)
+	}
+	return err
 }
 
 func (m *Manager) Forget(id string) error {
@@ -243,10 +271,6 @@ func (m *Manager) EditServer(ctx context.Context, id, name, address string) erro
 	if !validName(name) {
 		return errors.New("服务器名称请使用 1 到 64 个字符")
 	}
-	addr, err := ops.PeerAddress(address)
-	if err != nil {
-		return err
-	}
 	var before model.LinkedServer
 	for _, server := range m.store.Snapshot().Servers {
 		if server.ID == id {
@@ -256,6 +280,14 @@ func (m *Manager) EditServer(ctx context.Context, id, name, address string) erro
 	}
 	if before.ID == "" {
 		return errors.New("找不到该服务器")
+	}
+	addr := before.Address
+	if !before.Reverse {
+		var err error
+		addr, err = ops.PeerAddress(address)
+		if err != nil {
+			return err
+		}
 	}
 	next := before
 	next.Address, next.Name = addr, name
@@ -279,5 +311,22 @@ func (m *Manager) EditServer(ctx context.Context, id, name, address string) erro
 			}
 		}
 		return ops.ErrConflict
+	})
+}
+
+// The group belongs to this controller, not the server's global identity.
+func (m *Manager) Group(id, group string) error {
+	group = strings.TrimSpace(group)
+	if group != "" && !validName(group) {
+		return errors.New("分组名称最多 64 个字符")
+	}
+	return m.store.Update(func(st *model.State) error {
+		for i := range st.Servers {
+			if st.Servers[i].ID == id {
+				st.Servers[i].Group = group
+				return nil
+			}
+		}
+		return errors.New("未找到这台服务器")
 	})
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"realmctl/internal/model"
+	"realmctl/internal/sshlink"
 )
 
 // Limit both ends to the panel's operational API. Never accept arbitrary
@@ -79,6 +80,14 @@ func (m *Manager) servePeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := fingerprint(r.TLS.PeerCertificates[0].Raw)
+	if r.Method == http.MethodPost && r.URL.Path == "/reverse/accept" {
+		m.acceptReverse(w, r, id)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/reverse/next" {
+		m.nextReverse(w, r, id)
+		return
+	}
 	if r.Method == http.MethodPost && r.URL.Path == "/pair" {
 		var input claim
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
@@ -93,6 +102,10 @@ func (m *Manager) servePeer(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, response)
 		return
 	}
+	m.serveOperation(w, r, id, false)
+}
+
+func (m *Manager) serveOperation(w http.ResponseWriter, r *http.Request, id string, reverse bool) {
 	if !allowedOperation(r.Method, r.URL.Path) || r.URL.RawQuery != "" {
 		http.NotFound(w, r)
 		return
@@ -106,7 +119,7 @@ func (m *Manager) servePeer(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if st.Settings.PeerListen == "" || (actor.Role != Read && actor.Role != Manage) {
+	if actor.Reverse != reverse || (!reverse && st.Settings.PeerListen == "") || (actor.Role != Read && actor.Role != Manage) {
 		fail(w, http.StatusForbidden, "此服务器未授权或已撤销授权，请重新配对")
 		return
 	}
@@ -125,7 +138,43 @@ func (m *Manager) servePeer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// A pool is scoped to one certificate, destination and SSH route. No
+// request can reuse a connection from another authenticated server.
+func (m *Manager) transport(identity *tls.Certificate, peer model.LinkedServer) (*http.Transport, error) {
+	key := fingerprint(peer.Certificate) + "|" + peer.Address + "|" + peer.SSH
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if tr := m.transports[key]; tr != nil {
+		return tr, nil
+	}
+	config, err := clientTLS(identity, peer.Certificate)
+	if err != nil {
+		return nil, err
+	}
+	tr := &http.Transport{TLSClientConfig: config, TLSHandshakeTimeout: 8 * time.Second,
+		IdleConnTimeout: 25 * time.Second, MaxIdleConnsPerHost: 3, MaxConnsPerHost: 6,
+		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}
+	if peer.SSH != "" {
+		tr.TLSHandshakeTimeout = 11 * time.Second
+		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return sshlink.Dial(ctx, m.store.Dir(), peer.SSH, peer.Address)
+		}
+	}
+	if len(m.transports) >= 256 {
+		for k, v := range m.transports {
+			v.CloseIdleConnections()
+			delete(m.transports, k)
+			break
+		}
+	}
+	m.transports[key] = tr
+	return tr, nil
+}
+
 func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, path string, body io.Reader, match string) (int, []byte, error) {
+	if peer.Reverse {
+		return m.reverseCall(ctx, peer.ID, method, path, body, match)
+	}
 	m.mu.Lock()
 	identity, err := m.identityLocked()
 	m.mu.Unlock()
@@ -135,13 +184,14 @@ func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, pat
 	if peer.ID == fingerprint(identity.Certificate[0]) {
 		return 0, nil, errors.New("不能连接自身。不同服务器需要独立的数据目录和身份。")
 	}
-	config, err := clientTLS(identity, peer.Certificate)
+	if peer.SSH != "" {
+		if err := sshlink.Allowed(m.store.Dir(), peer.SSH); err != nil {
+			return 0, nil, err
+		}
+	}
+	transport, err := m.transport(identity, peer)
 	if err != nil {
 		return 0, nil, err
-	}
-	transport := &http.Transport{
-		TLSClientConfig: config, DisableKeepAlives: true, TLSHandshakeTimeout: 6 * time.Second,
-		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 	}
 	// RoundTrip does not follow redirects. No local bearer token, cookies,
 	// proxy environment variables or forwarded headers cross this boundary.
@@ -160,6 +210,9 @@ func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, pat
 		if errors.As(err, &certErr) {
 			return 0, nil, errors.New("服务器证书与配对记录不符或已过期，请核对后重新配对")
 		}
+		if peer.SSH != "" {
+			return 0, nil, errors.New("SSH 管理隧道不可用，请核对已知主机、密钥、SSH 端口转发权限和回环管理地址")
+		}
 		return 0, nil, errors.New("无法连接被控端，请检查管理地址、网络和监听状态")
 	}
 	defer res.Body.Close()
@@ -169,6 +222,13 @@ func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, pat
 		return 0, nil, errors.New("被控端返回的数据无效或超过 8 MiB")
 	}
 	return res.StatusCode, raw, nil
+}
+
+func (m *Manager) Read(ctx context.Context, peer model.LinkedServer, path string) (int, []byte, error) {
+	if !allowedOperation(http.MethodGet, path) {
+		return 0, nil, errors.New("不支持该操作")
+	}
+	return m.call(ctx, peer, http.MethodGet, path, nil, "")
 }
 
 func (m *Manager) Forward(w http.ResponseWriter, r *http.Request) {
