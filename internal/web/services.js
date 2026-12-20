@@ -1,3 +1,4 @@
+import { pasteEndpoint } from "./endpoints.js";
 import { request, logout } from "./api.js";
 import { icon } from "./icons.js";
 import { h, button, segment, confirmAction, toast, copyText } from "./ui.js";
@@ -11,6 +12,7 @@ const address = (title, current) => {
     autocapitalize: "none",
   });
   const port = numeric(title + "端口", +current.slice(pos + 1), 1);
+  pasteEndpoint(host,port);
   return {
     el: h("div", { class: "host-and-port" }, field("监听 IP", host), field("端口", port)),
     value() {
@@ -320,7 +322,7 @@ export function openServices(ctx, initial = "status") {
       { class: "work-form", onsubmit: (e) => e.preventDefault() },
       group(
         line(enabled, status(active, "运行中", "未启用")),
-        hint("独立入口仅提供应用接口和 OAuth。本机控制接口保持运行。"),
+        hint("决定外部系统从哪里连接 realmctl。仅使用自带面板、SSH 管理或本机脚本时，可以保持关闭。"),
       ),
       inputs,
     );
@@ -376,7 +378,10 @@ export function openServices(ctx, initial = "status") {
     sync();
     if (from_flags) host.append(hint("当前监听由 serve 参数指定，请移除命令行覆盖并重启核心服务后再从这里管理。"));
     if (problem) host.append(h("p", { class: "host-failed" }, problem));
-    host.append(instructions("只有回环地址可以省略证书。公网接入请限制来源，使用有效的 HTTPS 证书。"));
+    inputs.append(instructions("仅回环监听可省略证书。公网接入请限制来源，使用有效的 HTTPS 证书。"));
+    host.append(h("section",{class:"connection-guide group"},
+      h("div",{},h("strong",{},"应用接入"),hint("在这里为其他面板、脚本或机器人创建独立密钥，选择可访问的服务器和操作权限。开启 API 不会自动授予权限。"),
+        button("管理应用授权","code",ctx.apps,"link"))));
     actions(save);
   }
   function accountForm() {

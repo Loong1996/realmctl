@@ -118,6 +118,7 @@ def exercise(browser, panel, external):
         card.get_by_label("允许已获授权的第三方应用使用").check()
         card.get_by_label("服务器分组", exact=True).fill("华南" if local else "东亚")
         card.get_by_label("角色", exact=True).fill("前置机" if local else "IX, 中转")
+        expect(card.get_by_label("业务主机")).to_have_value("hk.example.com" if local else "jp.example.com")
         card.get_by_label("业务主机").fill(
             "edge.example.org" if local else "10.22.0.10"
         )
@@ -159,6 +160,10 @@ def exercise(browser, panel, external):
     click(sheet, "添加中转")
     sheet.get_by_label("第 2 跳服务器").select_option(label="东京中转")
     sheet.get_by_label("第 2 跳监听端口").fill("30001")
+    sheet.get_by_label("落地端口", exact=True).fill("8888")
+    sheet.get_by_label("已登记落地目标", exact=True).select_option("0")
+    expect(sheet.get_by_label("落地地址", exact=True)).to_have_value("192.0.2.6")
+    expect(sheet.get_by_label("落地端口", exact=True)).to_have_value("443")
     sheet.get_by_label("落地地址", exact=True).fill("192.0.2.6")
     sheet.get_by_text("批量生成", exact=True).click()
     sheet.get_by_label("生成线路数").fill("3")
@@ -241,7 +246,7 @@ def exercise(browser, panel, external):
     app = page.locator(".integration-sheet")
     click(app, "新增应用")
     app.get_by_label("应用名称").fill("线路编排服务")
-    click(app, "添加服务器")
+    click(app, "加入授权范围")
     app.get_by_label(re.compile("的授权模式$")).select_option("request")
     app.get_by_label("创建规则", exact=True).check()
     app.get_by_label("仅允许操作本应用创建的规则").check()

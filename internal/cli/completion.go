@@ -126,8 +126,12 @@ _realmctl() {
     app)
       if [ "$n" -eq 1 ]; then
         _realmctl_words "list grant update pause resume rotate revoke webhook unhook test retry audit pending approve deny disconnect help" "$cur"
+      elif [ "$prev" = --ttl ]; then
+        _realmctl_words "720h 2160h 8760h permanent" "$cur"
       elif [ "$a2" = grant ]; then
-        _realmctl_words "--kind --tenant --subject --redirect --connector-url --server --scope --rules --write --ttl --grants --key-out" "$cur"
+        _realmctl_words "--kind --tenant --subject --redirect --connector-url --server --scope --rules --write --ttl --permanent --grants --key-out" "$cur"
+      elif [ "$a2" = update ]; then
+        _realmctl_words "--grants --ttl --permanent" "$cur"
       else
         _realmctl_words "--url --events --grants --ttl --key-out" "$cur"
       fi

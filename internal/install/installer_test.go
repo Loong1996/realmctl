@@ -298,6 +298,30 @@ exec /bin/mv "$@"
 	if got := run(true); !strings.Contains(got, "未替换程序") {
 		t.Fatal(got)
 	}
+	// A new minor release must retain the metering preview and service
+	// advice, in addition to showing the new server and key controls.
+	currentRelease := strings.Replace(fixture, "v0.3.0", "v0.7.0", 1)
+	write("verified", currentRelease)
+	write("sums", fmt.Sprintf("# realmctl v0.7.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(currentRelease))))
+	history := filepath.Join(data, "traffic.recent.json")
+	if err := os.Truncate(history, storage.TrafficDeltaBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(true, "REALMCTL_CHECK_ONLY=1", custom); !strings.Contains(got, "traffic.recent.json 超过") {
+		t.Fatal("missing metering warning for v0.7.0", got)
+	}
+	if err := os.Truncate(history, 11); err != nil {
+		t.Fatal(err)
+	}
+	out := run(true, "MIRROR_TEST=healthy", custom)
+	for _, term := range []string{"添加服务器", "永久有效", "自动镜像", "realmctl storage", "realmctl panel install", "继续配对"} {
+		if !strings.Contains(out, term) {
+			t.Fatal("v0.7.0 install guidance missing", term, out)
+		}
+	}
+	if read("test install/realmctl") != currentRelease || read("test install/data/state.json") != "keep" || read("external data/traffic.recent.json") != "first bytes" {
+		t.Fatal("v0.7.0 upgrade did not preserve user files")
+	}
 	if err := os.Symlink(dest, filepath.Join(tmp, "link")); err != nil {
 		t.Fatal(err)
 	}

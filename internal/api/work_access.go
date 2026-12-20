@@ -72,7 +72,7 @@ func (s *Server) principal(j workflow.Job) (integration.Principal, bool) {
 	}
 	st := s.apps.Read()
 	a, ok := st.Apps[id.App]
-	if !ok || a.Paused || !a.Expires.After(now) || a.Generation != id.Generation || a.Tenant != id.Tenant || a.Subject != id.Subject || a.Kind != id.Source || !a.SubjectValid(state) {
+	if !ok || a.Paused || !a.ValidAt(now) || a.Generation != id.Generation || a.Tenant != id.Tenant || a.Subject != id.Subject || a.Kind != id.Source || !a.SubjectValid(state) {
 		return integration.Principal{}, false
 	}
 	p := integration.Principal{Entry: a, Source: id.Source, Scopes: id.Scopes, Family: id.Family, UserVersion: id.UserVersion}

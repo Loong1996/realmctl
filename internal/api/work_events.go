@@ -106,7 +106,7 @@ func (a *eventWindow) remember(d integration.Delivery) bool {
 }
 func allowedEvent(c workflow.Catalog, p integration.Principal, d integration.Delivery) bool {
 	e := d.Event
-	if e.AppID != p.ID || e.Tenant != "" && e.Tenant != p.Tenant || p.Paused || !p.Expires.After(time.Now()) || d.Authority != "" && d.Authority != p.Generation {
+	if e.AppID != p.ID || e.Tenant != "" && e.Tenant != p.Tenant || p.Paused || !p.ValidAt(time.Now()) || d.Authority != "" && d.Authority != p.Generation {
 		return false
 	}
 	if e.Type == "test" {
@@ -185,7 +185,7 @@ func (s *Server) publishNotices(changes []notice) {
 	now := time.Now().UTC()
 	var deliveries []integration.Delivery
 	for _, a := range s.apps.Read().Apps {
-		if a.Paused || !a.Expires.After(now) {
+		if a.Paused || !a.ValidAt(now) {
 			continue
 		}
 		var viewer integration.Principal
@@ -301,7 +301,7 @@ func (s *Server) healthEvent(p workflow.Path, m workflow.Sample) {
 }
 func (s *Server) expiringEvents(now time.Time) {
 	for _, a := range s.apps.Read().Apps {
-		if a.Expires.After(now) && a.Expires.Sub(now) <= 7*24*time.Hour {
+		if !a.Permanent && a.ValidAt(now) && a.Expires.Sub(now) <= 7*24*time.Hour {
 			s.publishEvent(a.ID, "grant.expiring", a.ID, workflow.Hash(a.Expires), "expiring", nil, false, false)
 		}
 	}

@@ -51,7 +51,7 @@ func (s *Server) observeHooks(ctx context.Context) {
 	ids := map[string]bool{}
 	now := time.Now().UTC()
 	for _, a := range state.Apps {
-		if a.Paused || !a.Expires.After(now) || !s.feed.watching(a, now) || !a.SubjectValid(users) {
+		if a.Paused || !a.ValidAt(now) || !s.feed.watching(a, now) || !a.SubjectValid(users) {
 			continue
 		}
 		watched[a.ID] = true
@@ -112,7 +112,7 @@ func (s *Server) observeHooks(ctx context.Context) {
 	_ = s.apps.Update(func(st *integration.State) error {
 		for _, c := range changes {
 			app, ok := st.Apps[c.app.ID]
-			if !ok || app.Generation != c.app.Generation || app.HookKeyID != c.app.HookKeyID || !app.Expires.After(time.Now()) {
+			if !ok || app.Generation != c.app.Generation || app.HookKeyID != c.app.HookKeyID || !app.ValidAt(time.Now()) {
 				continue
 			}
 			key := app.ID + "/" + c.server
@@ -231,18 +231,12 @@ func signedRequest(ctx context.Context, destination, secret, id string, payload 
 	req.Header.Set("X-Realmctl-Signature", integration.Signature(secret, ts+"."+id+".", payload))
 	return req, nil
 }
-func minTime(a, b time.Time) time.Time {
-	if a.Before(b) {
-		return a
-	}
-	return b
-}
 func (s *Server) deliver(parent context.Context, d integration.Delivery) {
 	event := d.Event
 	invalidated := s.portal.signal(event.AppID)
 	st := s.apps.Read()
 	a, ok := st.Apps[event.AppID]
-	if !ok || a.Paused || !a.Expires.After(time.Now()) || a.HookKeyID != d.Generation || a.Hook == "" || d.Failed || !event.Time.Add(integration.Retention).After(time.Now()) {
+	if !ok || a.Paused || !a.ValidAt(time.Now()) || a.HookKeyID != d.Generation || a.Hook == "" || d.Failed || !event.Time.Add(integration.Retention).After(time.Now()) {
 		return
 	}
 	// A change to app permissions clears queued events, even if it keeps the
@@ -258,7 +252,7 @@ func (s *Server) deliver(parent context.Context, d integration.Delivery) {
 		return
 	}
 	data, _ := json.Marshal(event)
-	ctx, cancel := context.WithDeadline(parent, minTime(time.Now().Add(10*time.Second), a.Expires))
+	ctx, cancel := context.WithDeadline(parent, a.LimitDeadline(time.Now().Add(10*time.Second)))
 	defer cancel()
 	go func() {
 		select {

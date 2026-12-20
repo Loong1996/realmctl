@@ -1,8 +1,9 @@
+import { pasteEndpoint } from "./endpoints.js";
 import { request } from "./api.js";
 import { h, button, iconButton, confirmAction, toast } from "./ui.js";
 import { icon } from "./icons.js";
 import { check, field, hint, line, pick, workSheet } from "./shared.js";
-import { grid, input, numeric, meaning, diffView, secondary } from "./work-parts.js";
+import { grid, input, numeric, rangeText, meaning, diffView, secondary } from "./work-parts.js";
 
 const drafts = new Map();
 export function clearDrafts() {
@@ -113,6 +114,42 @@ export function openPath(work, path) {
       required: true,
     });
     const port = numeric("落地端口", previous?.target_port || path?.hops.at(-1).remote_port || 443, 1);
+    pasteEndpoint(host,port);
+    const savedTarget = pick("已登记落地目标", [], "");
+    const targetsField = field("已登记落地目标", savedTarget);
+    let sourceID;
+    function updateTargets() {
+      const last = rows.at(-1).server.value;
+      if (sourceID === last) return;
+      sourceID = last;
+      const targets = servers.find((n) => n.server_id === last)?.profile.targets || [];
+      targetsField.hidden = !targets.length;
+      savedTarget.replaceChildren(
+        h("option", { value: "" }, "手动填写地址和端口"),
+        ...targets.map((t, i) => h("option", { value: String(i) }, t.host + " · " + rangeText(t.ports))),
+      );
+      savedTarget.onchange = () => {
+        if (!savedTarget.value) return;
+        const target = targets[Number(savedTarget.value)];
+        host.value = target.host;
+        const ranges = target.ports || [];
+        const first = ranges[0];
+        if (ranges.length === 1 && (!first.end || first.end === first.start)) port.value = first.start;
+        else if (
+          !ranges.some(
+            (r) =>
+              +port.value >= r.start &&
+              +port.value <= (r.end || r.start) &&
+              (+port.value - r.start) % (r.step || 1) === 0,
+          )
+        )
+          port.value = "";
+        if (target.protocols?.length === 1) proto.value = target.protocols[0];
+        changed();
+      };
+    }
+    host.addEventListener("input", () => (savedTarget.value = ""));
+
     const count = numeric("生成线路数", previous?.count || 1, 1, 50);
     const step = numeric("端口步长", previous?.step || 1, 1, 65535);
     const addHop = secondary(
@@ -207,6 +244,7 @@ export function openPath(work, path) {
         );
       }
       chain.replaceChildren(...rows.map((r) => r.wrapper));
+      updateTargets();
       addHop.disabled = rows.length >= 8;
     }
     function add(link) {
@@ -255,6 +293,7 @@ export function openPath(work, path) {
       grid(field("优先级", priority, "数值由接入方用于选择线路"), field("转发协议", proto)),
       chain,
       line(addHop, enabled),
+      targetsField,
       grid(field("落地地址", host), field("落地端口", port)),
       field("外部关联 ID", external),
       !path &&

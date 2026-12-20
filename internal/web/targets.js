@@ -1,3 +1,4 @@
+import { machines, nextHopPicker } from "./endpoints.js";
 import { crossesLimit, reloadNote } from "./shared.js";
 import { h, button, iconButton, sheet, errorLine, showError, busy, confirmAction } from "./ui.js";
 import { icon } from "./icons.js";
@@ -66,16 +67,31 @@ export function targetEditor(ctx, target, append = false) {
   const submit = h("button", { type: "submit", class: "btn primary" });
   const impact = h("p", { class: "hint" });
   const previousCount = original.filter(r => r.enabled).length;
+  const existing = h("p",{class:"hint",hidden:true});
+  const findTarget = () => !target && ctx.data.targets?.find(t=>t.host===host.value.trim().toLowerCase().replace(/\.$/,"").replace(/^\[|\]$/g,""));
+  let draftName="";
   const rows = [];
   const defaultProto = protocol("both", "默认协议");
   const importBox = h("textarea", { rows: 2, autocomplete: "off", spellcheck: "false", "aria-label": "端口清单",
     placeholder: "443:8443/tcp, 8080, 9000-9003:19000-19003/udp" });
 
   function update() {
+    const group=findTarget();
+    if (group) {
+      if (!name.disabled) draftName=name.value;
+      name.disabled=true;
+      name.value=group.name || "";
+      existing.hidden=false;
+      existing.textContent="已保存此目标。新端口将加入原有分组，组名和原规则保持不变。";
+    } else if (name.disabled) {
+      name.disabled=false;
+      name.value=draftName;
+      existing.hidden=true;
+    }
     const enabled = rows.filter(r => r.enabled.checked).length;
     impact.textContent = reloadNote(ctx.ov, enabled - previousCount);
     impact.className = crossesLimit(ctx.ov, enabled - previousCount) ? "caution" : "hint";
-    submit.textContent = "保存 " + rows.length + " 条转发";
+    submit.textContent = (group ? "追加 " : "保存 ") + rows.length + " 条转发";
     submit.disabled = !rows.length;
     const sample = rows.find(r => r.local.value) || rows[0];
     const localPort = sample?.local.value || "端口";
@@ -172,6 +188,8 @@ export function targetEditor(ctx, target, append = false) {
     error.textContent = "";
     try {
       const data = read();
+      const current = findTarget();
+      const destination = current || target;
       const removed = original.filter(r => data.remove_ids.includes(r.id)).map(r => r.listen_port);
       const changes = [];
       const extra = data.ports.filter(r => r.enabled).length - previousCount;
@@ -180,14 +198,29 @@ export function targetEditor(ctx, target, append = false) {
       if (removed.length) changes.push("将移除监听端口 " + removed.join("、") + "。");
       if (original.length && source && source.value().policy) changes.push("整组将统一使用新的来源策略。");
       if (ctx.ov.firewall_backend === "off" && data.ports.some(r => r.enabled)) changes.push("防火墙管理已关闭，来源白名单不生效。");
+      if (current) {
+        // Use the existing revisioned group operation, also on older peers.
+        // Retain each prior port verbatim. A stale snapshot must fail as a unit.
+        if (!current.revision) throw new Error("目标版本未知，请刷新后重新添加。");
+        const preserved=all.filter(r=>r.remote_host===current.host).map(r=>({
+          id:r.id, name:r.name, enabled:r.enabled, listen_addr:r.listen_addr, listen_port:r.listen_port,
+          remote_port:r.remote_port, tcp:r.tcp, udp:r.udp, remark:r.remark || "",
+          ...(r.policy?{policy:r.policy,source_ids:r.source_ids || []}:{})
+        }));
+        changes.push("在 "+current.host+" 的 "+preserved.length+" 条规则后追加 "+data.ports.length+" 条转发。原有端口和来源策略保持不变。");
+        data.host=current.host;
+        data.name=current.name || "";
+        if (ctx.data.entry_host===undefined && current.entry_host) data.entry_host=current.entry_host;
+        data.ports=[...preserved,...data.ports];
+      }
       if (changes.length && !await confirmAction("确认修改 " + ctx.label + "？", changes.join(""), "保存更改")) return;
       dlg.setAttribute("aria-busy", "true");
       busy(submit, true);
       controls.disabled = true;
       cancel.disabled = true;
-      await ctx.change(groupPath(target), target ? "PUT" : "POST", data,
+      await ctx.change(groupPath(destination), destination ? "PUT" : "POST", data,
         result => "已保存 " + result.host + " 的 " + result.count + " 条转发" +
-          (result.reload?.mode === "ports" ? " · 保留 " + result.reload.kept + " 个进程" : ""), target?.revision);
+          (result.reload?.mode === "ports" ? " · 保留 " + result.reload.kept + " 个进程" : ""), destination?.revision);
     } catch (e) {
       if (dlg.open) showError(error, e.message);
     } finally {
@@ -202,10 +235,38 @@ export function targetEditor(ctx, target, append = false) {
   const applyProto = button("应用到全部", null, () => {
     for (const row of rows) row.proto.value = defaultProto.value;
   }, "link");
+  const selection = new AbortController();
+  dlg.addEventListener("close",()=>selection.abort(),{once:true});
+  const signal=selection.signal;
+  function importPorts(items) {
+    // These are new mappings. Never transfer the other node's rule IDs,
+    // source policies or remarks. Leave occupied listen ports for review.
+    const taken = new Set([...used.keys(), ...rows.map((r) => Number(r.local.value))]);
+    const blank = rows.filter((r) => !r.local.value && !r.remote.value && !r.service.value && !r.rule.id);
+    let conflicts = 0;
+    for (const { rule, number } of items) {
+      const row = blank.shift() || add();
+      if (!taken.has(number) && number !== 22) row.local.value = number;
+      else conflicts++;
+      taken.add(number);
+      row.remote.value = number;
+      row.service.value = rule.name;
+      row.proto.value = rule.tcp && rule.udp ? "both" : rule.tcp ? "tcp" : "udp";
+    }
+    update();
+    error.textContent = conflicts ? "有 " + conflicts + " 个监听端口已占用或保留，请为留空的行指定其他端口。" : "";
+    table.scrollIntoView({ block: "nearest" });
+  }
+  const picker =
+    !target && nextHopPicker({ ctx, host, signal, directory: machines(ctx, signal), refresh: update, importPorts });
+  if (picker) picker.update(ctx.server || "local", {});
+
   const controls = h("fieldset", {},
     h("p", { class: "target-on" }, icon("server", 16), "转发服务器", h("strong", {}, ctx.label)),
+    picker && picker.el,
     h("div", { class: "target-fields" }, field("目标主机", host), field("机器名称", name),
       field("统一监听地址", listen)),
+    existing,
     mixed && h("p", { class: "hint" }, "现有端口使用不同监听地址。留空保留原地址，新端口默认监听 0.0.0.0。"),
     preview,
     h("div", { class: "mapping-head" }, h("h3", {}, "端口映射"), addButton),

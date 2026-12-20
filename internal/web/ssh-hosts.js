@@ -1,3 +1,4 @@
+import { pasteEndpoint } from "./endpoints.js";
 import { request } from "./api.js";
 import { icon } from "./icons.js";
 import { h, button, iconButton, confirmAction, toast } from "./ui.js";
@@ -146,15 +147,15 @@ export function sshList(work, data, reload, select) {
   return { boxes, top };
 }
 
-function editHost(data, base, reload, legacy = "") {
+export function editHost(data, base, reload, legacy = "", joining = null) {
   const match = /^(?:([^@]+)@)?(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(legacy);
-  const w = workSheet(base ? "编辑 SSH 主机" : "添加 SSH 主机", "ssh-editor");
-  const alias = input("主机别名", base?.name, "例如 GuGuYunVPS", {
-    required: true,
+  const w = joining || workSheet(base ? "编辑 SSH 主机" : "添加 SSH 主机", "ssh-editor");
+  const alias = input("主机别名", base?.name, joining ? "可选，按地址自动生成" : "例如 edge-hk", {
+    required: !joining,
     maxlength: 64,
     disabled: !!base,
   });
-  const host = input("SSH 地址", base?.host ?? match?.[2]?.replace(/^\[|\]$/g, ""), "域名或 IP", {
+  const host = input("SSH 地址", base?.host ?? match?.[2]?.replace(/^\[|\]$/g, ""), "域名、IP 或 用户@主机:端口", {
     required: true,
     maxlength: 253,
     autocapitalize: "none",
@@ -164,6 +165,7 @@ function editHost(data, base, reload, legacy = "") {
     maxlength: 64,
     autocapitalize: "none",
   });
+  pasteEndpoint(host,port,user);
   const auth = pick("登录方式", Object.entries(labels), base?.auth || (legacy ? "system" : "password"));
   const via = pick(
     "SSH 跳板",
@@ -200,6 +202,10 @@ function editHost(data, base, reload, legacy = "") {
     algorithm = "",
     original = !!pin;
   const normalized = () => host.value.trim().replace(/^\[([^\]]+)\]$/, "$1");
+  const suggestedName = () => {
+    const suffix = +port.value === 22 ? "" : "-"+port.value;
+    return "node-"+normalized().replace(/[^a-zA-Z0-9_.-]+/g,"-").slice(0,59-suffix.length)+suffix;
+  };
   const identity = () => JSON.stringify([normalized(), +port.value, via.value]);
   const inspect = button(
     "获取主机指纹",
@@ -238,8 +244,9 @@ function editHost(data, base, reload, legacy = "") {
     "form",
     { class: "work-form", autocomplete: "off", onsubmit: (e) => e.preventDefault() },
     legacy && hint("从 " + legacy + " 创建别名。请检查实际账号和端口，原条目及配对保留。"),
-    grid(field("主机别名", alias), field("管理跳板", via)),
-    h("div", { class: "host-and-port" }, field("SSH 地址", host), field("SSH 端口", port)),
+    joining && h("div", { class: "host-and-port" }, field("SSH 地址", host), field("SSH 端口", port)),
+    grid(field("主机别名", alias), data.hosts.length || via.value || !joining ? field("管理跳板", via) : null),
+    !joining && h("div", { class: "host-and-port" }, field("SSH 地址", host), field("SSH 端口", port)),
     grid(field("登录账号", user), field("登录方式", auth)),
     box,
     credentials,
@@ -298,6 +305,7 @@ function editHost(data, base, reload, legacy = "") {
       );
   }
   function changedHost() {
+    if (joining) alias.placeholder=normalized() ? suggestedName() : "可选，按地址自动生成";
     pin = "";
     algorithm = "";
     original = false;
@@ -326,7 +334,7 @@ function editHost(data, base, reload, legacy = "") {
         if (auth.value === "key" && !key.value.trim() && !reusable())
           throw new Error("请选择或粘贴目标机的登录私钥。");
         const profile = {
-          name: alias.value.trim(),
+          name: alias.value.trim() || (joining ? suggestedName() : ""),
           host: normalized(),
           port: +port.value,
           user: user.value.trim(),
@@ -345,7 +353,7 @@ function editHost(data, base, reload, legacy = "") {
               (base && base.auth !== "system" && base.auth !== auth.value
                 ? "更换登录方式会删除原先保存的凭据。"
                 : ""),
-            test ? "保存并测试" : "保存主机",
+            joining ? "保存并检查" : test ? "保存并测试" : "保存主机",
             false,
           ))
         )
@@ -364,6 +372,10 @@ function editHost(data, base, reload, legacy = "") {
           revision: data.revision,
         });
         forget();
+        if (joining) {
+          await reload(profile.name, saved);
+          return;
+        }
         w.dlg.close();
         await reload(profile.name, test ? saved.revision : "");
         if (!test) toast("主机已保存");
@@ -373,11 +385,12 @@ function editHost(data, base, reload, legacy = "") {
     );
   }
   const save = button("保存主机", null, () => submit(false), "secondary");
-  const testButton = button("保存并测试", "check", () => submit(true), "primary");
+  const testButton = button(joining ? "保存并检查" : "保存并测试", "check", () => submit(true), "primary");
   w.body.replaceChildren(form);
-  w.actions(save, testButton);
+  w.actions(!joining && save, testButton);
   render();
-  (base ? host : alias).focus();
+  (base || joining ? host : alias).focus();
+  return {form, testButton, forget};
 }
 
 // Replace the loading placeholder even if a cleartext panel rejects the

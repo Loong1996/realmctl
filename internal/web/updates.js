@@ -49,7 +49,7 @@ function results(job, openServer) {
 
 export function openUpdates(ctx, entry = null) {
   if (!ctx.owner) return;
-  const w = workSheet("批量升级", "updates-sheet");
+  const w = workSheet(entry?.reviewRevision ? "接入已有服务器" : "批量升级", "updates-sheet");
   const { body, actions, run, dlg, signal } = w;
   const status = h("div", { class: "update-status", role: "status", "aria-atomic": "true" });
   body.tabIndex = 0;
@@ -272,6 +272,27 @@ export function openUpdates(ctx, entry = null) {
       latest = (await request(url, "GET", undefined, signal)).job;
       if (job?.action && !job.done) { show(job); return; }
       lastCheck = job?.preview ? job : null;
+      if (entry?.reviewRevision && requested) {
+        const target = requested[0];
+        if (!adoption || revision !== entry.reviewRevision || !hosts.includes(target) || requested.length !== 1) {
+          body.replaceChildren(hint("管理端版本或 SSH 清单已变化，请返回「添加服务器」重新检查目标机。"));
+          return;
+        }
+        selected=[target];
+        action="adopt";
+        pilot=target;
+        body.replaceChildren(hint("正在核对 "+target+" 的原版本、配置和规则…"));
+        try {
+          const plan=await request(url,"POST",{action,version:"current",hosts:selected,parallel:1,pair,revision},signal);
+          requested=null;
+          show(plan);
+        } catch(e) {
+          body.replaceChildren(hint("暂时无法预览，尚未确认接管。"));
+          actions(button("重新读取","reload",load,"secondary"));
+          throw e;
+        }
+        return;
+      }
       if (adoption && requested) {
         const targets=requested;
         requested=null;

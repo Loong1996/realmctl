@@ -54,3 +54,17 @@ python3 "$lab/run.py" --image realmctl-jump:lab \
 ```
 
 `--retry-pairing` 先在 v0.6.0 上创建三条规则和一次真实失败的配对，再更新管理端。指定浏览器镜像时通过 Firefox 的「继续配对」恢复，确认只选择失败的主机和原权限。最后重启管理端，验证不必重新配对。测试只在第一个用例中使用系统 OpenSSH 密钥，第二个用例使用临时密码。
+
+## 从添加服务器开始
+
+在本地测试中加上 `--guided --browser-image "$BROWSER_IMAGE"`，可通过 Firefox 点击「添加服务器 → 通过 SSH 添加」，新机配合 `--password` 时，浏览器从零添加目标，独立核对主机指纹并使用一次性实验密码，检查后确认安装和配对。手工安装的旧版复用已保存的 SSH 身份，检查后直接进入接管预览。两种测试均可与 `--password --no-forward` 组合。
+
+```sh
+python3 "$lab/run.py" --image realmctl-jump:lab \
+  --candidate "$work/realmctl" --realm-archive "$REALM_ARM64_ARCHIVE" \
+  --password --no-forward --guided --browser-image "$BROWSER_IMAGE"
+python3 "$lab/run.py" --image realmctl-jump:lab \
+  --candidate "$work/realmctl" --realm-archive "$REALM_ARM64_ARCHIVE" \
+  --previous "$V060_ARM64_BINARY" --adopt --password --no-forward \
+  --guided --browser-image "$BROWSER_IMAGE"
+```

@@ -2,6 +2,8 @@
 
 从[接入指南](../docs/open-api.md)创建一份最小权限的服务应用密钥。Python 和 TypeScript 客户端均使用系统证书库验证 HTTPS，只允许回环 HTTP 作为同机入口。`origin` 填源地址，例如 `https://api.example.org:9443`，不带 `/api/v1`。默认值为 `http://127.0.0.1:8687`。应用密钥只交给可信后端，浏览器通过自己的用户会话调用后端。
 
+API 修订版 `1.3.0` 支持[永久密钥](../docs/open-api.md#应用有效期)。读取 `capabilities()` 返回的 `expires_at` 前请先判断是否为 `null`。永久服务密钥和连接器同时带有 `permanent: true`。OAuth 访问令牌仍有具体的过期时间。
+
 | 用途 | Python 3.9+ | TypeScript，Node.js 24+ |
 |---|---|---|
 | 客户端 | [realmctl.py](python/realmctl.py) | [realmctl.ts](typescript/realmctl.ts) 和 [schema.d.ts](typescript/schema.d.ts) |

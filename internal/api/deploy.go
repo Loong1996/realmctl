@@ -34,6 +34,7 @@ type SSHJob struct {
 }
 
 type SSHJobItem struct {
+	Existing      bool   `json:"existing,omitempty"`
 	SSHMode       string `json:"ssh_mode,omitempty"`
 	linkRevision  string // stays in the in-memory approval only
 	NeedsAdoption bool   `json:"needs_adoption,omitempty"`
@@ -171,7 +172,10 @@ func (s *Server) runInstall(job *SSHJob, manage, metering, deps bool, group stri
 					if info.Existing {
 						status = "已安装，可重新配对"
 					}
-					stage("Linux " + info.Arch + " · " + status)
+					q.Lock()
+					item.Arch, item.Existing = info.Arch, info.Existing
+					item.Stage = "Linux " + info.Arch + " · " + status
+					q.Unlock()
 				}
 			} else {
 				var code string

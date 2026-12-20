@@ -19,7 +19,7 @@ const permissions = [["status", "仅节点状态"], ["read", "只读规则"], ["
 const roleOf = g => permissions.filter(([key]) => key === "status" || g.scopes.includes("rules:" + key)).at(-1);
 const roleSummary = g => g.scopes.includes("rules:write") ? "编辑规则"
   : g.scopes.some(k => ["rules:create","rules:update","rules:delete","rules:manage_own","paths:write"].includes(k)) ? "按操作授权" : roleOf(g)[1];
-const expires = row => Date.parse(row.expires_at) <= Date.now();
+const expires = row => !row.permanent && !(Date.parse(row.expires_at) > Date.now());
 const input = (label, value, other = {}) => h("input", { type: "text", "aria-label": label, value, autocomplete: "off", spellcheck: "false", ...other });
 const copy = value => button("复制", "copy", e => copyText(value, e.currentTarget), "secondary");
 const address = (name, value) => h("div", { class: "integration-address" },
@@ -30,7 +30,7 @@ function grantEditor(directory, source, signal) {
   const rows = new Map();
   const list = h("div", { class: "grant-list" });
   const add = pick("选择要授权的服务器", [], "");
-  const more = secondary("添加服务器", () => insert({ server_id: add.value, scopes: ["servers:read", "rules:read"] }), "plus");
+  const more = secondary("加入授权范围", () => insert({ server_id: add.value, scopes: ["servers:read", "rules:read"] }), "plus");
   const nodeNames = new Map(directory.map(n => [n.id, n.name]));
   function refresh() {
     add.replaceChildren(...directory.filter(n => !rows.has(n.id)).map(n => h("option", { value: n.id }, n.name)));
@@ -224,10 +224,20 @@ export function showApps(ctx) {
         app.kind === "connector" ? live ? "已连接" : "等待连接" : app.kind === "oauth" ? app.oauth_sessions + " 个会话" : "有效";
       return h("button", { type: "button", class: "integration-row", onclick: () => detail(app) },
         title(app), h("div", { class: "app-state" }, h("span", { class: app.paused || expires(app) || app.webhook_failed ? "warn" : (app.kind === "connector" && !live || app.kind === "oauth" && !app.oauth_sessions) ? "waiting" : "" }, status),
-          hint(app.grants.length + " 台服务器")), icon("next", 16));
+          hint(app.grants.length + " 台服务器" + (app.permanent ? " · 永久有效" : ""))), icon("next", 16));
     });
-    page("应用接入", navigation("apps"), intro,
-      apps.origin.startsWith("http://") && hint("当前仅监听本机。跨机接入请配置独立 HTTPS 入口，或使用受限 SSH 隧道。"),
+    const local = apps.origin.startsWith("http://");
+    const fromAPI = !!document.querySelector("dialog.services-sheet[open]");
+    const guidance = h("section",{class:"connection-guide group"},
+      h("div",{},h("strong",{},"应用可以做什么"),
+        hint("给每个脚本、机器人或其他面板单独授权。例如，只让监控机器人读取指定服务器的流量。")),
+      h("div",{},h("strong",{},local ? "API 仅供本机调用" : "已配置外部 API 地址"),
+        hint(local ? "本机脚本和出站连接器无需开启独立 API。外部系统要主动连接时，再配置 HTTPS 入口。" : "请为调用方创建应用，按需选择服务器和操作权限。"),
+        button(fromAPI?"返回 API 设置":"配置 API 入口","settings",()=>{
+          dlg.close();
+          if(!fromAPI) ctx.apiSettings();
+        },"link")));
+    page("应用接入", navigation("apps"), guidance, intro,
       rows.length ? h("div", { class: "group" }, rows) : empty("code", "还没有接入应用", "为运维平台或机器人签发独立密钥，无需分享管理员密码。"));
     actions(secondary("刷新", () => run(home), "reload"), button("新增应用", "plus", () => edit(), "primary"));
   }
@@ -249,13 +259,21 @@ export function showApps(ctx) {
     const receiver = input("接收端地址", app?.connector_url, { type: "url", placeholder: "https://example.org/poll" });
     const subject = pick("确认授权的用户", [["owner", "本机管理员"], ...users.map(u => [u.id, u.name])], app?.subject || "owner");
     for (const control of [kind, tenant, subject, callback, receiver]) control.disabled = !!app;
-    const keep = app && !expires(app);
+    const keep = app && !app.permanent && !expires(app);
     const duration = pick("有效期", [...keep ? [["keep", "保留原到期时间"]] : [],
-      ["1", "1 天"], ["7", "7 天"], ["30", "30 天"], ["90", "90 天"], ["365", "365 天"]], keep ? "keep" : "30");
+      ["1", "1 天"], ["7", "7 天"], ["30", "30 天"], ["90", "90 天"], ["365", "365 天"], ["permanent", "永久有效"]], app?.permanent ? "permanent" : keep ? "keep" : "30");
+    const lifetime = hint();
+    function describeLifetime() {
+      lifetime.hidden = duration.value !== "permanent";
+      lifetime.textContent = kind.value === "oauth" ? "客户端长期有效，用户授权和访问令牌仍按期过期。"
+        : "密钥不会自动到期。建议仅授予必要权限，可随时暂停、轮换或撤销。";
+    }
+    duration.onchange = describeLifetime;
     const oauth = h("div", { class: "grant-fields" }, field("回调地址", callback), field("确认授权的用户", subject));
     const connector = field("接收端地址", receiver, "连接器将主动连接此 HTTPS 地址。接收端只应由你信任的服务运营。");
     const desc = hint();
     const explain = () => {
+      describeLifetime();
       oauth.hidden = kind.value !== "oauth";
       connector.hidden = kind.value !== "connector";
       desc.textContent = {
@@ -267,13 +285,15 @@ export function showApps(ctx) {
     kind.onchange = explain; explain();
     const grant = grantEditor(directory, app?.grants || [], signal);
     page(app ? "编辑权限" : "新增应用", h("div", { class: "grant-fields" }, field("应用名称", name), field("接入方式", kind)), desc,
-      h("div", { class: "grant-fields" }, field("租户标识", tenant), field("有效期", duration)), oauth, connector, grant.element,
+      h("div", { class: "grant-fields" }, field("租户标识", tenant), field("有效期", duration)), lifetime, oauth, connector, grant.element,
       app && hint("修改授权会清空该应用旧的待发事件，并使已有 OAuth 会话失效。"));
     name.focus();
     actions(back(), change(app ? "保存权限" : "创建应用", "check", async () => {
       const payload = {
         name: name.value.trim(), kind: kind.value, tenant: tenant.value.trim(),
-        expires_at: duration.value === "keep" ? app.expires_at : new Date(Date.now() + Number(duration.value) * 86400000).toISOString(),
+        ...(duration.value === "permanent" ? {permanent:true} : {
+          expires_at: duration.value === "keep" ? app.expires_at : new Date(Date.now() + Number(duration.value) * 86400000).toISOString(),
+        }),
         grants: grant.value(),
       };
       if (!payload.name) throw new Error("请输入应用名称。");
@@ -296,7 +316,7 @@ export function showApps(ctx) {
       await home();
       toast(message);
     };
-    page("应用详情", title(app), address("应用 ID", app.id), line(hint("到期时间 ", formatTime(app.expires_at)),
+    page("应用详情", title(app), address("应用 ID", app.id), line(hint(app.permanent ? "永久有效" : "到期时间 " + formatTime(app.expires_at)),
       expires(app) && h("strong", { class: "warn" }, "已过期")),
       app.kind === "oauth" && address("回调地址", app.redirect_uri),
       app.kind === "connector" && h("div", {}, address("接收端地址", app.connector_url),
@@ -375,6 +395,7 @@ export function showApps(ctx) {
         await request("/api/authorizations/disconnect", "POST", { session_id: item.session_id }); await access();
       }, "link remove")));
     page("应用接入", ctx.owner && navigation("access"),
+      hint("在这里核对第三方应用的授权申请，或断开已授权的会话。普通面板操作无需授权。"),
       pending.length > 0 && hint("请核对申请来源，只批准你刚刚发起的请求。"), ...pending,
       sessions.length > 0 && h("h3", {}, "已授权会话"), sessions.length > 0 && h("ul", { class: "group" }, sessions),
       !pending.length && !sessions.length && empty("shield", "暂无授权", "从第三方服务发起授权后，回到这里刷新并核对授权码。"));

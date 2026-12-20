@@ -217,7 +217,7 @@ func (s *State) Prune(now time.Time) {
 	keep := s.Deliveries[:0]
 	for _, d := range s.Deliveries {
 		a, ok := s.Apps[d.Event.AppID]
-		if ok && a.Expires.After(now) && a.HookKeyID == d.Generation && d.Event.Time.Add(Retention).After(now) {
+		if ok && a.ValidAt(now) && a.HookKeyID == d.Generation && d.Event.Time.Add(Retention).After(now) {
 			keep = append(keep, d)
 		}
 	}
@@ -353,7 +353,7 @@ func (db *DB) Collect(now time.Time) error {
 	needed := false
 	for _, d := range st.Deliveries {
 		a, ok := st.Apps[d.Event.AppID]
-		if !ok || !a.Expires.After(now) || a.HookKeyID != d.Generation || !d.Event.Time.Add(Retention).After(now) {
+		if !ok || !a.ValidAt(now) || a.HookKeyID != d.Generation || !d.Event.Time.Add(Retention).After(now) {
 			needed = true
 			break
 		}

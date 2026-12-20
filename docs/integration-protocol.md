@@ -6,6 +6,16 @@
 
 ## 资源与发现
 
+自修订版 `1.3.0` 起，`GET /api/v1/capabilities` 的 `expires_at` 可为 `null`。请按当前调用凭据判断到期状态。
+
+| 当前凭据 | `permanent` | `expires_at` |
+|---|---|---|
+| 有期限的服务密钥或连接器 | 省略 | RFC 3339 时间 |
+| 永久服务密钥或连接器 | `true` | `null` |
+| OAuth 访问令牌 | 省略 | 当前访问令牌到期时间，客户端注册永久时也一样 |
+
+旧客户端若严格要求 `expires_at` 为字符串，启用永久密钥前请更新类型。永久只取消到期时间，暂停、轮换和撤销仍会影响认证。密钥注册由管理端所有者通过面板或 `realmctl app` 完成，外部接口不能为自己延长授权。
+
 接口定义也可从 `GET /api/v1/openapi.yaml` 获取。导入 [OpenAPI](https://spec.openapis.org/oas/v3.1.1.html) 工具后，将默认源替换为本实例的地址。以下业务路径均相对于 `/api/v1`。
 
 每次请求使用 `Authorization: Bearer <应用密钥或访问令牌>`。服务端只接收一个 Authorization 请求头，不接收 URL 令牌、Cookie、Origin 或通用代理路径。只有列出的 GET 列表可带分页和增量参数，其他查询串会被拒绝。服务凭据和 OAuth 访问令牌不能登录面板。已有 `rctl_` 个人访问码和 owner 控制令牌也不能直接调用 v1。请勿把服务凭据写入网页或浏览器存储。参见 [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1)。

@@ -116,8 +116,12 @@ def exercise(browser, panel, origin, callback):
         )
 
     add("值班机器人")
+    lifetime = sheet.get_by_label("有效期", exact=True)
+    expect(lifetime).to_have_value("30")
+    lifetime.select_option(label="永久有效")
+    expect(sheet).to_contain_text("密钥不会自动到期")
     sheet.get_by_label("选择要授权的服务器").select_option(label="东京中转")
-    click(sheet, "添加服务器")
+    click(sheet, "加入授权范围")
     sheet.get_by_label("东京中转 的规则权限").select_option("toggle")
     sheet.get_by_label("可操作范围").select_option("some")
     sheet.get_by_label(re.compile("可操作 归档")).check()
@@ -130,6 +134,9 @@ def exercise(browser, panel, origin, callback):
     click(sheet, "创建应用")
     _app_id, key = secret()
     assert key.startswith("rci_")
+    expect(sheet.locator(".integration-row")).to_contain_text("永久有效")
+    permanent = request("/capabilities", key).json()
+    assert permanent["permanent"] is True and permanent["expires_at"] is None
     auth = request("/servers", key)
     assert auth.ok and len(auth.json()["items"]) == 1
     peer = auth.json()["items"][0]["id"]
@@ -152,15 +159,29 @@ def exercise(browser, panel, origin, callback):
     _, rotated = secret()
     assert request("/servers", key).status == 401 and request("/servers", rotated).ok
     go("值班机器人")
+    expect(sheet).to_contain_text("永久有效")
     click(sheet, "编辑权限")
+    expect(lifetime).to_have_value("permanent")
+    lifetime.select_option("7")
     sheet.get_by_label("东京中转 的规则权限").select_option("read")
     click(sheet, "保存权限")
     expect(sheet.locator(".integration-row")).to_be_visible()
     assert not request("/servers/" + peer + "/rules", rotated).json()["items"][0][
         "can_toggle"
     ]
+    fixed = request("/capabilities", rotated).json()
+    assert fixed["expires_at"] and not fixed.get("permanent")
+    go("值班机器人")
+    click(sheet, "编辑权限")
+    expect(lifetime).to_have_value("keep")
+    lifetime.select_option("permanent")
+    click(sheet, "保存权限")
+    expect(sheet.locator(".integration-row")).to_contain_text("永久有效")
+    assert request("/capabilities", rotated).json()["expires_at"] is None
     add("第三方控制台", "oauth")
-    click(sheet, "添加服务器")
+    lifetime.select_option("permanent")
+    expect(sheet).to_contain_text("客户端长期有效")
+    click(sheet, "加入授权范围")
     sheet.get_by_label("回调地址").fill(callback + "/callback")
     click(sheet, "创建应用")
     cid, password = secret()
@@ -208,6 +229,9 @@ def exercise(browser, panel, origin, callback):
     )
     assert token.ok
     access = token.json()["access_token"]
+    assert 0 < token.json()["expires_in"] <= 600
+    session = request("/capabilities", access).json()
+    assert session["expires_at"] and not session.get("permanent")
     assert (
         request("/servers", access).ok
         and request("/servers/local/rules", access).status == 403
@@ -221,7 +245,7 @@ def exercise(browser, panel, origin, callback):
     click(sheet, "应用")
     add("内网接入", "connector")
     sheet.get_by_label("接收端地址").fill("https://control.example.org/api/connector")
-    click(sheet, "添加服务器")
+    click(sheet, "加入授权范围")
     click(sheet, "创建应用")
     assert secret()[1].startswith("rcc_")
     widths()

@@ -275,3 +275,19 @@ func TestWorkBrowser(t *testing.T) {
 		t.Fatalf("%s: %v\n%s", engine, err, output)
 	}
 }
+
+// Exercise an isolated manager, a writable peer and a read-only peer over
+// real loopback HTTP and peer TLS with a disposable SSH login.
+func TestServerJourneyBrowser(t *testing.T) {
+	browser := os.Getenv("REALMCTL_TEST_BROWSER")
+	if browser == "" {
+		t.Skip("set REALMCTL_TEST_BROWSER to run Playwright")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	port, pin := browserSSH(t)
+	cmd := exec.CommandContext(ctx, "python3", "testdata/server_journey.py", fleetPanel(t), browser, port, pin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", browser, err, out)
+	}
+}

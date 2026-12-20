@@ -110,7 +110,7 @@ func (s *Server) serveIntegration(w http.ResponseWriter, r *http.Request) {
 	case "POST /oauth/device_authorization", "POST /oauth/token", "POST /oauth/revoke":
 		id, secret, ok := r.BasicAuth()
 		app, exists := s.apps.Read().Apps[id]
-		if !ok || len(r.Header.Values("Authorization")) != 1 || !exists || app.Paused || app.Kind != "oauth" || !app.Expires.After(time.Now()) ||
+		if !ok || len(r.Header.Values("Authorization")) != 1 || !exists || app.Paused || app.Kind != "oauth" || !app.ValidAt(time.Now()) ||
 			!integration.Equal(app.Hash, integration.Digest(secret)) || !app.SubjectValid(s.Engine.Store.Snapshot()) ||
 			form.Has("client_id") && form.Get("client_id") != id || form.Has("client_secret") {
 			w.Header().Set("WWW-Authenticate", `Basic realm="realmctl-oauth"`)
@@ -193,7 +193,7 @@ func (s *Server) startAuthorization(w http.ResponseWriter, f url.Values, device 
 	now := time.Now().UTC()
 	a, ok := s.apps.Read().Apps[f.Get("client_id")]
 	st := s.Engine.Store.Snapshot()
-	if !ok || a.Paused || a.Kind != "oauth" || !now.Before(a.Expires) || !a.SubjectValid(st) {
+	if !ok || a.Paused || a.Kind != "oauth" || !a.ValidAt(now) || !a.SubjectValid(st) {
 		writeErr(w, 400, "invalid_client")
 		return
 	}
@@ -300,7 +300,7 @@ func (s *Server) finishAuthorization(w http.ResponseWriter, r *http.Request, f u
 				continue
 			}
 			app, ok := st.Apps[q.AppID]
-			if !ok || app.KeyID != q.KeyID || !app.Expires.After(time.Now()) || q.UserVersion != subjectVersion(s.Engine.Store.Snapshot(), app.Subject) {
+			if !ok || app.KeyID != q.KeyID || !app.ValidAt(time.Now()) || q.UserVersion != subjectVersion(s.Engine.Store.Snapshot(), app.Subject) {
 				return integration.ErrGrant
 			}
 			params := url.Values{"state": {q.State}, "iss": {s.apiOrigin()}}
@@ -351,9 +351,7 @@ func (s *Server) exchange(w http.ResponseWriter, a integration.Entry, f url.Valu
 		}
 		token := integration.Token{AppID: a.ID, KeyID: a.KeyID, Subject: a.Subject, Audience: s.apiAudience(), UserVersion: who, Family: integration.Random(16),
 			RefreshExpires: now.Add(30 * 24 * time.Hour)}
-		if token.RefreshExpires.After(a.Expires) {
-			token.RefreshExpires = a.Expires
-		}
+		token.RefreshExpires = a.LimitDeadline(token.RefreshExpires)
 		kind := f.Get("grant_type")
 		switch kind {
 		case "authorization_code", deviceGrant:
@@ -524,14 +522,14 @@ func (s *Server) authorizations(w http.ResponseWriter, r *http.Request) {
 		active := []map[string]any{}
 		for _, q := range state.Authorizations {
 			a, ok := state.Apps[q.AppID]
-			if !ok || a.Subject != who.ID || q.UserVersion != version || !a.SubjectValid(local) || !q.Expires.After(now) || q.Status != "pending" || !a.Expires.After(now) || q.Audience != s.apiAudience() {
+			if !ok || a.Subject != who.ID || q.UserVersion != version || !a.SubjectValid(local) || !q.Expires.After(now) || q.Status != "pending" || !a.ValidAt(now) || q.Audience != s.apiAudience() {
 				continue
 			}
 			pending = append(pending, map[string]any{"app_id": a.ID, "name": a.Name, "tenant": a.Tenant, "scopes": q.Scopes, "grants": a.Grants, "code_suffix": q.UserHint, "expires_at": q.Expires, "redirect_uri": a.Redirect, "device": q.DeviceHash != ""})
 		}
 		for _, t := range state.Tokens {
 			a, ok := state.Apps[t.AppID]
-			if !ok || a.Subject != who.ID || t.UserVersion != version || !a.SubjectValid(local) || !t.RefreshExpires.After(now) || !a.Expires.After(now) || t.Audience != s.apiAudience() {
+			if !ok || a.Subject != who.ID || t.UserVersion != version || !a.SubjectValid(local) || !t.RefreshExpires.After(now) || !a.ValidAt(now) || t.Audience != s.apiAudience() {
 				continue
 			}
 			active = append(active, map[string]any{"app_id": a.ID, "name": a.Name, "tenant": a.Tenant, "session_id": t.Family, "scopes": t.Scopes, "expires_at": t.RefreshExpires})
@@ -574,7 +572,7 @@ func (s *Server) authorizations(w http.ResponseWriter, r *http.Request) {
 			}
 			a, ok := st.Apps[q.AppID]
 			local := s.Engine.Store.Snapshot()
-			if !ok || q.KeyID != a.KeyID || !a.Expires.After(now) || q.UserVersion != subjectVersion(local, a.Subject) || !a.SubjectValid(local) {
+			if !ok || q.KeyID != a.KeyID || !a.ValidAt(now) || q.UserVersion != subjectVersion(local, a.Subject) || !a.SubjectValid(local) {
 				return integration.ErrGrant
 			}
 			q.Status = "denied"

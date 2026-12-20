@@ -99,6 +99,18 @@ valid_version() {
   case "$1" in *[!v0-9.]*) return 1 ;; esac
   printf '%s\n' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
 }
+# Compare minimum versions so a new minor release keeps the existing
+# upgrade checks and guidance. "latest" alone does not identify a build.
+version_at_least() {
+  [ "$1" != latest ] || return 1
+  awk -v current="${1#v}" -v minimum="${2#v}" 'BEGIN {
+    if (split(current, a, /[.]/) != 3 || split(minimum, b, /[.]/) != 3) exit 1
+    for (i = 1; i <= 3; i++) {
+      if (a[i]+0 > b[i]+0) exit 0
+      if (a[i]+0 < b[i]+0) exit 1
+    }
+  }'
+}
 valid_digest() {
   case "$1" in *[!a-fA-F0-9]*) return 1 ;; esac
   [ "${#1}" -eq 64 ]
@@ -272,24 +284,21 @@ if [ "$same" = 0 ] || [ "$need_realm" = 1 ]; then
   esac
 fi
 if [ "$service" = 1 ]; then
-  case "$version" in v0.[0-4].*|latest) fail '服务安装选项需要 v0.5.0 或更新的正式版本。' ;; esac
+  version_at_least "$version" v0.5.0 || fail '服务安装选项需要 v0.5.0 或更新的正式版本。'
   say '将安装或启用核心服务 realmctl.service。'
   if [ "$restart" = 1 ]; then say '将重启已运行的核心服务，可能中断转发连接。'; fi
   if [ "$panel" = 1 ]; then say "将启用常驻面板（${panel_listen:-沿用设置，新安装为 127.0.0.1:8686}）。"; fi
   if [ "$external" = 1 ]; then say "将启用独立第三方 API（$api_listen）。"; fi
 fi
-case "$version" in
-  v0.4.*|v0.5.*|v0.6.*)
-    if [ -d "$data_dir" ]; then
-      say "核对数据目录 $data_dir"
-      if [ -f "$dest/realmctl" ] && [ "$same" = 0 ]; then
-        say '升级前请备份原程序及完整数据目录。'
-        if [ -z "${REALMCTL_DATA:-}" ]; then say '服务另设数据目录时，请用 REALMCTL_DATA 指定对应路径。'; fi
-      fi
-      check_traffic traffic.json 112
-      check_traffic traffic.recent.json 16
-    fi ;;
-esac
+if [ -d "$data_dir" ] && version_at_least "$version" v0.4.0; then
+  say "核对数据目录 $data_dir"
+  if [ -f "$dest/realmctl" ] && [ "$same" = 0 ]; then
+    say '升级前请备份原程序及完整数据目录。'
+    if [ -z "${REALMCTL_DATA:-}" ]; then say '服务另设数据目录时，请用 REALMCTL_DATA 指定对应路径。'; fi
+  fi
+  check_traffic traffic.json 112
+  check_traffic traffic.recent.json 16
+fi
 if [ "$check_only" = 1 ]; then
   if [ "$same" = 1 ]; then
     say 'realmctl 已匹配目标构建，无需替换。'
@@ -383,28 +392,28 @@ else
   say '首次使用可在安装目录执行 sudo ./realmctl doctor，然后运行 sudo ./realmctl serve。'
   say '开机自启可使用 sudo ./realmctl service install。已有服务请在合适时间重启以加载新版。'
 fi
-case "$installed" in
-  v0.3.*|v0.4.*|v0.5.*|v0.6.*)
-    say '新版服务启动后，使用 sudo ./realmctl reload 查看更新方式，使用 sudo ./realmctl storage 查看存储占用。'
-    say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。' ;;
-esac
-case "$installed" in
-  v0.4.*|v0.5.*|v0.6.*)
-    say '打开「全局总览 → 线路与审批」登记业务地址、端口池和下一跳。第三方授权在「应用接入」中设置。'
-    say '无公网 IX 可用 sudo ./realmctl ssh jump 目标机 前置机 设置跳板。两台主机都需先加入本机 SSH 清单。' ;;
-esac
-case "$installed" in
-  v0.5.*|v0.6.*)
-    say '常驻面板可用 sudo ./realmctl panel install 安装，使用 sudo ./realmctl panel account set admin 设置账号。'
-    say '可从面板「服务与登录」查看状态、配置证书和第三方 API。' ;;
-esac
-case "$installed" in
-  v0.6.*)
-    say '管理已有服务可用「全局总览 → 批量升级 → 接管」。选择目标后先检查并预览，确认后原地更新。'
-    say '命令行使用 sudo ./realmctl ssh adopt 主机别名 查看接管预览，未指定 --confirm 时不会执行。' ;;
-esac
-case "$installed" in
-  v0.6.0) ;;
-  v0.6.*) say '目标机禁用 SSH 转发时，安装或接管后可自动使用专用会话。上次配对未完成可在「批量升级」点「继续配对」。' ;;
-esac
+if version_at_least "$installed" v0.3.0; then
+  say '新版服务启动后，使用 sudo ./realmctl reload 查看更新方式，使用 sudo ./realmctl storage 查看存储占用。'
+  say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。'
+fi
+if version_at_least "$installed" v0.4.0; then
+  say '打开「全局总览 → 线路与审批」登记业务地址、端口池和下一跳。第三方授权在「应用接入」中设置。'
+  say '无公网 IX 可用 sudo ./realmctl ssh jump 目标机 前置机 设置跳板。两台主机都需先加入本机 SSH 清单。'
+fi
+if version_at_least "$installed" v0.5.0; then
+  say '常驻面板可用 sudo ./realmctl panel install 安装，使用 sudo ./realmctl panel account set admin 设置账号。'
+  say '可从面板「服务与登录」查看状态、配置证书和第三方 API。'
+fi
+if version_at_least "$installed" v0.7.0; then
+  say '在「全局总览 → 添加服务器」连接新机或预览接管。「全部规则 → 添加转发」可选择转发服务器和下一跳。'
+  say '「应用接入」支持永久有效的密钥。新建应用默认有效 30 天。'
+elif version_at_least "$installed" v0.6.0; then
+  say '管理已有服务可用「全局总览 → 批量升级 → 接管」。选择目标后先检查并预览，确认后原地更新。'
+fi
+if version_at_least "$installed" v0.6.0; then
+  say '命令行使用 sudo ./realmctl ssh adopt 主机别名 查看接管预览，未指定 --confirm 时不会执行。'
+fi
+if version_at_least "$installed" v0.6.1; then
+  say '目标机禁用 SSH 转发时，安装或接管后可自动使用专用会话。上次配对未完成可在「批量升级」点「继续配对」。'
+fi
 if [ "$panel" = 0 ]; then say '本机面板使用 sudo ./realmctl panel --listen 127.0.0.1:8686，远程访问建议通过 SSH 隧道。'; fi

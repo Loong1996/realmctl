@@ -1,3 +1,4 @@
+import { addressChoices } from "./server-address.js";
 import { openServices } from "./services.js";
 import { openUpdates } from "./updates.js";
 import { openDoctor } from "./doctor.js";
@@ -100,6 +101,10 @@ export function settingsView(ctx) {
       cfg.panel_https !== undefined && row("HTTPS", toggle("panel_https"), "下次启动面板时生效。默认使用独立自签名证书，也可用 --cert 和 --key 指定证书。"),
       row("监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。只允许本机访问可填 127.0.0.1:8686。")),
     h("div", { class: "settings-actions" }, revert));
+  if (!ctx.readOnly && !entry.disabled) {
+    const choices=addressChoices(ctx,ctx.peer,entry,ctx.signal);
+    entry.closest(".setting").after(choices);
+  }
   form.prepend(error);
   if (ctx.server || !ctx.admin) {
     for (const item of form.elements) {

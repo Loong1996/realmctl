@@ -8,7 +8,7 @@ import { h, button, iconButton, busy, toast, segment, empty, endpoint, formatTim
 import { roles, line, hint, pick, workSheet, signalNames, healthState, connectionCount, bytes, badge, call } from "./shared.js";
 import { openDeploy, showTeam } from "./administration.js";
 import { notificationLabel, notificationControl } from "./live.js";
-import { checkButton } from "./lists.js";
+import { checkButton, ruleEditor } from "./lists.js";
 import { trace } from "./topology.js";
 import { trafficView } from "./traffic.js";
 
@@ -27,10 +27,10 @@ export function fleetHeader(ctx, mobilePicker) {
   };
   const controls = h("div", { class: "tools" }, iconButton("刷新数据", "reload", ctx.reload, "glass"));
   if (ctx.page === "/fleet") {
-    if (ctx.owner) controls.append(
-      button("SSH 安装", "terminal", () => openDeploy(ctx), "glass deploy-button"),
-      button("批量升级", "download", () => openUpdates(ctx), "glass updates-button"));
-    controls.append(button("服务器", "server", ctx.servers, "primary"));
+    controls.append(iconButton("服务器管理","server",ctx.servers,"glass"));
+    if (ctx.admin) controls.append(button("添加服务器", "plus", ctx.addServer, "primary"));
+  } else if (ctx.page === "/all" && ["admin","manage"].includes(ctx.user.role)) {
+    controls.append(button("添加转发","plus",()=>ruleEditor(ctx),"primary"));
   } else if (ctx.page === "/traffic") {
     ctx.meterButton = iconButton("计量设置", "settings", () => ctx.meterSettings?.(), "glass");
     ctx.quotaButton = button("添加配额", "plus", () => ctx.addQuota?.(), "primary quota-add");
@@ -49,6 +49,10 @@ export function fleetView(ctx) {
   return h("div", { class: "view" },
     (ctx.admin || ctx.user.can_approve) && ctx.page === "/fleet" && h("a", { class: "work-link group", href: "#/work" },
       icon("layers", 22), h("div", {}, h("strong", {}, "线路与审批"), hint(ctx.admin ? "多跳转发、线路健康和变更申请" : "查看授权范围内的申请")), icon("next", 16)), view,
+    ctx.owner && ctx.page==="/fleet" && h("div",{class:"fleet-maintenance"},
+      h("span", {}, icon("settings",16),"批量维护"),
+      button("SSH 安装","terminal",()=>openDeploy(ctx),"link"),
+      button("批量升级","download",()=>openUpdates(ctx),"link")),
     h("div", { class: "fleet-foot" }, hint(ctx.user.name + " · " + roles[ctx.user.role]),
       !ctx.user.legacy && button(ctx.owner?"服务与登录":"登录安全", "settings", () => openServices(ctx), "link"),
       !ctx.user.legacy && button("应用接入", "code", () => showApps(ctx), "link"),
@@ -166,7 +170,7 @@ function summary(ctx, top, nodes) {
 function serverRow(ctx, n) {
   const m = n.live?.host;
   const edit = () => ctx.go("/rules", n.id);
-  const info = n.error || n.firewall_error || n.realm_error || n.entry_host || n.address || n.hostname;
+  const info = n.error || n.firewall_error || n.realm_error || n.entry_host || n.hostname || "未设置对外地址";
   return h("div", { class: "fleet-server" }, h("button", { type: "button", class: "fleet-identity", onclick: edit },
     serverIcon(n), h("span", {}, h("strong", {}, n.name), hint(info))),
     h("div", { class: "fleet-type" }, h("span", {}, n.via), hint(n.online ? roles[n.role] : "不可用")),
@@ -175,7 +179,10 @@ function serverRow(ctx, n) {
     h("button", { type: "button", class: "mini-speed", disabled: !n.online, onclick: () => ctx.go("/traffic", n.id) },
       h("span", {}, icon("download", 14), bytes(m?.available ? m.rx_speed : null, true)),
       h("span", {}, icon("up", 14), bytes(m?.available ? m.tx_speed : null, true))),
-    badge(...status(n)), iconButton("查看 " + n.name + " 的规则", "next", edit));
+    badge(...status(n)),
+    n.online && ["manage","admin"].includes(n.role) && ["manage","admin"].includes(ctx.user.role)
+      ? iconButton("为 " + n.name + " 添加转发","plus",()=>ruleEditor(ctx,null,n.id),"filled")
+      : iconButton("查看 " + n.name + " 的规则", "next", edit));
 }
 
 function pathRow(ctx, path, focus, select) {

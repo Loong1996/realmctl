@@ -777,8 +777,13 @@ export interface components {
             /** @enum {string} */
             version: "v1";
             tenant: string;
-            /** Format: date-time */
-            expires_at: string;
+            /**
+             * Format: date-time
+             * @description 当前凭据到期时间。永久服务密钥和永久连接器返回 null，OAuth 始终返回访问令牌的到期时间。
+             */
+            expires_at: string | null;
+            /** @description 仅当前调用凭据永久有效时为 true。缺省表示有期限。 */
+            permanent?: boolean;
             scopes: components["schemas"]["Scope"][];
             receipt_ttl_seconds: number;
             max_batch_size: number;

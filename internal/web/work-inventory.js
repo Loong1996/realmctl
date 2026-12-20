@@ -1,6 +1,7 @@
+import { fill, usable } from "./endpoints.js";
 import { request } from "./api.js";
 import { h, button, iconButton, empty, confirmAction, toast } from "./ui.js";
-import { check, checked, field, hint, line, pick, selection, workSheet } from "./shared.js";
+import { call, check, checked, field, hint, line, pick, selection, workSheet } from "./shared.js";
 import { comma, grid, input, numeric, pager, ranges, rangeText, secondary, meaning, status } from "./work-parts.js";
 
 const base = "/api/work/profiles";
@@ -140,7 +141,7 @@ function collection(title, verb, initial, max, create) {
   };
 }
 
-function addressRow(a) {
+function addressRow(a, common, signal) {
   const kind = pick(
     "地址用途",
     [
@@ -157,6 +158,21 @@ function addressRow(a) {
     readonly: !!a.id,
   });
   const host = input("业务主机", a.host, "edge.example.com", { required: true });
+  const reuse = h("div",{class:"address-reuse"});
+  if (!a.id) {
+    let typed = false;
+    host.addEventListener("input",()=>{typed=true;});
+    common().then(value=>{
+      if (signal.aborted || !usable(value)) return;
+      if (!typed && !host.value && kind.value === "public") {
+        host.value=value;
+        reuse.append(hint("已带入这台服务器的对外地址。请核对用途，保存后加入线路资料。"));
+        host.addEventListener("input",()=>reuse.replaceChildren(),{once:true});
+      } else {
+        reuse.append(button("使用对外地址 "+value,null,()=>fill(host,value),"link"));
+      }
+    });
+  }
   const nat = input(
     "NAT 端口映射",
     a.mappings?.map((m) => m.listen_port + "=" + m.client_port).join(", "),
@@ -165,7 +181,7 @@ function addressRow(a) {
   return {
     fields: [
       grid(field("地址用途", kind), field("稳定标识", id)),
-      field("域名或 IP", host),
+      field("域名或 IP", host),reuse,
       field("NAT 映射", nat, "监听端口=对外端口。未列出的端口保持不变。"),
     ],
     read() {
@@ -210,7 +226,11 @@ function editProfile(work, n, list) {
   const allow = check("允许已获授权的第三方应用使用", "allow", p.allow_apps);
   const entry = check("允许从管理端检测客户端 TCP 入口", "entry", p.probe_entry);
   const targets = check("允许从转发机检测已登记的下一跳", "targets", p.probe_targets);
-  const addresses = collection("业务地址", "添加业务地址", p.addresses || (n.registered ? [] : [{}]), 32, addressRow);
+  let current;
+  const common = () => current ??= call(n.server_id,"/api/rules","GET",undefined,undefined,w.signal)
+    .then(data=>data.entry_host).catch(()=>"");
+  const addresses = collection("业务地址", "添加业务地址", p.addresses || (n.registered ? [] : [{}]), 32,
+    a=>addressRow(a,common,w.signal));
   const origins = collection("落地目标", "添加落地目标", p.targets || [], 128, targetRow);
   const listen = input("允许的监听 IP", p.listen_addresses?.join(", "), "0.0.0.0, ::");
   const proto = pick("允许的协议", protocols, chosen(p.protocols));

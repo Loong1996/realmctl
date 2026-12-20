@@ -251,7 +251,8 @@ def check_managed(context, local_url, remote_url, listen):
     b.keyboard.press("Escape")
 
     switcher(a)
-    click(a, "连接服务器")
+    click(a, "添加服务器")
+    click(a, "使用配对码")
     a.get_by_label("服务器名称").fill("测试中转机")
     a.locator("textarea[name=pair_code]").fill(code)
     click(a, "配对并切换")

@@ -135,7 +135,7 @@ func (b *replyBuffer) Header() http.Header { return b.headers }
 func (b *replyBuffer) WriteHeader(n int)   { b.status = n }
 func (s *Server) connectorValid(app integration.Entry) bool {
 	current, ok := s.apps.Read().Apps[app.ID]
-	return ok && !current.Paused && current.Kind == "connector" && current.Generation == app.Generation && time.Now().Before(current.Expires)
+	return ok && !current.Paused && current.Kind == "connector" && current.Generation == app.Generation && current.ValidAt(time.Now())
 }
 func (s *Server) runConnectorRequest(ctx context.Context, app integration.Entry, q connectorRequest) *integration.RelayReply {
 	method, path, ok := q.route()
@@ -233,14 +233,14 @@ func (s *Server) connectorLoop(ctx context.Context) {
 		state := s.apps.Read()
 		for id, w := range workers {
 			a, ok := state.Apps[id]
-			if !ok || a.Paused || w.gen != a.Generation || !time.Now().Before(a.Expires) {
+			if !ok || a.Paused || w.gen != a.Generation || !a.ValidAt(time.Now()) {
 				w.cancel()
 				delete(workers, id)
 				s.portal.invalidate(id)
 			}
 		}
 		for _, app := range state.Apps {
-			if app.Paused || app.Kind != "connector" || !time.Now().Before(app.Expires) {
+			if app.Paused || app.Kind != "connector" || !app.ValidAt(time.Now()) {
 				continue
 			}
 			if _, ok := workers[app.ID]; ok {

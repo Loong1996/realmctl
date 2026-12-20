@@ -41,15 +41,34 @@ type Grant struct {
 	Write    []string        `json:"write_ids,omitempty"`
 }
 type Registration struct {
-	Name     string    `json:"name"`
-	Kind     string    `json:"kind"`
-	Tenant   string    `json:"tenant,omitempty"`
-	Subject  string    `json:"subject,omitempty"`
-	Redirect string    `json:"redirect_uri,omitempty"`
-	Grants   []Grant   `json:"grants"`
-	Expires  time.Time `json:"expires_at"`
-	Relay    string    `json:"connector_url,omitempty"`
+	Name      string    `json:"name"`
+	Kind      string    `json:"kind"`
+	Tenant    string    `json:"tenant,omitempty"`
+	Subject   string    `json:"subject,omitempty"`
+	Redirect  string    `json:"redirect_uri,omitempty"`
+	Grants    []Grant   `json:"grants"`
+	Expires   time.Time `json:"expires_at,omitzero"`
+	Permanent bool      `json:"permanent,omitempty"`
+	Relay     string    `json:"connector_url,omitempty"`
 }
+
+// ValidAt deliberately fails closed for a missing expiry. Only an explicit
+// permanent registration without a conflicting timestamp has no deadline.
+func (r Registration) ValidAt(now time.Time) bool {
+	if r.Permanent {
+		return r.Expires.IsZero()
+	}
+	return r.Expires.After(now)
+}
+
+// LimitDeadline never removes a request timeout or an OAuth token lifetime.
+func (r Registration) LimitDeadline(end time.Time) time.Time {
+	if !r.Permanent && r.Expires.Before(end) {
+		return r.Expires
+	}
+	return end
+}
+
 type Application struct {
 	Paused bool `json:"paused,omitempty"`
 	Registration
@@ -71,7 +90,8 @@ type Entry struct {
 	Bindings    map[string]string
 }
 type Principal struct {
-	UserVersion string
+	TokenExpires time.Time `json:"-"`
+	UserVersion  string
 	Entry
 	Scopes []string
 	Family string
@@ -232,8 +252,11 @@ func (a *Registration) Validate(st model.State, now time.Time) error {
 	default:
 		return errors.New("类型应为 service、oauth 或 connector")
 	}
-	if !a.Expires.After(now) || a.Expires.After(now.Add(366*24*time.Hour)) {
-		return errors.New("有效期应在未来 366 天内")
+	if a.Permanent && !a.Expires.IsZero() {
+		return errors.New("永久有效的应用不能同时设置到期时间")
+	}
+	if !a.ValidAt(now) || a.Expires.After(now.Add(366*24*time.Hour)) {
+		return errors.New("请选择永久有效，或设置未来 366 天内的到期时间")
 	}
 	if len(a.Grants) < 1 || len(a.Grants) > 128 {
 		return errors.New("请选择 1 到 128 个节点")
@@ -324,15 +347,15 @@ func (s State) Authenticate(secret, audience string, now time.Time) (Principal, 
 	h := Digest(secret)
 	if strings.HasPrefix(secret, "rci_") {
 		for _, a := range s.Apps {
-			if !a.Paused && a.Kind == "service" && a.Expires.After(now) && Equal(a.Hash, h) {
+			if !a.Paused && a.Kind == "service" && a.ValidAt(now) && Equal(a.Hash, h) {
 				return Principal{Entry: a, Scopes: a.Scopes(), Source: "service"}, true
 			}
 		}
 	}
 	if strings.HasPrefix(secret, "rca_") {
 		if t, ok := s.Tokens[h]; ok && t.Audience == audience && t.Expires.After(now) && Equal(t.AccessHash, h) {
-			if a, ok := s.Apps[t.AppID]; ok && !a.Paused && a.Kind == "oauth" && a.KeyID == t.KeyID && a.Subject == t.Subject && a.Expires.After(now) {
-				return Principal{Entry: a, Scopes: t.Scopes, Family: t.Family, UserVersion: t.UserVersion, Source: "oauth"}, true
+			if a, ok := s.Apps[t.AppID]; ok && !a.Paused && a.Kind == "oauth" && a.KeyID == t.KeyID && a.Subject == t.Subject && a.ValidAt(now) {
+				return Principal{Entry: a, TokenExpires: t.Expires, Scopes: t.Scopes, Family: t.Family, UserVersion: t.UserVersion, Source: "oauth"}, true
 			}
 		}
 	}

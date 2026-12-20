@@ -340,7 +340,7 @@ func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 		}
 		switch action {
 		case "test", "retry":
-			if a.Hook == "" || !a.Expires.After(now) {
+			if a.Hook == "" || !a.ValidAt(now) {
 				return integration.ErrGrant
 			}
 			if action == "retry" {

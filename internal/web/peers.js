@@ -1,3 +1,6 @@
+import { editEntry } from "./server-address.js";
+import { addBySSH } from "./add-server.js";
+import { openUpdates } from "./updates.js";
 import { request } from "./api.js";
 import { openDeploy, receiveServer, reverseConnect } from "./administration.js";
 import { line, pick, roles, sshMode } from "./shared.js";
@@ -30,7 +33,7 @@ function addressInput(value) {
 
 // Pairing and grants always belong to the host serving the local panel. These
 // calls intentionally do not use the selected remote server's API prefix.
-export function openServers(ctx) {
+export function openServers(ctx, startAdding = false) {
   const dlg = sheet("服务器管理", "server-sheet");
   const error = errorLine();
   const body = h("div", { class: "peer-body" });
@@ -38,6 +41,10 @@ export function openServers(ctx) {
   const tasks = new AbortController();
   const checks = new WeakMap();
   let directory;
+  let addressChanged=false;
+  dlg.addEventListener("close",()=>{
+    if (addressChanged && !ctx.dirty?.() && (!location.hash || location.hash===ctx.link(ctx.page))) ctx.reload();
+  },{once:true});
   let tab = "servers";
   const tabs = segment("管理方向", [["servers", "服务器列表"], ["graph", "管理关系图"], ["access", "谁能管理本机"]], tab, id => {
     if (!directory) return;
@@ -79,7 +86,16 @@ export function openServers(ctx) {
     ctx.select(id);
   }
 
+  function title(text) {
+    dlg.querySelector(".sheet-head h2").textContent=text;
+    dlg.setAttribute("aria-label",text);
+    dlg.querySelector(".peer-content").scrollTop=0;
+  }
+
   function render() {
+    title("服务器管理");
+    tabs.hidden = !ctx.admin;
+    owner.hidden = false;
     error.textContent = "";
     owner.replaceChildren(icon("monitor", 16), "当前管理端", h("strong", {}, directory.hostname));
     reloadButton.hidden = false;
@@ -94,7 +110,11 @@ export function openServers(ctx) {
     try {
       directory = await request("/api/peers", "GET", undefined, tasks.signal);
       tabs.inert = false;
-      if (dlg.open) render();
+      if (!dlg.open) return;
+      if (startAdding && ctx.admin) {
+        startAdding = false;
+        addMethods();
+      } else render();
     } catch (e) {
       if (dlg.open) body.replaceChildren(empty("warning", "无法读取服务器列表", e.message + " 请确认本机服务已升级。",
         button("重试", "reload", reload, "secondary")));
@@ -126,40 +146,129 @@ export function openServers(ctx) {
   function serverRow(server) {
     const local = !server;
     const id = server?.id || "";
-    const name = server?.name || directory.hostname;
+    const name = server?.name || "本机";
     const detail = h("small", { class: "peer-status" }, "正在连接…");
     const current = !ctx.global && id === ctx.server;
+    const access = h("small",{class:"peer-business"});
+    const addressButton = iconButton("设置对外地址 "+name,"globe",()=>{
+      editEntry(ctx,server,name,()=>{addressChanged=true;reload();});
+    });
+    addressButton.hidden=true;
     const choose = h("button", {
       type: "button", class: "choose-peer", onclick: () => select(id),
       title: local ? "管理本机" : server.address + " · " + shortID(id),
     }, h("span", { class: "sr-only" }, "切换到 "), peerIcon(local ? "monitor" : "server"),
     h("span", { class: "peer-identity" },
       h("strong", {}, name, current && icon("check", 15)),
-      !local && h("small", {}, [server.group, server.ssh ? sshMode(server.ssh_mode) + " · " + server.ssh : server.address].filter(Boolean).join(" · ")), detail), permission(server), icon("next", 15));
+      !local && h("small", {}, [server.group, server.ssh ? sshMode(server.ssh_mode) : server.reverse ? "主动连接" : "直连"].filter(Boolean).join(" · ")), access, detail), permission(server), icon("next", 15));
     const edit = ctx.admin && !local && iconButton("编辑连接 " + name, "more", () => editServerForm(server));
     overview(server).then(ov => {
       const state = ov.realm_error || ov.firewall_error ? "同步异常" :
         ov.realm_running ? "转发运行中" : ov.rule_enabled ? "转发未运行" : "在线";
+      const canEdit = ["admin","manage"].includes(ctx.user.role) && (local || (ov.remote && ov.access_role==="manage"));
+      addressButton.hidden = !canEdit || ov.entry_host === undefined;
+      access.textContent=ov.entry_host || (canEdit && ov.entry_host!==undefined ? "未设置对外地址" : "");
       detail.textContent = state + " · " + ov.rule_enabled + " 条启用";
       detail.classList.add(ov.realm_error || ov.firewall_error ? "issue" : "online");
     }).catch(e => {
       detail.textContent = e.message;
       detail.classList.add("issue");
     });
-    return h("li", { class: "peer-row" + (current ? " current" : "") }, choose, edit);
+    return h("li", { class: "peer-row" + (current ? " current" : "") }, choose, addressButton, edit);
+  }
+
+  function addMethods() {
+    title("添加服务器");
+    tabs.hidden = owner.hidden = reloadButton.hidden = true;
+    dlg.classList.remove("graph-open");
+    error.textContent = "";
+    const method = (symbol, label, detail, fn) =>
+      h(
+        "button",
+        { class: "server-method", type: "button", "aria-label": label, onclick: fn },
+        peerIcon(symbol),
+        h("span", {}, h("strong", {}, label), h("small", {}, detail)),
+        icon("next", 16),
+      );
+    const ssh =
+      ctx.owner &&
+      !ctx.user.legacy &&
+      method("terminal", "通过 SSH 添加", "用账号密码、密钥或已保存的登录信息。自动识别新机和已有服务。", () =>
+        addBySSH(ctx, directory, reload, select),
+      );
+    const code = method("link", "使用配对码", "目标机已运行 realmctl，且你有它生成的一次性配对码。", connectForm);
+    const reverse =
+      !ctx.user.legacy &&
+      method("network", "让对方主动连接", "目标机在内网，只有它能连接这台管理端。", () => {
+        if (directory.running) receiveServer(directory.listen, reload);
+        else {
+          tabs.lastChild.click();
+          showError(error, "请先开启本机管理监听，再生成接收码。");
+        }
+      });
+    body.replaceChildren(
+      h("p", { class: "hint add-intro" }, "选择登录方式，完成配对后即可在此面板管理。"),
+      h("div", { class: "group server-methods" }, ssh, code, reverse),
+      button("返回服务器列表", null, render, "link back-to-servers"),
+    );
+    (ssh || code).focus({ preventScroll: true });
+  }
+
+  // A saved SSH credential alone gives no peer access. Jump-only logins
+  // are useful on their own and must not be reported as failed enrollments.
+  function unpairedLogins() {
+    if (!ctx.owner || ctx.user.legacy || !(window.isSecureContext || location.protocol === "https:")) return null;
+    const section = h("section", { class: "pending-ssh", hidden: true });
+    const linked = new Set(directory.servers.map((s) => s.ssh));
+    request("/api/ssh", "GET", undefined, tasks.signal)
+      .then((inventory) => {
+        if (!section.isConnected || !dlg.open) return;
+        const jumps = new Set(Object.values(inventory.jumps || {}));
+        const names = inventory.hosts.filter((name) => !linked.has(name) && !jumps.has(name));
+        if (!names.length) return;
+        const rows = h("ul", { class: "group pending-ssh-list" });
+        for (const name of names) {
+          const recent = inventory.job?.items.find((r) => r.host === name);
+          const status = recent?.adopted && !recent.linked ? "已接管，待配对" : "已保存 SSH 登录";
+          const next = button("继续添加", null, () => addBySSH(ctx, directory, reload, select, name), "link");
+          next.setAttribute("aria-label", "继续添加 " + name);
+          rows.append(
+            h("li", {}, peerIcon("terminal"), h("div", {}, h("strong", {}, name), h("small", {}, status)), next),
+          );
+        }
+        section.replaceChildren(h("h3", {}, "未关联的 SSH 主机 · " + names.length), rows);
+        section.hidden = false;
+      })
+      .catch(() => {}); // The paired directory is usable even without SSH inventory.
+    return section;
   }
 
   function serverList() {
-    const pair = ctx.admin && button("连接服务器", "plus", connectForm, "primary");
-    return h("div", {}, h("div", { class: "peer-heading" }, h("h3", {}, "可切换的服务器"), pair),
+    const pair = ctx.admin && button("添加服务器", "plus", addMethods, "primary");
+    return h(
+      "div",
+      {},
+      h(
+        "div",
+        { class: "peer-heading" },
+        h("h3", {}, "服务器 · " + (directory.servers.length + Number(ctx.local))),
+        pair,
+      ),
       h("ul", { class: "group peer-list" }, ctx.local && serverRow(), directory.servers.map(serverRow)),
-      ctx.admin && !ctx.user.legacy && line(
-        ctx.owner && button("SSH 批量安装", "terminal", () => openDeploy(ctx, reload), "secondary"),
-        button("接收主动连入", "link", () => {
-          if (directory.running) receiveServer(directory.listen, reload);
-          else { tabs.lastChild.click(); showError(error, "请先开启本机管理监听，再为被控端生成接收码。"); }
-        }, "secondary")),
-      h("p", { class: "hint" }, "浏览器始终连接当前面板。点击服务器名称切换操作对象。"));
+      unpairedLogins(),
+      ctx.owner &&
+        !ctx.user.legacy &&
+        h(
+          "details",
+          { class: "peer-maintenance" },
+          h("summary", {}, "批量维护"),
+          line(
+            button("SSH 清单与批量安装", "terminal", () => openDeploy(ctx, reload), "secondary"),
+            button("批量升级", "download", () => openUpdates(ctx, { onDone: reload }), "secondary"),
+          ),
+        ),
+      h("p", { class: "hint" }, "选择名称切换服务器。点地球图标设置对外地址，添加转发时可以直接复用。"),
+    );
   }
 
   function relationGraph() {
@@ -174,9 +283,9 @@ export function openServers(ctx) {
     const side = (items, incoming) => h("div", { class: "relation-column" },
       h("h3", {}, incoming ? "能管理本机" : "本机能管理", h("small", {}, items.length)),
       items.length ? items.map(item => node(item, incoming)) :
-        button(incoming ? "授权管理端" : "连接服务器", "plus", () => {
+        button(incoming ? "授权管理端" : "添加服务器", "plus", () => {
           if (incoming) tabs.lastChild.click();
-          else { tabs.firstChild.click(); connectForm(); }
+          else { tabs.firstChild.click(); addMethods(); }
         }, "secondary"));
     const arrow = () => h("span", { class: "relation-arrow" }, icon("arrow", 21));
     return h("section", { class: "relation-graph" },
@@ -230,6 +339,7 @@ export function openServers(ctx) {
   }
 
   function connectForm() {
+    title("使用配对码");
     reloadButton.hidden = true;
     const route = pick("连接方式", [["", "直连 · 双向 TLS"]], "");
     if (ctx.owner) request("/api/ssh", "GET", undefined, tasks.signal).then(result => {
@@ -249,12 +359,12 @@ export function openServers(ctx) {
         dlg.close();
         ctx.select(server.id);
       });
-    } }, h("h3", {}, "连接服务器"),
+    } },
     h("p", { class: "hint" }, "在被控端的「谁能管理本机」中生成配对码，或在被控端终端执行 realmctl peer invite。只使用来自可信管理员的配对码。"),
     ctx.owner && !ctx.user.legacy && field("连接方式", route,
-      "手动配对码使用 SSH 隧道。目标机禁用端口转发时，请从「SSH 批量安装」安装或接管，自动完成配对。"),
+      "手动配对码使用 SSH 隧道。目标机禁用端口转发时，请选择「通过 SSH 添加」自动配对。"),
     field("服务器名称", name), field("一次性配对码", code),
-    h("div", { class: "peer-actions" }, button("取消", null, render, "secondary"), submit)));
+    h("div", { class: "peer-actions" }, button("返回", null, addMethods, "secondary"), submit)));
     code.focus();
   }
 

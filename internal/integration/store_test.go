@@ -64,3 +64,30 @@ func TestGrantIntersection(t *testing.T) {
 		t.Fatal("accepted ambiguous edit rights")
 	}
 }
+
+func TestPermanentOptInAndFiniteBounds(t *testing.T) {
+	now := time.Now().UTC()
+	st := model.NewState()
+	reg := Registration{Name: "integration", Grants: []Grant{{Server: "local", Scopes: []string{"servers:read"}}}}
+	for _, tc := range []struct {
+		permanent bool
+		end       time.Time
+		ok        bool
+	}{
+		{false, time.Time{}, false}, {false, now, false}, {false, now.Add(-time.Second), false},
+		{false, now.Add(366 * 24 * time.Hour), true}, {false, now.Add(366*24*time.Hour + time.Second), false},
+		{true, now.Add(time.Hour), false}, {true, now, false}, {true, time.Time{}, true},
+	} {
+		reg.Permanent, reg.Expires = tc.permanent, tc.end
+		if (reg.Validate(st, now) == nil) != tc.ok {
+			t.Errorf("invalid lifetime check %+v", tc)
+		}
+	}
+	if !reg.ValidAt(now.AddDate(500, 0, 0)) || reg.LimitDeadline(now) != now {
+		t.Fatal("permanent application removed an operation deadline or expired")
+	}
+	reg.Permanent = false
+	if reg.ValidAt(now) {
+		t.Fatal("legacy missing expiry became a permanent grant")
+	}
+}

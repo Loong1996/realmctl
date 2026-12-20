@@ -8,7 +8,7 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.6.1 发布说明](docs/releases/v0.6.1.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.7.0 发布说明](docs/releases/v0.7.0.md)
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript / PHP 客户端](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
@@ -34,6 +34,8 @@
 
 ## 用自己的应用管理转发
 
+只使用 realmctl 自带面板时，无需启用第三方接口或创建应用。「服务与登录 → 第三方 API」配置外部程序的连接入口。「应用接入」签发独立凭据并限制每个应用可访问的服务器和操作。新建应用默认有效 30 天，也可选择「永久有效」。命令行创建或更新应用时可使用 `--permanent`。
+
 `serve` 常驻提供 Open API v1。面板关闭时，运维平台、脚本和机器人仍可通过应用密钥调用。第三方只连接管理端 A，A 沿用已经配好的 mTLS、SSH 或反向连接管理 B。B 和 C 的授权彼此独立。
 
 例如，在已运行新版 `serve` 的机器上签发一个本机只读密钥并运行示例。请使用能访问该实例数据目录的系统账号，密钥文件必须是新文件。
@@ -47,11 +49,19 @@ python3 sdk/python/example.py --key-file ./dashboard.key --server local
 
 ![应用接入，隔离环境的示例数据](docs/images/apps-overview.webp)
 
+## 添加服务器和转发
+
+1. 在「全局总览」或「服务器管理」点 **添加服务器**。有 SSH 账号就选「通过 SSH 添加」，已有一次性配对码可以直接使用，内网设备也可以主动连接管理端。
+2. 在「服务器管理」点服务器旁的地球图标，填一次常用对外 IP 或域名。SSH 地址与业务地址相同时，所有者可以选择带入主机地址。
+3. 在「全部规则 → 添加转发」选择 **转发服务器** 和 **下一跳服务器**。选一个已有服务即可带入业务地址、端口和协议，也可以手动填写。手动添加时，下一跳端口留空表示与监听端口相同。
+
+[添加服务器图解](docs/console.md#在面板中) · [选择服务器和端口](docs/servers.md#选择转发服务器和下一跳) · [授权与有效期](docs/open-api.md#应用有效期)
+
 ## 批量接入服务器
 
 **已接管但提示「配对未完成」？** 先升级管理端 A。用本机所有者账号打开「全局总览 → 批量升级 → 继续配对」。核对主机、权限和目录后确认，A 会通过已保存的 SSH 登录信息更新 B 并配对。若没有待配对记录，选择「接管」并勾选 B 即可。[查看恢复步骤](docs/adoption.md#继续上次未完成的配对)
 
-**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.6.1。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
+**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.7.0。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
 
 ![接管目标机前核对原程序和数据目录，示例数据](docs/images/adopt-review.webp)
 
@@ -59,7 +69,7 @@ python3 sdk/python/example.py --key-file ./dashboard.key --server local
 
 如果 A 已运行本版 `serve`，而 B 和 C 只开放 SSH 和业务端口，可在 A 一次完成安装和配对。目标机需 Linux、systemd 和可执行管理命令的 root 或免交互 sudo 账号。两端使用 v0.6.1 或更新版本自动配对时，即使目标机设置了 `AllowTcpForwarding no`，也可使用 realmctl 专用 SSH 会话，无需修改 sshd 或开放公网管理端口。下列地址均为示例。
 
-**直接用 SSH 账号密码**。在「全局视图 → SSH 安装 → 添加主机」填写主机别名、地址、端口和账号，通过目标机控制台核对指纹，输入密码后点「保存并测试」。勾选机器、检查环境，再点「安装并配对」。使用命令行也可以完成这四步。
+**直接用 SSH 账号密码**。在「全局总览 → 添加服务器 → 通过 SSH 添加」填写主机别名、地址、端口和账号，通过目标机控制台核对指纹，输入密码后点「保存并检查」。根据检查结果确认添加或预览接管。使用命令行也可以完成这四步。
 
 ```sh
 sudo ./realmctl ssh allow GuGuYunVPS root@192.0.2.15:56530 --password
@@ -135,15 +145,15 @@ sudo ./realmctl panel account set admin
 
 **已经有 `update` 命令**时，在原程序目录备份程序和数据，执行 `sudo ./realmctl update`。从 v0.6.0 首次升级，如需镜像加速，执行 `sudo env REALMCTL_MIRROR=auto ./realmctl update`。按提示重启核心服务，重新打开面板。重启可能中断现有连接。
 
-**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.6.1。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
+**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.7.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.6.1/install.sh -o install-v0.6.1.sh
-less install-v0.6.1.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.7.0/install.sh -o install-v0.7.0.sh
+less install-v0.7.0.sh
 install_dir="$HOME/realmctl"
 data_dir="$install_dir/data"
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.1 REALMCTL_CHECK_ONLY=1 sh install-v0.6.1.sh
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.1 sh install-v0.6.1.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.0 REALMCTL_CHECK_ONLY=1 sh install-v0.7.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.0 sh install-v0.7.0.sh
 ```
 
 脚本核对本机程序的 SHA-256。如果提示流量主文件超过 112 MiB 或近期增量超过 16 MiB，请先阅读[升级与恢复](docs/releases/v0.4.0-upgrade.md)，核对计量历史。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
@@ -151,7 +161,7 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.1 s
 | 选项 | 含义 |
 |---|---|
 | `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
-| `REALMCTL_VERSION=v0.6.1` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_VERSION=v0.7.0` | 选择指定版本。省略时使用最新正式版 |
 | `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
 | `REALMCTL_DATA=/var/lib/realmctl` | 指定数据目录，默认使用安装目录下的 `data/`。显式安装服务时将此路径传给服务，不迁移数据 |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
@@ -287,7 +297,7 @@ sudo ./realmctl peer listen 10.0.0.2:8688
 sudo ./realmctl peer invite --manage
 ```
 
-在 A 的面板点「服务器管理 → 连接服务器」，粘贴 B 生成的一次性配对码。也可在 A 执行 `sudo ./realmctl peer connect --name 内网中转-B` 后粘贴。B 不需要开启网页面板。授权其他管理端时为每台分别生成新的配对码。
+在 A 的面板点「服务器管理 → 添加服务器 → 使用配对码」，粘贴 B 生成的一次性配对码。也可在 A 执行 `sudo ./realmctl peer connect --name 内网中转-B` 后粘贴。B 不需要开启网页面板。授权其他管理端时为每台分别生成新的配对码。
 
 切到 B 后，在「转发规则」选择「多端口配置」，可以一次保存多条指向同一目标的映射。支持 `1443:443/tcp` 和 `8000-8003:9000-9003/udp` 等写法。详见[授权、撤销与批量编辑](docs/servers.md)。
 

@@ -1,0 +1,118 @@
+.fleet-maintenance {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px;
+  margin: 18px 8px 0; padding-top: 12px; border-top: 1px solid var(--line);
+}
+.fleet-maintenance > span { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
+.fleet-maintenance .btn { font-size: 14px; }
+.fleet-maintenance + .fleet-foot { margin-top: 6px; }
+.rule-sheet { width: min(580px, 95vw); }
+.rule-sheet[open], .rule-sheet form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.rule-sheet form { padding: 0; }
+.rule-sheet .sheet-head, .rule-sheet .sheet-actions { flex: none; }
+.rule-sheet .sheet-actions { padding: 15px 24px 20px; border-top: 1px solid var(--line); }
+.rule-scroll { min-height: 0; overflow-y: auto; padding: 3px 25px 18px; overscroll-behavior: contain; }
+.rule-scroll > fieldset { grid-template-columns: minmax(0,1fr); gap: 13px; }
+.rule-scroll :is(.field,.btn,.policy-picker,input,select), .endpoint-picker select { min-width: 0; max-width: 100%; }
+.rule-sheet .field :is(input, select), .endpoint-picker select { width: 100%; }
+.rule-details, .endpoint-suggestions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.endpoint-suggestions > :only-child { grid-column: 1/-1; }
+.rule-scroll :is(.source-state,.rule-sources,.hint):empty, .endpoint-suggestions:empty, .endpoint-status:empty {display:none}
+.endpoint-picker { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); }
+.source-state { display: flex; align-items: center; gap: 10px; }
+.source-state .btn { flex-shrink: 0; }
+.server-route {
+  display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center;
+  gap: 13px; padding: 13px 16px; border-radius: 16px; background: var(--fill); font-size: 14px;
+}
+.server-route > div { display: grid; min-width: 0; overflow-wrap: anywhere; gap: 1px; }
+.server-route > div:last-child { text-align: end; }
+.server-route > .icon { color: var(--blue); }
+.server-route small, .server-route bdi { color: var(--muted);font-size: 13px; }
+.server-route bdi { font-variant-numeric: tabular-nums; }
+@media (max-width: 570px) {
+  .rule-scroll { padding: 4px 17px 15px; }
+  .rule-sheet .sheet-actions { padding: 12px 17px 16px; }
+  .rule-sheet .address-row { grid-template-columns: minmax(0,1fr) 100px; gap: 10px; }
+  .rule-sheet .protocol-checks { gap: 10px; }
+  .endpoint-suggestions { grid-template-columns: minmax(0,1fr); gap: 10px; }
+  .server-route { padding: 10px; gap: 6px; font-size: 13px; }
+  .server-route bdi { font-size: 12px; }
+  .fleet-maintenance { column-gap: 14px; }
+}
+
+/* One decision per row. The account and the target stay visible at every step. */
+.add-intro { margin: 4px 0 17px; }
+.server-method {
+  display: grid; grid-template-columns: 40px minmax(0,1fr) 16px; gap: 15px;
+  width: 100%; align-items: center; text-align: left; padding: 19px;
+}
+.server-method:hover { background: var(--hover); }
+.server-method:focus-visible { outline-offset: -4px; border-radius: 16px; }
+.server-method + .server-method { border-top: 1px solid var(--line); }
+.server-method small { display: block; margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.server-method > .icon { color: var(--muted); }
+.server-method .peer-icon { width: 40px; height: 40px; margin: 0; }
+.server-method:first-child .peer-icon { color: #fff; background: var(--primary); }
+.back-to-servers { margin-top: 13px; }
+.peer-maintenance { margin: 18px 0 12px; }
+.peer-maintenance summary { font-size: 14px; color: var(--blue); }
+.join-steps { list-style: none; display: flex; align-items: center; margin: 0; padding: 0; gap: 12px; }
+.join-steps li { display: flex; flex: 1; align-items: center; color: var(--muted); font-size: 13px; gap: 7px; white-space: nowrap; }
+.join-steps li:not(:last-child)::after { content: ""; height: 1px; background: var(--line); flex: 1; }
+.join-steps li:last-child { flex: none; }
+.join-steps li > span { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--fill); }
+.join-steps [aria-current] { color: var(--blue); font-weight: 600; }
+.join-steps [aria-current] > span { background: var(--primary); color: white; }
+.host-check { padding: 18px; }
+.host-check p { margin-top: 6px; }
+.host-check .error { padding: 0; }
+@media(max-width: 570px) {
+  .server-method { grid-template-columns: 34px minmax(0,1fr) 15px; padding: 16px 13px; gap: 10px; }
+  .server-method .peer-icon { width: 34px; height: 34px; }
+  .join-steps, .join-steps li { gap: 5px; }
+  .join-steps li { font-size: 12px; }
+  .join-steps li > span { width: 20px; height: 20px; }
+  .add-ssh .sheet-actions { flex-wrap: wrap; }
+}
+.peer-business:empty, .address-choices:empty, .host-shortcut .hint:empty { display: none; }
+.address-choices .btn { min-width: 0; max-width: 100%; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+.settings-section .address-choices { margin: 0; padding: 0 17px 12px; }
+.host-shortcut { min-width:0; }
+.target-scroll .endpoint-picker { margin: 0 0 13px; }
+.peer-list .peer-row > .icon-btn { flex-shrink: 0; color: var(--blue); }
+.peer-identity .peer-business { color: var(--ink); overflow-wrap: anywhere; }
+.entry-sheet .field input { width:100%; }
+@media(max-width: 520px) {
+  .peer-list .peer-row { margin-inline: 6px; gap: 0; }
+  .peer-list .peer-row > .icon-btn { width: 32px; }
+  .peer-list .choose-peer { gap: 6px; }
+}
+.connection-guide > div { padding: 14px 17px; }
+.connection-guide > div + div { border-top: 1px solid var(--line); }
+.connection-guide .hint { margin: 5px 0 0; }
+.connection-guide .btn { font-size: 14px; min-height: 34px; margin-top: 5px; }
+.address-reuse:empty {display: none;}
+.address-reuse .btn { white-space: normal; overflow-wrap: anywhere; }
+.add-ssh .work-fields > .field:only-child { grid-column: 1/-1; }
+.endpoint-import { grid-column: 1/-1; margin: 0; }
+.import-services {
+  display: grid; gap: 5px; max-height: 170px; overflow-y: auto; margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.import-services .check { min-height: 36px; }
+
+.rule-listen { margin-top: -4px; }
+.rule-listen summary { color: var(--muted); overflow-wrap: anywhere; font-size: 13px; }
+.rule-listen[open] { background: var(--fill); padding: 12px 14px; border-radius: 14px; }
+.rule-listen[open] summary { margin-bottom: 8px; }
+.listen-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+.listen-presets .btn { padding: 0 10px; font-size: 13px; min-height: 34px; }
+
+.pending-ssh h3 { font-size: 15px; margin: 20px 0 12px; }
+.pending-ssh-list { max-height: 226px; overflow-y: auto; padding: 0 14px; }
+.pending-ssh-list li {
+  display: grid; align-items: center; grid-template-columns: auto minmax(0,1fr) auto; padding: 11px 0; gap: 12px;
+}
+.pending-ssh-list li + li { border-top: 1px solid var(--line); }
+.pending-ssh-list small { font-size: 13px; color: var(--muted); display: block; }
+.pending-ssh-list .btn { font-size: 14px; }

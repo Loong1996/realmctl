@@ -166,6 +166,8 @@ def exercise(browser, address):
     expect(viewer.locator(".fleet-server")).to_have_count(1)
     expect(viewer.locator(".fleet-server")).to_contain_text("东京中转")
     expect(viewer.get_by_role("button", name="SSH 安装")).to_have_count(0)
+    expect(viewer.get_by_role("button", name="添加服务器")).to_have_count(0)
+    expect(viewer.locator(".fleet-server button[aria-label*='添加转发']")).to_have_count(0)
     viewer.locator(".fleet-identity").click()
     expect(viewer.locator(".remote-context")).to_contain_text("只读")
     expect(viewer.get_by_role("button", name="添加转发")).to_have_count(0)

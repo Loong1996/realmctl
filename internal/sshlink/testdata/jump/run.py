@@ -51,14 +51,28 @@ parser.add_argument(
     "--browser-image",
     help="optional local image with Playwright Firefox and node user to exercise actual panel",
 )
+parser.add_argument(
+    "--guided",
+    action="store_true",
+    help="Use Add Server in the browser for a fresh or manual installation.",
+)
 args = parser.parse_args()
+if args.guided and (
+    not args.browser_image or args.retry_pairing or (args.previous and not args.adopt)
+):
+    parser.error(
+        "Use --guided with --browser-image and a fresh installation or --adopt."
+    )
+
 if args.retry_pairing and not (
     args.adopt and args.password and args.no_forward and not args.fail_once
 ):
     parser.error("Use --retry-pairing with --adopt --password --no-forward and v0.6.0.")
 if args.adopt and not args.previous:
     parser.error("--adopt requires --previous")
-if not args.adopt and (args.fail_once or args.custom_data or args.browser_image):
+if not args.adopt and (
+    args.fail_once or args.custom_data or (args.browser_image and not args.guided)
+):
     parser.error("Use --adopt with these options.")
 if args.previous and args.password and not args.adopt:
     parser.error("Test legacy upgrades and password login separately.")
@@ -391,6 +405,10 @@ def password_jump():
         cli("test", name)
 
     add("front", "node@front-lab:2222")
+    if args.guided and not args.adopt:
+        assert json.loads(cli("list").stdout) == ["front"]
+        msg("only the jump host is registered; the browser will add the fresh guest")
+        return
     add("ix", "root@127.0.0.1:2223", "front")
     cli("check", "ix")
     assert sorted(json.loads(cli("list").stdout)) == ["front", "ix"]
@@ -482,6 +500,14 @@ socketserver.TCPServer(("127.0.0.1",19145),Echo).serve_forever()'""")
 def real_panel(program_dir, data_dir, mode="adopt"):
     # Avoid the command line, environment and Docker logs for all passwords.
     key = secrets.token_urlsafe(26)
+    login = key + "\n"
+    if mode == "fresh" and args.password:
+        expected = relay(
+            "ssh-keygen", "-lf", "/guest/etc/ssh/ssh_host_ed25519_key.pub"
+        ).stdout.split()[1]
+        secret = relay("cat", "/tmp/ix-login").stdout
+        assert len(secret) == 48 and expected.startswith("SHA256:")
+        login += expected + "\n" + secret + "\n"
     command(
         "/tmp/realmctl",
         "--data",
@@ -493,7 +519,7 @@ def real_panel(program_dir, data_dir, mode="adopt"):
         "--password-stdin",
         stdin=key + "\n",
     )
-    if mode in ("adopt", "retry"):
+    if mode != "rollback":
         docker(
             "exec",
             "-d",
@@ -545,13 +571,17 @@ def real_panel(program_dir, data_dir, mode="adopt"):
         data_dir,
         mode,
         "session" if args.no_forward else "forward",
-        stdin=key + "\n",
+        stdin=login,
         timeout=515,
     )
     assert "PASS actual web panel" in r.stdout
     msg(
         "Firefox: resumed v0.6.0 pairing with original host and permission"
         if mode == "retry"
+        else "Firefox: entered guest SSH details, verified host key and installed over a nonstandard port"
+        if mode == "fresh" and args.password
+        else "Firefox: checked and added server from saved SSH login"
+        if mode in ("guided", "fresh")
         else "Firefox: real failed preflight to preview, permission, adoption and open server"
         if mode == "adopt"
         else "Firefox: explicit rollback of adopted service"
@@ -723,7 +753,11 @@ c.close()""",
         )
 
     if args.browser_image:
-        real_panel(location, data, "retry" if args.retry_pairing else "adopt")
+        real_panel(
+            location,
+            data,
+            "guided" if args.guided else "retry" if args.retry_pairing else "adopt",
+        )
     else:
         row = json.loads(cli("adopt", "--pair", "manage", "--confirm", "ix").stdout)[
             "items"
@@ -805,7 +839,10 @@ def lifecycle():
         password_jump()
     else:
         prepare_jump()
-    cli("install", "--manage", "--meter", "ix")
+    if args.guided:
+        real_panel("/opt/realmctl", "/opt/realmctl/data", "fresh")
+    else:
+        cli("install", "--manage", "--meter", "ix")
     msg("offline install, managed role, mTLS pair, metering enabled")
     if not args.previous:
         verify_mode()

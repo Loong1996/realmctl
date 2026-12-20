@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: realmctl Open API
-  version: 1.2.0
+  version: 1.3.0
   description: 使用独立服务密钥或 OAuth 访问令牌。远程部署请使用专用 HTTPS 入口。面板、审批、SSH 和本机所有者凭据均不属于本接口。先查 capabilities 与实际资源权限，按完整预览决定提交或申请。
 servers:
 - url: http://127.0.0.1:8687
@@ -2905,8 +2905,14 @@ components:
         tenant:
           type: string
         expires_at:
-          type: string
+          description: 当前凭据到期时间。永久服务密钥和永久连接器返回 null，OAuth 始终返回访问令牌的到期时间。
+          type:
+          - string
+          - 'null'
           format: date-time
+        permanent:
+          description: 仅当前调用凭据永久有效时为 true。缺省表示有期限。
+          type: boolean
         scopes:
           type: array
           items:

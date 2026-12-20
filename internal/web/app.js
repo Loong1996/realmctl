@@ -14,7 +14,7 @@ import { settingsView } from "./settings.js";
 import { fleetPages, fleetHeader, fleetView } from "./fleet.js";
 import { startFeed, stopFeed, visibility } from "./live.js";
 import { openBatch, openHistory } from "./changes.js";
-import { signalNames, healthState, reloadNote } from "./shared.js";
+import { signalNames, healthState, reloadNote, urlFor } from "./shared.js";
 import { showTeam } from "./administration.js";
 
 const app = document.getElementById("app");
@@ -278,19 +278,22 @@ async function refresh(ctx) {
   if (await discardChanges()) await load({ preserve: true });
 }
 
-async function change(ctx, path, method, body, success, revision) {
+async function change(ctx, path, method, body, success, revision, createOn) {
   if (ctx.readOnly && !(ctx.toggleOnly && (method === "PATCH" || path === "/api/sync"))) throw new Error("当前服务器仅授予只读权限");
   if (saving || active !== ctx || !isCurrent(ctx)) return;
   saving = true;
   let saved = false;
   try {
     ctx.main.inert = true;
-    const result = await request(ctx.apiPath(path), method, body, undefined, revision);
+    const endpoint = createOn ? urlFor(createOn.id, path) : ctx.apiPath(path);
+    const result = await request(endpoint, method, body, undefined, revision);
     if (!authenticated()) return;
     saved = true;
     ctx.dirty = null;
     document.querySelectorAll("dialog[open]").forEach(dlg => dlg.close());
-    const next = await load({ preserve: true });
+    const moved = createOn && (ctx.global || createOn.id !== (ctx.server || "local"));
+    if (moved) history.replaceState(null, "", link("/rules",createOn.id === "local" ? "" : createOn.id));
+    const next = await load({ preserve: !moved });
     if (!next) return;
     const note = typeof success === "function" ? success(result) : success;
     if (next.failed) {
@@ -298,7 +301,7 @@ async function change(ctx, path, method, body, success, revision) {
     } else if (next.ov.realm_error || next.ov.firewall_error || result.realm_error || result.firewall_error) {
       toast((path === "/api/sync" ? "同步异常" : "已保存，但同步异常") + "，请查看页面提示。", "warning");
     } else {
-      toast(ctx.server ? ctx.label + " · " + note : note);
+      toast(createOn ? createOn.label + " · " + note : ctx.server ? ctx.label + " · " + note : note);
     }
   } finally {
     ctx.main.inert = false;
@@ -334,6 +337,12 @@ async function load({ preserve = false } = {}) {
     link: path => link(path, server),
     get: path => request(apiPath(path), "GET", undefined, signal),
     change: (...args) => change(ctx, ...args),
+    createRule: (id, label, body) => {
+      if (!id || (id === "local" && !ctx.local) || ["read","operate"].includes(ctx.user.role)) {
+        throw new Error("请先选择有管理权限的转发服务器。");
+      }
+      return change(ctx, "/api/rules", "POST", body, result => "已添加 " + result.name, undefined, {id, label});
+    },
     select: id => {
       if (saving || active !== ctx) return;
       if (ctx.global) ctx.go("/", id);
@@ -341,6 +350,9 @@ async function load({ preserve = false } = {}) {
       else location.hash = link(page, id);
     },
     servers: () => { if (!saving && active === ctx) openServers(ctx); },
+    apps: () => { if (!saving && active === ctx) showApps(ctx); },
+    apiSettings: () => { if (!saving && active === ctx && ctx.owner) openServices(ctx,"api"); },
+    addServer: () => { if (!saving && active === ctx && ctx.admin) openServers(ctx,true); },
   };
   if (last?.server !== server) clearFilters();
   if (!last) {

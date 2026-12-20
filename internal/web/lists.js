@@ -1,6 +1,7 @@
+import { machines, machineName, nextHopPicker, pasteEndpoint, fill } from "./endpoints.js";
 import { preference } from "./api.js";
 import { policyPicker } from "./changes.js";
-import { call, connectionCount, bytes, healthState, signalNames, reloadNote, crossesLimit } from "./shared.js";
+import { call, pick, hint, connectionCount, bytes, healthState, signalNames, reloadNote, crossesLimit } from "./shared.js";
 import { address, entryHost, protocolName } from "./ports.js";
 import { groupActions, targetEditor } from "./targets.js";
 import { icon } from "./icons.js";
@@ -27,18 +28,8 @@ function check(name, label, checked) {
   return h("label", { class: "check" }, h("input", { type: "checkbox", name, checked }), label);
 }
 
-// A pasted host:port fills both fields. Leave unbracketed IPv6 addresses intact.
 function addressRow(host, number, hostLabel, portLabel) {
-  host.addEventListener("paste", event => {
-    const raw = event.clipboardData?.getData("text").trim();
-    const match = raw?.match(/^(\[[\da-f: .]+\]|[^:\s/]+):(\d+)$/i);
-    if (!match || host.selectionEnd - host.selectionStart !== host.value.length) return;
-    event.preventDefault();
-    host.value = match[1].replace(/^\[|\]$/g, "");
-    number.value = match[2];
-    host.dispatchEvent(new Event("input", { bubbles: true }));
-    number.focus();
-  });
+  pasteEndpoint(host,number);
   return h("div", { class: "address-row" }, field(hostLabel, host), field(portLabel, number));
 }
 
@@ -58,7 +49,7 @@ function confirmAll(item) {
     "前缀长度为 0 的网段覆盖整个 " + family + " 地址空间。启用后，采用此来源的端口将允许该地址族的所有来源。", "允许全部来源");
 }
 
-function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
+function sourceEditor(ctx, { item, title, fields, read, hint }) {
   if (ctx.readOnly) return;
   const dlg = sheet(title, "editor");
   const error = errorLine();
@@ -72,15 +63,9 @@ function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
     if (submit.disabled) return;
     error.textContent = "";
     const body = { ...read(), remark: remark.value.trim(), enabled: enabled.firstChild.checked };
-    const problem = validate?.(body);
-    if (problem) return showError(error, problem);
-    if (resource === "rules" && body.enabled && !item?.enabled && crossesLimit(ctx.ov, 1)
-      && !await confirmAction("切换到单进程？", reloadNote(ctx.ov, 1), "确认保存")) return;
-    if (resource === "allows") {
-      if (body.enabled && allSources(body) && (!item?.enabled || item.value !== body.value || item.scoped && !body.scoped) && !(await confirmAll(body))) return;
-      if (!body.enabled && onlySource(ctx, item) && !(await confirmLast())) return;
-    }
-    const path = "/api/" + resource + (item ? "/" + encodeURIComponent(item.id) : "");
+    if (body.enabled && allSources(body) && (!item?.enabled || item.value !== body.value || item.scoped && !body.scoped) && !(await confirmAll(body))) return;
+    if (!body.enabled && onlySource(ctx, item) && !(await confirmLast())) return;
+    const path = "/api/allows" + (item ? "/" + encodeURIComponent(item.id) : "");
     dlg.setAttribute("aria-busy", "true");
     busy(submit, true);
     cancel.disabled = true;
@@ -108,43 +93,255 @@ function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
   dlg.showModal();
 }
 
-export async function ruleEditor(ctx, item) {
-  if (ctx.ov.supports_policy && !ctx.data.allows) {
-    try {
-      const data = await ctx.get("/api/rules");
-      if (!ctx.main.isConnected || ctx.signal.aborted || document.querySelector("dialog[open]")) return;
-      ctx.data.allows = data.allows;
-    } catch (e) { if (ctx.main.isConnected) toast(e.message, "warning"); return; }
-  }
-  const sources = ctx.ov.supports_policy && policyPicker(ctx.data.allows || [], item);
-  const name = input("name", item?.name, "选填，默认使用监听端口", { maxlength: 64, autofocus: true });
+export function ruleEditor(ctx, item, preselect) {
+  if (ctx.readOnly || ["read", "operate"].includes(ctx.user.role)) return;
+  const title = item ? "编辑转发" : "添加转发";
+  const dlg = sheet(title, "editor rule-sheet");
+  const abort = new AbortController();
+  const { signal } = abort;
+  dlg.addEventListener("close", () => abort.abort(), { once: true });
+  const directory = machines(ctx, signal);
+  const source = pick("转发服务器", [], "");
+  const name = input("name", item?.name, "选填，默认使用监听端口", { maxlength: 64 });
   const addr = input("listen_addr", item?.listen_addr ?? "0.0.0.0", "本机 IP", { required: true });
   const lp = port("listen_port", item?.listen_port, "443");
   const host = input("remote_host", item?.remote_host, "IP 或域名", { required: true });
-  const rp = port("remote_port", item?.remote_port, "8443");
+  const rp = port("remote_port", item?.remote_port, "同监听端口");
+  rp.required = !!item;
   const tcp = check("tcp", "TCP", item?.tcp ?? true);
   const udp = check("udp", "UDP", item?.udp ?? true);
-  editor(ctx, {
-    resource: "rules", item, title: item ? "编辑转发" : "添加转发",
-    fields: [
-      field("名称", name),
-      addressRow(addr, lp, "监听地址", "监听端口"),
-      addressRow(host, rp, "下一跳主机", "下一跳端口"),
-      h("div", { class: "protocol-checks" }, "协议", tcp, udp), sources && sources.node,
-    ],
-    read: () => ({
-      name: name.value.trim(), listen_addr: addr.value.trim(), listen_port: Number(lp.value),
-      remote_host: host.value.trim(), remote_port: Number(rp.value),
-      tcp: tcp.firstChild.checked, udp: udp.firstChild.checked, ...(sources ? sources.value() : {}),
-    }),
-    validate: body => {
-      if (!body.tcp && !body.udp) return "请至少选择一种协议。";
-      if (ctx.data.rules?.some(r => r.id !== item?.id && r.listen_port === body.listen_port)) {
-        return "监听端口 " + body.listen_port + " 已有规则，停用的规则也会占用这个端口。";
-      }
+  const enabled = check("enabled", "启用", item?.enabled ?? true);
+  const remark = input("remark", item?.remark, "选填", { maxlength: 200 });
+  const submit = h("button", { class: "btn primary", type: "submit", disabled: true }, item ? "保存更改" : title);
+  const cancel = button("取消", null, () => dlg.close(), "secondary");
+  const error = errorLine();
+  const live = h("div", { class: "source-state", role: "status" });
+  const policy = h("div", { class: "rule-sources" });
+  const impact = hint();
+  const preview = h("div", { class: "server-route", "aria-live": "polite" });
+  const current = ctx.server || "local";
+  let scope,
+    sources,
+    generation = 0,
+    restricted = false;
+  const hop = nextHopPicker({
+    ctx,
+    host,
+    port: rp,
+    directory,
+    signal,
+    refresh: render,
+    protocol: (r) => {
+      tcp.firstChild.checked = r.tcp;
+      udp.firstChild.checked = r.udp;
     },
-    hint: "每个监听端口只能有一条规则。可在地址栏粘贴「主机:端口」。" + reloadNote(ctx.ov, item?.enabled ? 0 : 1),
   });
+  const sourceField = field("转发服务器", source);
+  const bindLabel = h("summary");
+  const bind = h(
+    "details",
+    { class: "rule-listen", open: !!item && item.listen_addr !== "0.0.0.0" },
+    bindLabel,
+    field("监听地址", addr),
+    h(
+      "div",
+      { class: "listen-presets" },
+      [
+        ["0.0.0.0", "全部 IPv4"],
+        ["::", "全部 IPv6"],
+        ["127.0.0.1", "仅本机"],
+      ].map(([ip, label]) => button(label, null, () => fill(addr, ip), "secondary")),
+    ),
+  );
+  pasteEndpoint(addr, lp);
+  addr.addEventListener("invalid", () => {
+    bind.open = true;
+  });
+  source.disabled = !!item;
+  const options = h("div", { class: "rule-details" }, field("名称", name), field("备注", remark));
+  const fields = h(
+    "fieldset",
+    {},
+    h("div", { class: "address-row" }, sourceField, field("监听端口", lp)),
+    live,
+    bind,
+    hop.el,
+    addressRow(host, rp, "下一跳主机", "下一跳端口"),
+    h("div", { class: "editor-options" }, h("div", { class: "protocol-checks" }, "协议", tcp, udp), enabled),
+    preview,
+    policy,
+    options,
+    impact,
+  );
+  const form = h(
+    "form",
+    { onsubmit: save, oninput: render },
+    h("div", { class: "rule-scroll" }, fields, error),
+    h("footer", { class: "sheet-actions" }, cancel, submit),
+  );
+  dlg.append(form);
+  dlg.showModal();
+
+  function render() {
+    const binding = addr.value.trim();
+    const meaning = { "0.0.0.0": "全部 IPv4 接口", "::": "全部 IPv6 接口", "127.0.0.1": "仅本机", "::1": "仅本机" };
+    bindLabel.textContent =
+      "监听地址 · " +
+      (Object.hasOwn(meaning, binding) ? meaning[binding] + "（" + binding + "）" : binding || "待填写");
+    const entry = meaning[binding] === "仅本机" ? "" : scope?.data.entry_host || scope?.ov.entry_host;
+    const from = scope ? scope.label : "选择服务器";
+    const to = host.value.trim() || "目标主机";
+    const listen = lp.value || "端口";
+    if (!item) rp.placeholder = lp.value ? "同 " + lp.value : "同监听端口";
+    preview.replaceChildren(
+      h(
+        "div",
+        {},
+        h("small", {}, entry ? "对外访问" : "监听"),
+        h("strong", {}, from),
+        h("bdi", {}, address(entry || addr.value.trim() || "本机", listen)),
+      ),
+      icon("arrow", 18),
+      h("div", {}, h("small", {}, "转发到"), h("strong", {}, address(to, rp.value || listen))),
+    );
+  }
+  async function selectMachine(node, label) {
+    const ticket = ++generation;
+    if (sources) restricted = sources.value().policy === "selected";
+    scope = sources = null;
+    submit.disabled = true;
+    error.textContent = "";
+    policy.replaceChildren();
+    impact.textContent = "";
+    hop.update(node?.id, null);
+    render();
+    if (!node) {
+      live.replaceChildren(hint("请选择要在哪台服务器上添加这条规则。"));
+      return;
+    }
+    live.replaceChildren(hint("正在核对权限和端口…"));
+    try {
+      const id = node.id;
+      const here = !ctx.global && id === current;
+      const [ov, data] = await Promise.all([
+        here ? ctx.ov : call(id, "/api/overview", "GET", undefined, undefined, signal),
+        here && Array.isArray(ctx.data.rules)
+          ? ctx.data
+          : call(id, "/api/rules", "GET", undefined, undefined, signal),
+      ]);
+      if (signal.aborted || ticket !== generation) return;
+      if (id !== "local" && (!ov.remote || ov.access_role !== "manage"))
+        throw new Error("这台服务器未授予管理权限。");
+      if (!Array.isArray(data.rules)) throw new Error("无法读取这台服务器的规则。");
+      if (restricted && !ov.supports_policy) throw new Error("这台服务器不支持指定来源，请先核对来源策略。");
+      scope = { id, label, ov, data };
+      sources =
+        ov.supports_policy && policyPicker(data.allows || [], item || (restricted ? { policy: "selected" } : null));
+      policy.replaceChildren(...(sources ? [sources.node] : []));
+      hop.update(id, data);
+      live.replaceChildren();
+      submit.disabled = false;
+      impact.textContent = reloadNote(ov, item?.enabled ? 0 : 1);
+      render();
+    } catch (e) {
+      if (signal.aborted || ticket !== generation) return;
+      scope = null;
+      live.replaceChildren(
+        hint(e.message),
+        button("重新读取", "reload", () => selectMachine(node, label), "link"),
+      );
+    }
+  }
+  directory.then((nodes) => {
+    if (signal.aborted) return;
+    if (item || !ctx.global) {
+      if (!nodes.some((n) => n.id === current)) {
+        live.replaceChildren(hint("当前服务器已移除，请刷新后重试。"));
+        return;
+      }
+    }
+    const preferred = preselect || (!ctx.global ? current : ctx.server);
+    const choices = nodes.map((n) => {
+      const label = machineName(n, nodes);
+      const status =
+        n.online === false
+          ? "离线"
+          : n.role === "read" && !(n.id === current && !ctx.global && !ctx.readOnly)
+            ? "只读"
+            : "";
+      return { node: n, label, status };
+    });
+    const valid = choices.filter((c) => !c.status);
+    source.replaceChildren(
+      h("option", { value: "", disabled: true }, "请选择服务器"),
+      ...choices.map(({ node, label, status }) =>
+        h("option", { value: node.id, disabled: !!status }, label + (status ? "（" + status + "）" : "")),
+      ),
+    );
+    source.value =
+      valid.find((c) => c.node.id === preferred)?.node.id ||
+      (!preferred && valid.length === 1 ? valid[0].node.id : "");
+    source.disabled = !!item || ctx.user.legacy || (nodes.length === 1 && !!source.value);
+    source.onchange = () => {
+      const choice = valid.find((c) => c.node.id === source.value);
+      selectMachine(choice?.node, choice?.label);
+    };
+    source.onchange();
+  });
+
+  async function save(event) {
+    event.preventDefault();
+    if (!scope || submit.disabled || source.value !== scope.id) return;
+    const selected = scope;
+    error.textContent = "";
+    const body = {
+      name: name.value.trim(),
+      listen_addr: addr.value.trim(),
+      listen_port: Number(lp.value),
+      remote_host: host.value.trim(),
+      remote_port: Number(rp.value || lp.value),
+      tcp: tcp.firstChild.checked,
+      udp: udp.firstChild.checked,
+      enabled: enabled.firstChild.checked,
+      remark: remark.value.trim(),
+      ...(sources ? sources.value() : {}),
+    };
+    if (!body.tcp && !body.udp) return showError(error, "请至少选择一种协议。");
+    if (selected.data.rules.some((r) => r.id !== item?.id && r.listen_port === body.listen_port)) {
+      return showError(
+        error,
+        selected.label + " 的监听端口 " + body.listen_port + " 已有规则，停用的规则也会占用这个端口。",
+      );
+    }
+    if (
+      body.enabled &&
+      !item?.enabled &&
+      crossesLimit(selected.ov, 1) &&
+      !(await confirmAction("切换到单进程？", reloadNote(selected.ov, 1), "确认保存"))
+    )
+      return;
+    if (!dlg.open || scope !== selected) return;
+    dlg.setAttribute("aria-busy", "true");
+    busy(submit, true);
+    cancel.disabled = fields.disabled = true;
+    try {
+      if (item) {
+        await ctx.change(
+          "/api/rules/" + encodeURIComponent(item.id),
+          "PUT",
+          body,
+          (result) => "已更新 " + result.name,
+          item.revision || selected.data.revisions?.[item.id],
+        );
+      } else await ctx.createRule(selected.id, selected.label, body);
+    } catch (e) {
+      if (dlg.open) showError(error, e.message);
+    } finally {
+      dlg.removeAttribute("aria-busy");
+      busy(submit, false);
+      cancel.disabled = fields.disabled = false;
+    }
+  }
 }
 
 export function allowEditor(ctx, item) {
@@ -160,8 +357,8 @@ export function allowEditor(ctx, item) {
   }
   setKind();
   kind.addEventListener("change", setKind);
-  editor(ctx, {
-    resource: "allows", item, title: item ? "编辑来源" : "添加来源",
+  sourceEditor(ctx, {
+    item, title: item ? "编辑来源" : "添加来源",
     fields: [field("来源类型", kind), valueField, ctx.ov.supports_policy && scoped],
     read: () => ({ kind: kind.value, value: value.value.trim(), scoped: scoped.firstChild.checked }),
     hint: "仅指定规则使用的来源不会加入全局白名单。域名会定期解析，失败时保留上次成功的地址。",

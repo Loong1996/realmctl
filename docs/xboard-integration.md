@@ -1,6 +1,6 @@
 # NodeInject 4.0 接入 realmctl
 
-本文面向 Xboard 后端开发者。接口使用 Open API v1，本文对应的接口修订号为 `1.2.0`。请先做[能力发现](#认证和能力发现)，再决定是否开放编排按钮。本文适用于 realmctl v0.4.0。v0.3.0 只有早期能力。可下载[完整 SDK 与示例](https://github.com/Loong1996/realmctl/releases/download/v0.4.0/realmctl-sdk.zip)。
+本文面向 Xboard 后端开发者。接口使用 Open API v1，本文对应的接口修订号为 `1.3.0`。请先做[能力发现](#认证和能力发现)，再决定是否开放编排按钮。本文适用于 realmctl v0.4.0。v0.3.0 只有早期能力。可下载[完整 SDK 与示例](https://github.com/Loong1996/realmctl/releases/download/v0.4.0/realmctl-sdk.zip)。
 
 [接口契约](../internal/web/openapi.yaml) · [PHP 客户端](../sdk/php/Client.php) · [双跳编排示例](../sdk/php/PathService.php) · [可执行测试](../internal/api/testdata/integrations/work.php) · [其他 SDK](../sdk/README.md)
 
@@ -95,6 +95,8 @@ umask 077
 每行条件各字段同时匹配，多个列表元素为候选项。`actions` 可含 `create/update/delete/toggle/reuse`。有条件但没有任何行匹配时拒绝。禁止、只读优先于申请，申请优先于直接管理。改目标同时校验原值和新值。策略行不能把应用或用户原本没有的权限变出来。仅允许指定中转时使用完整路径意图，避免用裸规则绕过下游监听检查。
 
 ## 认证和能力发现
+
+若集成使用永久密钥，请将 `expires_at` 按可空日期处理。`permanent: true` 和 `expires_at: null` 表示凭据没有自动到期时间。仍需处理被暂停或撤销后的认证失败。
 
 每次仅用一个 `Authorization: Bearer <服务应用密钥>`。也可以从[授权码加 PKCE 或设备授权](integration-protocol.md#oauth-代用户授权)获取访问令牌，按返回的授权范围调用。OAuth 同时受注册项、被委托用户和会话范围限制。应用授权确认与审批配置变更是两次独立决定，不能混用。OAuth 客户端部署参阅 [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html)。原审批账号、应用或会话失效时，尚未下发的变更需要重新核验。
 

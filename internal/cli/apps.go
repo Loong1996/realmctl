@@ -15,15 +15,16 @@ import (
 )
 
 const appsUsage = `realmctl app list | audit [应用ID] | pending
-realmctl app grant 名称 [--server local] [--scope servers:read,rules:read] [--rules ID,ID] [--write ID,ID] [--ttl 720h] [--key-out 文件]
+realmctl app grant 名称 [--server local] [--scope servers:read,rules:read] [--rules ID,ID] [--write ID,ID] [--ttl 720h | --permanent] [--key-out 文件]
 realmctl app grant 名称 --kind oauth --redirect https://example.org/callback [--subject 账号ID] [--tenant 租户]
 realmctl app grant 名称 --kind connector --connector-url https://example.org/poll
 realmctl app grant 名称 --grants 授权列表.json
-realmctl app update 应用ID --grants 授权列表.json [--ttl 720h]
+realmctl app update 应用ID [--grants 授权列表.json] [--ttl 720h | --permanent]
 realmctl app rotate 应用ID [--key-out 文件]
 realmctl app webhook 应用ID --url https://example.org/hook [--events server.offline,server.online] [--key-out 文件]
 realmctl app unhook | test | retry | disconnect | pause | resume | revoke 应用ID
-realmctl app approve | deny 授权码`
+realmctl app approve | deny 授权码
+有效期默认 720h，--ttl permanent 等同于 --permanent。永久应用仍可暂停、轮换或撤销。`
 
 func splitValues(raw string) []string {
 	if raw == "" {
@@ -79,7 +80,11 @@ func (a *app) apps(args []string) error {
 			if row.Paused {
 				state = "  已暂停"
 			}
-			fmt.Printf("%s  %s  %s  %d 台  到期 %s%s\n", row.ID, row.Name, row.Kind, len(row.Grants), row.Expires.Local().Format("2006-01-02 15:04"), state)
+			lifetime := "到期 " + row.Expires.Local().Format("2006-01-02 15:04")
+			if row.Permanent {
+				lifetime = "永久有效"
+			}
+			fmt.Printf("%s  %s  %s  %d 台  %s%s\n", row.ID, row.Name, row.Kind, len(row.Grants), lifetime, state)
 		}
 		if len(result.Items) == 0 {
 			fmt.Println("没有已授权应用。使用 realmctl app grant 创建。")
@@ -109,7 +114,8 @@ func (a *app) apps(args []string) error {
 	fs := flag.NewFlagSet("app", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var out, kind, redirect, subject, tenant, relay, servers, scope, rules, write, grants, hook, events string
-	var ttl time.Duration
+	var ttl string
+	var permanent bool
 	switch verb {
 	case "grant", "update":
 		if verb == "grant" {
@@ -124,7 +130,8 @@ func (a *app) apps(args []string) error {
 			fs.StringVar(&write, "write", "", "")
 		}
 		fs.StringVar(&grants, "grants", "", "")
-		fs.DurationVar(&ttl, "ttl", 0, "")
+		fs.StringVar(&ttl, "ttl", "", "")
+		fs.BoolVar(&permanent, "permanent", false, "")
 	case "webhook":
 		fs.StringVar(&hook, "url", "", "")
 		fs.StringVar(&events, "events", "server.offline,server.online", "")
@@ -140,7 +147,7 @@ func (a *app) apps(args []string) error {
 	}
 	var invalidFlag string
 	fs.Visit(func(f *flag.Flag) {
-		if strings.TrimSpace(f.Value.String()) == "" || f.Name == "ttl" && ttl <= 0 {
+		if strings.TrimSpace(f.Value.String()) == "" {
 			invalidFlag = f.Name
 		}
 	})
@@ -165,18 +172,15 @@ func (a *app) apps(args []string) error {
 			if reg.Name == "" {
 				return errors.New("应用不存在")
 			}
-			if grants == "" && ttl == 0 {
-				return errors.New("请指定 --grants 或 --ttl")
+			if grants == "" && ttl == "" && !permanent {
+				return errors.New("请指定 --grants、--ttl 或 --permanent")
 			}
 			method = "PUT"
 		} else {
 			reg = integration.Registration{Name: target, Kind: kind, Tenant: tenant, Subject: subject, Redirect: redirect, Relay: relay}
-			if ttl == 0 {
-				ttl = 30 * 24 * time.Hour
-			}
 		}
-		if ttl != 0 {
-			reg.Expires = time.Now().UTC().Add(ttl)
+		if err := setAppLifetime(&reg, ttl, permanent, verb == "grant", time.Now().UTC()); err != nil {
+			return err
 		}
 		if grants != "" {
 			if fs.Lookup("server") != nil {
@@ -202,15 +206,9 @@ func (a *app) apps(args []string) error {
 			}
 			// Keep user-supplied keys intact for strict decoding at the daemon.
 			input = struct {
-				Name     string          `json:"name"`
-				Kind     string          `json:"kind"`
-				Tenant   string          `json:"tenant,omitempty"`
-				Subject  string          `json:"subject,omitempty"`
-				Redirect string          `json:"redirect_uri,omitempty"`
-				Relay    string          `json:"connector_url,omitempty"`
-				Expires  time.Time       `json:"expires_at"`
-				Grants   json.RawMessage `json:"grants"`
-			}{reg.Name, reg.Kind, reg.Tenant, reg.Subject, reg.Redirect, reg.Relay, reg.Expires, raw}
+				integration.Registration
+				Grants json.RawMessage `json:"grants"`
+			}{reg, raw}
 		} else {
 			if verb == "grant" {
 				for _, id := range splitValues(servers) {
@@ -265,4 +263,27 @@ func (a *app) apps(args []string) error {
 		fmt.Fprintln(os.Stderr, "下方密钥只显示一次。请妥善保管，不要写入客户端页面或日志。")
 	}
 	return printJSON(result)
+}
+
+// An omitted lifetime on update preserves both forms of the prior grant.
+func setAppLifetime(reg *integration.Registration, ttl string, permanent, creating bool, now time.Time) error {
+	if permanent && ttl != "" {
+		return errors.New("--permanent 与 --ttl 不能同时使用")
+	}
+	if permanent || ttl == "permanent" {
+		reg.Permanent, reg.Expires = true, time.Time{}
+		return nil
+	}
+	if ttl == "" {
+		if !creating {
+			return nil
+		}
+		ttl = "720h"
+	}
+	duration, err := time.ParseDuration(ttl)
+	if err != nil || duration <= 0 || duration > 366*24*time.Hour {
+		return errors.New("--ttl 需要指定大于零且不超过 366 天的时长，或 permanent")
+	}
+	reg.Permanent, reg.Expires = false, now.Add(duration)
+	return nil
 }

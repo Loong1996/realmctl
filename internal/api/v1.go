@@ -210,9 +210,9 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 		v.fail(400, "unsupported_request")
 		return
 	}
-	deadline := start.Add(54 * time.Second)
-	if p.Expires.Before(deadline) {
-		deadline = p.Expires
+	deadline := p.LimitDeadline(start.Add(54 * time.Second))
+	if p.Source == "oauth" && p.TokenExpires.Before(deadline) {
+		deadline = p.TokenExpires
 	}
 	ctx, cancel := context.WithDeadline(appContext(r.Context(), p), deadline)
 	defer cancel()
@@ -256,24 +256,25 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 			v.usage()
 		case "capabilities":
 			v.audit.Action = "capabilities"
-			expires := p.Expires
-			if p.Source == "oauth" {
-				for _, t := range s.apps.Read().Tokens {
-					if t.Family == p.Family {
-						expires = t.Expires
-						break
-					}
-				}
-			}
-			v.send(200, map[string]any{
-				"version": "v1", "api_revision": "1.2.0",
-				"app_id": p.ID, "tenant": p.Tenant, "scopes": p.Scopes, "expires_at": expires.UTC(),
+			capabilities := map[string]any{
+				"version": "v1", "api_revision": "1.3.0",
+				"app_id": p.ID, "tenant": p.Tenant, "scopes": p.Scopes,
 				"receipt_ttl_seconds": int(integration.Retention.Seconds()), "max_batch_size": 128,
 				"features": []string{
 					"business_profiles", "granular_grants", "port_pools", "pagination", "paths",
 					"proposals", "receipts", "usage", "health", "test-points", "events",
 				},
-			})
+			}
+			switch {
+			case p.Source == "oauth":
+				// Report the actual access token, even for permanent clients.
+				capabilities["expires_at"] = p.TokenExpires.UTC()
+			case p.Permanent:
+				capabilities["permanent"], capabilities["expires_at"] = true, nil
+			default:
+				capabilities["expires_at"] = p.Expires.UTC()
+			}
+			v.send(200, capabilities)
 		case "servers", "alerts", "stream":
 			v.audit.Action = parts[0]
 			v.fleet(parts[0])
