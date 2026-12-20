@@ -118,7 +118,9 @@ def exercise(browser, panel, external):
         card.get_by_label("允许已获授权的第三方应用使用").check()
         card.get_by_label("服务器分组", exact=True).fill("华南" if local else "东亚")
         card.get_by_label("角色", exact=True).fill("前置机" if local else "IX, 中转")
-        expect(card.get_by_label("业务主机")).to_have_value("hk.example.com" if local else "jp.example.com")
+        expect(card.get_by_label("业务主机")).to_have_value(
+            "hk.example.com" if local else "jp.example.com"
+        )
         card.get_by_label("业务主机").fill(
             "edge.example.org" if local else "10.22.0.10"
         )
@@ -243,10 +245,11 @@ def exercise(browser, panel, external):
     click(confirm, "应用设置")
     expect(settings).to_have_count(0)
     click(main, "管理授权")
-    app = page.locator(".integration-sheet")
+    app = page.locator(".integration-sheet:not(.server-grant-sheet)")
     click(app, "新增应用")
     app.get_by_label("应用名称").fill("线路编排服务")
-    click(app, "加入授权范围")
+    app.locator(".grant-server").first.get_by_role("checkbox").check()
+    click(app, "自定义")
     app.get_by_label(re.compile("的授权模式$")).select_option("request")
     app.get_by_label("创建规则", exact=True).check()
     app.get_by_label("仅允许操作本应用创建的规则").check()
@@ -262,8 +265,11 @@ def exercise(browser, panel, external):
     click(app, "已保存，返回列表")
     app.locator(".integration-row").click()
     click(app, "编辑权限")
-    expect(app.get_by_label("授权监听端口")).to_have_value("21000-21999")
-    expect(app.get_by_label("仅允许操作本应用创建的规则")).to_be_checked()
+    app.locator(".grant-server").first.get_by_role("button").click()
+    individual = page.locator(".server-grant-sheet[open]")
+    expect(individual.get_by_label("授权监听端口")).to_have_value("21000-21999")
+    expect(individual.get_by_label("仅允许操作本应用创建的规则")).to_be_checked()
+    click(individual, "应用到此服务器")
     click(app, "保存权限")
     click(confirm, "确认授权")
     expect(app.locator(".integration-row")).to_have_count(1)

@@ -47,7 +47,9 @@ def exercise(browser, panel, origin, callback):
     if os.environ.get("REALMCTL_TEST_AXE"):
         page.evaluate(Path(os.environ["REALMCTL_TEST_AXE"]).read_text())
     click(page, "应用接入")
-    sheet = page.locator("dialog.integration-sheet")
+    sheet = page.locator("dialog.integration-sheet:not(.server-grant-sheet)")
+    individual = page.locator("dialog.server-grant-sheet[open]")
+    confirm = page.locator("dialog.confirm[open]")
     expect(sheet).to_contain_text("还没有接入应用")
 
     with page.expect_download() as info:
@@ -66,7 +68,7 @@ def exercise(browser, panel, origin, callback):
         fits(page)
         assert not re.search(r"(false|undefined|null)", sheet.inner_text())
         assert sheet.evaluate(
-            """(el)=>[...el.querySelectorAll(".integration-title,.grant-box,.integration-row")].every(n=>n.getBoundingClientRect().left>=el.getBoundingClientRect().left)"""
+            """(el)=>[...el.querySelectorAll(".integration-title,.grant-custom,.grant-servers,.integration-row")].every(n=>n.getBoundingClientRect().left>=el.getBoundingClientRect().left)"""
         )
         if os.environ.get("REALMCTL_TEST_AXE"):
             issues = sheet.evaluate(
@@ -125,18 +127,28 @@ def exercise(browser, panel, origin, callback):
     expect(lifetime).to_have_value("30")
     lifetime.select_option(label="永久有效")
     expect(sheet).to_contain_text("密钥不会自动到期")
-    sheet.get_by_label("选择要授权的服务器").select_option(label="东京中转")
-    click(sheet, "加入授权范围")
-    sheet.get_by_label("东京中转 的规则权限").select_option("toggle")
-    sheet.get_by_label("可操作范围").select_option("some")
-    sheet.get_by_label(re.compile("可操作 归档")).check()
-    sheet.get_by_label("实时状态").check()
-    sheet.get_by_label("告警").check()
+    expect(sheet.get_by_role("button", name="仅监控", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(sheet.get_by_role("switch", name="操作需要审批")).to_be_hidden()
+    click(sheet, "启停管理")
+    sheet.get_by_label("授权 东京中转", exact=True).check()
+    expect(sheet.get_by_label("授权 杭州边缘", exact=True)).to_be_disabled()
+    expect(sheet.get_by_role("switch", name="操作需要审批")).not_to_be_checked()
+    record("preset-toggle")
+    click(sheet, "单独设置 东京中转")
+    individual.get_by_label("可操作范围").select_option("some")
+    click(individual, "全部匹配可操作")
+    expect(individual.get_by_label(re.compile("可操作 归档"))).to_be_checked()
+    click(individual, "应用到此服务器")
+    expect(individual).to_have_count(0)
     widths()
     if os.environ.get("REALMCTL_TEST_SHOTS"):
         page.set_viewport_size({"width": 1340, "height": 1040})
     record("integration-grant")
     click(sheet, "创建应用")
+    expect(confirm).to_contain_text("启停管理")
+    click(confirm, "确认授权")
     _app_id, key = secret()
     assert key.startswith("rci_")
     expect(sheet.locator(".integration-row")).to_contain_text("永久有效")
@@ -168,7 +180,10 @@ def exercise(browser, panel, origin, callback):
     click(sheet, "编辑权限")
     expect(lifetime).to_have_value("permanent")
     lifetime.select_option("7")
-    sheet.get_by_label("东京中转 的规则权限").select_option("read")
+    click(sheet, "单独设置 东京中转")
+    click(individual, "只读管理")
+    click(individual, "应用到此服务器")
+    expect(individual).to_have_count(0)
     click(sheet, "保存权限")
     expect(sheet.locator(".integration-row")).to_be_visible()
     assert not request("/servers/" + peer + "/rules", rotated).json()["items"][0][
@@ -186,7 +201,7 @@ def exercise(browser, panel, origin, callback):
     add("第三方控制台", "oauth")
     lifetime.select_option("permanent")
     expect(sheet).to_contain_text("客户端长期有效")
-    click(sheet, "加入授权范围")
+    sheet.locator(".grant-server").first.get_by_role("checkbox").check()
     sheet.get_by_label("回调地址").fill(callback + "/callback")
     click(sheet, "创建应用")
     cid, password = secret()
@@ -250,7 +265,7 @@ def exercise(browser, panel, origin, callback):
     click(sheet, "应用")
     add("内网接入", "connector")
     sheet.get_by_label("接收端地址").fill("https://control.example.org/api/connector")
-    click(sheet, "加入授权范围")
+    sheet.locator(".grant-server").first.get_by_role("checkbox").check()
     click(sheet, "创建应用")
     assert secret()[1].startswith("rcc_")
     widths()

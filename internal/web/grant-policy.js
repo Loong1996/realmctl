@@ -1,4 +1,4 @@
-import { h, iconButton } from "./ui.js";
+import { h, iconButton, button } from "./ui.js";
 import { check, checked, field, hint, line, pick } from "./shared.js";
 import { comma, input, grid, numeric, rangeText, ranges, secondary } from "./work-parts.js";
 
@@ -174,8 +174,48 @@ export function policyEditor(g, name, directory, level, target, render) {
   const controls = Object.fromEntries(
     Object.entries(scopes).map(([key, label]) => [key, check(label, key, g.scopes.includes(key))]),
   );
-  const choices = h("div", { class: "grant-checks" }, Object.values(controls));
   const on = (key) => controls[key].firstChild;
+  // Group actions reuse the individual controls and dependency checks. In
+  // read-only mode, a bulk selection cannot turn on disabled operations.
+  const clusters = [
+    ["规则操作", ["rules:create", "rules:update", "rules:delete", "rules:manage_own"]],
+    ["业务与线路", ["business:read", "ports:read", "paths:read", "paths:write"]],
+    ["申请管理", ["proposals:read", "proposals:submit", "proposals:cancel"]],
+    ["线路检测", ["health:read", "health:check", "test-points:read"]],
+  ];
+  const groups = clusters.map(([label, keys]) => {
+    const all = button(
+      "全选",
+      null,
+      () => {
+        const selected = keys.filter((key) => !on(key).disabled);
+        const next = !selected.every((key) => on(key).checked);
+        for (const key of selected) on(key).checked = next;
+        choices.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+      "link",
+    );
+    return {
+      keys,
+      label,
+      all,
+      node: h(
+        "section",
+        { class: "grant-cluster" },
+        line(h("strong", {}, label), all),
+        h(
+          "div",
+          { class: "grant-checks" },
+          keys.map((k) => controls[k]),
+        ),
+      ),
+    };
+  });
+  const choices = h(
+    "div",
+    { class: "grant-clusters" },
+    groups.map((group) => group.node),
+  );
   const own = check("仅允许操作本应用创建的规则", "on", g.own_only);
   const group = input("限定服务器分组", g.server_group, "可选，填业务分组名");
   const paths = input("限定线路 ID", g.path_ids?.join(", "), "可选，多个 ID 用逗号分隔");
@@ -234,6 +274,12 @@ export function policyEditor(g, name, directory, level, target, render) {
     if (needsTargets() || on("rules:delete").checked) {
       if (level.value === "status") level.value = "read";
       if (needsTargets()) target.firstChild.checked = true;
+    }
+    for (const { label, keys, all } of groups) {
+      const eligible = keys.filter((key) => !on(key).disabled);
+      all.disabled = !eligible.length;
+      all.textContent = eligible.length && eligible.every((k) => on(k).checked) ? "清空" : "全选";
+      all.setAttribute("aria-label", all.textContent + label);
     }
   }
   const needsTargets = () =>

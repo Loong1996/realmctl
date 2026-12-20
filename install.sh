@@ -436,7 +436,11 @@ if version_at_least "$installed" v0.5.0; then
 fi
 if version_at_least "$installed" v0.7.0; then
   say '在「全局总览 → 添加服务器」连接新机或预览接管。「全部规则 → 添加转发」可选择转发服务器和下一跳。'
-  say '「应用接入」支持永久有效的密钥。新建应用默认有效 30 天。'
+  if version_at_least "$installed" v0.9.0; then
+    say '「应用接入」可选权限预设，按分组或端口批量授权，也可要求审批。密钥默认有效 30 天，可选永久有效。'
+  else
+    say '「应用接入」支持永久有效的密钥。新建应用默认有效 30 天。'
+  fi
 elif version_at_least "$installed" v0.6.0; then
   say '管理已有服务可用「全局总览 → 批量升级 → 接管」。选择目标后先检查并预览，确认后原地更新。'
 fi

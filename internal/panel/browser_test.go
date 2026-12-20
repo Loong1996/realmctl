@@ -179,7 +179,12 @@ func TestFleetBrowser(t *testing.T) {
 	}
 }
 
-func TestIntegrationBrowser(t *testing.T) {
+func TestIntegrationBrowser(t *testing.T) { applicationBrowser(t, "testdata/integrations.py") }
+
+func TestGrantPresetsBrowser(t *testing.T) { applicationBrowser(t, "testdata/grant_presets.py") }
+
+func applicationBrowser(t *testing.T, script string) {
+	t.Helper()
 	engine := os.Getenv("REALMCTL_TEST_BROWSER")
 	if engine == "" {
 		t.Skip("set REALMCTL_TEST_BROWSER to run Playwright")
@@ -197,7 +202,7 @@ func TestIntegrationBrowser(t *testing.T) {
 	t.Cleanup(callback.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "testdata/integrations.py", panel, engine, external.URL, callback.URL)
+	cmd := exec.CommandContext(ctx, "python3", script, panel, engine, external.URL, callback.URL)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s %v\n%s", engine, err, out)
 	}

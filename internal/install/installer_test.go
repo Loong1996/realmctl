@@ -334,6 +334,18 @@ exec /bin/mv "$@"
 			t.Fatal("v0.7.1 install guidance missing", term, out)
 		}
 	}
+	if strings.Contains(out, "权限预设") {
+		t.Fatal("older versions must not advertise grant presets")
+	}
+	preset := strings.Replace(fixture, "v0.3.0", "v0.9.0", 1)
+	write("verified", preset)
+	write("sums", fmt.Sprintf("# realmctl v0.9.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(preset))))
+	out = run(true, "MIRROR_TEST=healthy", custom)
+	for _, term := range []string{"权限预设", "批量授权", "自动生成证书", "永久有效", "自动镜像"} {
+		if !strings.Contains(out, term) {
+			t.Fatal("v0.9.0 install guidance missing", term, out)
+		}
+	}
 	if err := os.Symlink(dest, filepath.Join(tmp, "link")); err != nil {
 		t.Fatal(err)
 	}
