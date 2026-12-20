@@ -68,6 +68,16 @@ func (a *app) run(args []string) error {
 		}
 		fmt.Println(version.Current())
 		return nil
+	case "managed-invite":
+		if len(args) != 2 {
+			return errors.New("内部配对参数无效")
+		}
+		return adoptedInvite(args[1])
+	case "managed-inspect":
+		if len(args) != 2 || args[1] != "review" && args[1] != "rollback" {
+			return errors.New("内部检查参数无效")
+		}
+		return printJSON(upgrade.InspectService(args[1] == "rollback"))
 	case "managed-activate":
 		if len(args) == 2 && args[1] == "--check" {
 			fmt.Println(upgrade.WorkerProtocol)
@@ -1070,6 +1080,8 @@ const usage = `用法
   realmctl ssh jump [目标机 前置机] | direct 目标机
   realmctl ssh test 主机别名
   realmctl ssh check 主机别名 …
+  realmctl ssh adopt [--pair keep|read|manage] [--dry-run | --confirm] [--parallel 1-3] 主机别名 …
+      预览现有服务，确认后原地升级。默认保留原授权，只有 --confirm 执行接管。
   realmctl ssh upgrade [--dry-run] [--version current|latest|vX.Y.Z] [--parallel 1-3] 主机别名 …
   realmctl ssh rollback [--dry-run] [--parallel 1-3] 主机别名 …
   realmctl ssh status [--refresh]

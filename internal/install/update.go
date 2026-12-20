@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"realmctl/internal/paths"
 )
 
 const releaseRepo = "Loong1996/realmctl"
@@ -75,6 +77,14 @@ func UpdateSelf(ctx context.Context, exe string) (UpdateResult, error) {
 	})
 	if err != nil {
 		return UpdateResult{}, err
+	}
+	lock, e := paths.LockProgram(filepath.Dir(exe))
+	if e != nil {
+		return UpdateResult{}, fmt.Errorf("安装目录正被使用，请等待升级任务结束")
+	}
+	defer lock.Close()
+	if now, e := fileSum(exe); e != nil || now != have {
+		return UpdateResult{}, fmt.Errorf("本机程序在下载期间已变化，请重新核对版本")
 	}
 	if err := replaceFile(exe, payload); err != nil {
 		return UpdateResult{}, err

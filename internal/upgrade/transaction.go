@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"realmctl/internal/store"
@@ -21,6 +22,7 @@ const (
 
 type transaction struct {
 	root, stage string
+	snapshot    *inspection
 	version     func(context.Context, string) (string, error)
 	healthy     func(context.Context, string) error
 	restart     func(context.Context, string) error
@@ -67,7 +69,19 @@ func (t transaction) prune() {
 	entries, _ := os.ReadDir(t.path("."))
 	for _, entry := range entries {
 		name := entry.Name()
-		if len(name) == len("image-")+64 && name[:6] == "image-" && hexHash.MatchString(name[6:]) && name[6:] != keep && name[6:] != busy && entry.Type().IsRegular() {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		var hash string
+		switch {
+		case strings.HasPrefix(name, "image-"):
+			hash = strings.TrimPrefix(name, "image-")
+		case t.snapshot != nil && strings.HasPrefix(name, "config-") && strings.HasSuffix(name, ".json"):
+			hash = strings.TrimSuffix(strings.TrimPrefix(name, "config-"), ".json")
+		case t.snapshot != nil && strings.HasPrefix(name, "unit-") && strings.HasSuffix(name, ".service"):
+			hash = strings.TrimSuffix(strings.TrimPrefix(name, "unit-"), ".service")
+		}
+		if ValidHash(hash) && hash != keep && hash != busy {
 			_ = os.Remove(t.path(name))
 		}
 	}
@@ -80,6 +94,15 @@ func (t transaction) save(r Request) error {
 	}
 	if !matches(old, r.From) {
 		return errors.New("旧程序校验失败")
+	}
+	// Retain the exact pre-switch state for manual recovery. Program rollback
+	// never restores an old traffic ledger, credential or forwarding rule.
+	if t.snapshot != nil {
+		if len(t.snapshot.config) == 0 || len(t.snapshot.unit) == 0 ||
+			store.WritePrivate(t.path("config-"+r.From.Hash+".json"), t.snapshot.config) != nil ||
+			store.WritePrivate(t.path("unit-"+r.From.Hash+".service"), t.snapshot.unit) != nil {
+			return errors.New("无法备份现有配置及服务单元")
+		}
 	}
 	data, _ := json.Marshal(Backup{Old: r.From, New: r.To})
 	return store.WritePrivate(t.path(pending), data)

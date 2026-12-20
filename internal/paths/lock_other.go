@@ -15,3 +15,5 @@ func Lock(dir string) (*os.File, error) {
 func LockWithin(dir string, wait time.Duration) (*os.File, error) {
 	return Lock(dir)
 }
+
+func LockProgram(string) (*os.File, error) { return nil, os.ErrInvalid }

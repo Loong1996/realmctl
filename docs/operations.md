@@ -12,7 +12,7 @@ sudo ./realmctl ssh check ops@b.example.org:2222
 sudo ./realmctl ssh install --manage --meter ops@b.example.org:2222
 ```
 
-以上最后一行供新机器安装或原 SSH 托管目录重新配对，需 Linux、systemd 和 root 或免交互 sudo 权限。预装工具齐全时可离线传包。还需 B 的 sshd 允许转发到 `127.0.0.1:8688`，可按需使用 [AllowTcpForwarding](https://man.openbsd.org/sshd_config#AllowTcpForwarding) 和 [PermitOpen](https://man.openbsd.org/sshd_config#PermitOpen) 限制目的地。检查命令验证安装前置条件，最终配对成功才证明完整转发路径可用。已有手动安装请使用[SSH 隧道配对](fleet.md)，不必重新安装。
+以上最后一行供新机器安装或原 SSH 托管目录重新配对，需 Linux、systemd 和 root 或免交互 sudo 权限。预装工具齐全时可离线传包。还需 B 的 sshd 允许转发到 `127.0.0.1:8688`，可按需使用 [AllowTcpForwarding](https://man.openbsd.org/sshd_config#AllowTcpForwarding) 和 [PermitOpen](https://man.openbsd.org/sshd_config#PermitOpen) 限制目的地。检查命令验证安装前置条件，最终配对成功才证明完整转发路径可用。已有手动安装可用[原地接管升级](adoption.md)，也可仅用[SSH 隧道配对](fleet.md#b-已有-realmctl)。
 
 只开放 SSH 可以执行管理操作。客户端要访问 B 的业务端口，还需要从对应来源到该端口的网络通路。若 B 只接受 A 的业务连接，可在云防火墙和 B 的来源白名单中只放行 A 的实际出口地址。管理隧道不会承载普通客户端的转发流量。使用非标准 SSH 端口时请避免将该端口再用作转发监听。
 
@@ -109,6 +109,8 @@ sudo ./realmctl mfa status owner
 - `state.json`、`integrations.json`、`ssh-profiles/`、`panel-account/`、`panel-mfa/` 和 PEM 文件含敏感材料。[凭据存储与恢复](console.md#凭据放在哪里)中列出了各项用途。按私钥保护整个数据目录及备份。运行高权限服务时，程序、配置与父目录仅应允许可信管理员写入。第三方 API 访问审计与有限的登录保护不能代替系统审计、主机更新和独立安全评估。
 
 ## 升级、备份与回退
+
+从 v0.6.0 开始，手动或一键安装的既有服务也可[通过面板接管](adoption.md)。接管后的程序和配置快照位于目标机原程序目录下的 `.upgrades/`，任务回执位于 `/var/lib/realmctl-ssh-updates/`。两者不计入转发日志和流量记录额度，请单独考虑它们的空间和权限。
 
 v0.5.0 引入可选的常驻面板、SSH 凭据和独立 API 热切换。先查看[本版本的升级和恢复步骤](console.md#升级和恢复)。
 

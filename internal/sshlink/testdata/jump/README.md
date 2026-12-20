@@ -2,13 +2,13 @@
 
 仅用于本地 ARM64 Docker。初次构建从 Debian 源安装 QEMU、Linux 内核、OpenSSH、systemd 等。运行时使用 Docker 内部网络，不发布宿主端口，不挂载任何用户数据、用户 SSH 目录、生产凭据或 Docker 套接字。管理端和跳板容器只读挂载测试套件自动建立的临时目录。密钥在容器内部临时生成，测试结束移除容器和专用内部网络。
 
-在仓库根目录准备可信的 v0.4.0 ARM64 程序和官方 Realm 2.9.6 ARM64 原始压缩包。管理端会再次核对固定摘要。Linux 来宾在 QEMU 软件模拟中启动，建议为 Docker 留出至少 4 GiB 内存、6 GiB 磁盘。
+在仓库根目录准备可信的 v0.3.0 至 v0.5.0 ARM64 程序和官方 Realm 2.9.6 ARM64 原始压缩包。管理端会再次核对固定摘要。Linux 来宾在 QEMU 软件模拟中启动，建议为 Docker 留出至少 4 GiB 内存、6 GiB 磁盘。
 
 ```sh
 lab=internal/sshlink/testdata/jump
 work=$(mktemp -d)
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
-  -ldflags '-s -w -X realmctl/internal/version.Version=v0.5.0' \
+  -ldflags '-s -w -X realmctl/internal/version.Version=v0.6.0' \
   -o "$work/realmctl" ./cmd/realmctl
 docker build -t realmctl-jump:lab "$lab"
 python3 "$lab/run.py" --image realmctl-jump:lab \
@@ -25,3 +25,17 @@ python3 "$lab/run.py" --image realmctl-jump:lab \
 `--password` 分别为跳板和目标生成随机密码，并独立核对两端的 SSH 公钥。测试还会在隔离来宾中执行仓库里的 `install.sh`。使用当前程序的固定版本和 SHA-256，重复启用面板、核心和独立 API，核对两个进程未重启，测试登录口令、固定账号、API 隔离、服务重启、开机自启与卸载。该模式需要候选程序的版本字符串符合 `vX.Y.Z`。
 
 不要单独在宿主机运行 `boot.sh`、`web_service.py` 或 `manage.py`。手工中断后只检查本次运行创建的 `rctl-ix-<随机值>` 网络及两个同前缀容器。
+
+## 接管旧安装
+
+使用 `--adopt` 和 `--previous` 在隔离来宾中按手动安装方式建立旧服务。实际 SSH 安装和批量升级必须拒绝覆盖。接管预检应发现原目录并保持程序、配置和服务进程不变。测试验证原地升级、已有规则、私有配置快照、自动配对、同版本重复接管、回滚和后续普通升级。
+
+```sh
+python3 "$lab/run.py" --image realmctl-jump:lab \
+  --candidate "$work/realmctl" --realm-archive "$REALM_ARM64_ARCHIVE" \
+  --previous "$PREVIOUS_ARM64_BINARY" --adopt --custom-data --fail-once
+```
+
+- `--custom-data` 使用带空格的安装目录和独立数据目录。
+- `--fail-once` 只在临时来宾中更改 systemd 测试单元，先验证过期预览被拒绝，再让新程序第一次启动失败，核对自动恢复旧程序且未配对，最后移除模拟故障并继续。
+- 可组合 `--password` 和 `--browser-image <本机镜像:标签>` 使用主机密钥已核对的两层 SSH 密码登录，在真实 Firefox 面板完成接管和回滚。浏览器镜像需要 node 非特权用户、Python 3、Playwright 及 Firefox。浏览器复用测试管理容器的隔离网络，仅只读挂载测试文件，密码通过标准输入提供。不要在生产机上执行测试脚本。

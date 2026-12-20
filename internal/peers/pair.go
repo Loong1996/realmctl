@@ -211,3 +211,17 @@ func (m *Manager) ConnectSSH(ctx context.Context, code, alias, ssh string) (Serv
 	}
 	return view(server), nil
 }
+
+// InvitationServer checks the public identity without redeeming the code.
+// The TLS handshake and claim still perform the actual authorization.
+func InvitationServer(code string) string {
+	if len(code) > 8192 || !strings.HasPrefix(code, invitePrefix) {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(code, invitePrefix))
+	var offer pairingOffer
+	if err != nil || json.Unmarshal(raw, &offer) != nil || len(offer.Certificate) == 0 || len(offer.Certificate) > 2048 {
+		return ""
+	}
+	return fingerprint(offer.Certificate)
+}

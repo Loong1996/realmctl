@@ -379,3 +379,28 @@ function editHost(data, base, reload, legacy = "") {
   render();
   (base ? host : alias).focus();
 }
+
+// Replace the loading placeholder even if a cleartext panel rejects the
+// request before the owner can see the SSH controls.
+export async function readInventory(w, retry) {
+  try {
+    return await request("/api/ssh", "GET", undefined, w.signal);
+  } catch (err) {
+    if (!w.signal.aborted) {
+      const needsTLS = err.status === 403 && !secure();
+      w.body.replaceChildren(
+        h(
+          "section",
+          { class: "group ssh-first" },
+          icon(needsTLS ? "lock" : "warning", 23),
+          h("div", {}, h("strong", {}, needsTLS ? "请先保护面板连接" : "未能读取 SSH 清单"),
+            hint(needsTLS
+              ? "请通过 HTTPS 打开管理面板，或从电脑建立到管理端的 SSH 本地转发，再用 127.0.0.1 访问。尚未连接目标机。"
+              : "请核对管理端的版本、服务和登录权限，然后重新读取。")),
+        ),
+      );
+      w.actions(button("重新读取", "reload", () => retry(), "primary"));
+    }
+    throw err;
+  }
+}

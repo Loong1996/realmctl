@@ -108,3 +108,9 @@ func (b *Build) Archive(r upgrade.Request) ([]byte, error) {
 	return packFiles(archiveFile{"runner", b.runner}, archiveFile{"candidate", b.candidate},
 		archiveFile{"request.json", raw}, archiveFile{"id", []byte(r.ID + "\n")})
 }
+
+// Inspector contains only the verified controller for the remote CPU. A
+// preview never stages an installation candidate or a service request.
+func (b *Build) Inspector() ([]byte, error) {
+	return packFiles(archiveFile{"probe", b.runner})
+}

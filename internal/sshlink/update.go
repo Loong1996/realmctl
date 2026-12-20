@@ -29,7 +29,7 @@ if test -e "$base" || test -L "$base"; then
 fi
 `
 
-const checkBuild = managed + `
+const checkBuild = siteRoute + managed + `
 test -f data/peer-identity.pem && test ! -L data/peer-identity.pem || exit 49
 echo "$arch"
 ./realmctl version
@@ -49,7 +49,9 @@ test "${#id}" = 36 || exit 49
 
 // The generated tar contains fixed names only. Consume the archive before
 // invoking systemd. The SSH connection is never the parent of the restart.
-const launchBuild = managed + `
+const launchBuild = managed + uploadAndRun
+const launchSite = sitePrerequisites + uploadAndRun
+const uploadAndRun = `
 umask 077
 mkdir -p "$base"
 exec 9>"$base/upload.lock"
@@ -86,9 +88,14 @@ done
 cat "$base/$id.json"
 `
 
-const readBuild = managed + `
+const readBuild = siteRoot + `
 read -r id
 ` + validateID + `
+if test -f "$base/$id.json" || test -d "$base/$id"; then
+ test ! -L "$base" && test "$(stat -c '%u:%a' "$base")" = '0:700' || exit 56
+else
+` + managed + `
+fi
 if test -f "$base/$id.json" && test ! -L "$base/$id.json"; then
  cat "$base/$id.json"
 elif systemctl is-active --quiet "realmctl-upgrade-$id.service"; then echo running
@@ -97,6 +104,9 @@ fi
 `
 
 type buildInfo struct {
+	Site         *upgrade.Site
+	Rules        int
+	ConfigBytes  uint64
 	Arch, Server string
 	Active       upgrade.Image
 	Backup       upgrade.Backup
@@ -144,6 +154,7 @@ func parseBuild(raw []byte) (buildInfo, error) {
 }
 
 type UpdatePlan struct {
+	Rules     int
 	inventory string
 	Request   upgrade.Request
 	Build     *install.Build
@@ -159,11 +170,27 @@ func PlanUpdate(ctx context.Context, dir, target, action, expected string, packa
 		return nil, err
 	}
 	ctx = PinInventory(ctx, v.Revision)
-	raw, err := run(ctx, dir, target, privileged(checkBuild), nil)
-	if err != nil {
-		return nil, err
+	claim := action == upgrade.Adopt
+	var info buildInfo
+	if claim {
+		if packages.Version != "current" {
+			return nil, errors.New("首次接管请使用与管理端相同的版本")
+		}
+		action = upgrade.Upgrade
 	}
-	info, err := parseBuild(raw)
+	if !claim {
+		var raw []byte
+		raw, err = run(ctx, dir, target, privileged(checkBuild), nil)
+		if err == nil {
+			info, err = parseBuild(raw)
+		}
+	}
+	if claim || errors.Is(err, errAdopted) {
+		info, err = inspectSite(ctx, dir, target, action == upgrade.Rollback, packages)
+		if err == nil && !claim && !info.Site.Registered {
+			return nil, ErrExisting
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +200,7 @@ func PlanUpdate(ctx context.Context, dir, target, action, expected string, packa
 	if expected != "" && expected != info.Server {
 		return nil, errors.New("SSH 目标与已配对的服务器身份不一致")
 	}
-	req := upgrade.Request{ID: model.NewToken(), Action: action, Server: info.Server, From: info.Active}
+	req := upgrade.Request{Site: info.Site, Claim: claim, ID: model.NewToken(), Action: action, Server: info.Server, From: info.Active}
 	if action == upgrade.Rollback && !info.Backup.Matches(info.Active) {
 		return nil, errors.New("没有匹配当前版本的可用回滚快照")
 	}
@@ -191,10 +218,10 @@ func PlanUpdate(ctx context.Context, dir, target, action, expected string, packa
 	if err = req.Check(); err != nil {
 		return nil, err
 	}
-	if req.From.Hash != req.To.Hash && info.Free < uint64(b.Bytes())+storage.ReserveBytes+(1<<20) {
+	if req.From.Hash != req.To.Hash && info.Free < uint64(b.Bytes())+info.ConfigBytes+storage.ReserveBytes+(1<<20) {
 		return nil, errors.New("无法在传送程序后保留至少 64 MiB 可用空间")
 	}
-	return &UpdatePlan{inventory: v.Revision, Request: req, Build: b, Arch: info.Arch}, nil
+	return &UpdatePlan{Rules: info.Rules, inventory: v.Revision, Request: req, Build: b, Arch: info.Arch}, nil
 }
 
 func decodeResult(raw []byte, id string) (upgrade.Result, error) {
@@ -242,7 +269,7 @@ func (p *UpdatePlan) Execute(ctx context.Context, dir, host string, stage func(s
 			return failed("failed", ErrChanged)
 		}
 	}
-	if r.From.Hash == r.To.Hash {
+	if r.From.Hash == r.To.Hash && !r.Claim {
 		return upgrade.Result{ID: r.ID, State: "unchanged"}
 	}
 	archive, err := p.Build.Archive(r)
@@ -250,7 +277,15 @@ func (p *UpdatePlan) Execute(ctx context.Context, dir, host string, stage func(s
 		return failed("failed", err)
 	}
 	stage(fmt.Sprintf("传送并校验 %s · 重启及自检", r.To.Version))
-	raw, err := run(ctx, dir, host, privileged(launchBuild), bytes.NewReader(archive))
+	script := launchBuild
+	if r.Site != nil {
+		script = launchSite
+		stage("核对原服务、备份配置并原地切换")
+		if r.From.Hash == r.To.Hash {
+			stage("核对原服务并登记接管，不重启")
+		}
+	}
+	raw, err := run(ctx, dir, host, privileged(script), bytes.NewReader(archive))
 	if err == nil {
 		var result upgrade.Result
 		if result, err = decodeResult(raw, r.ID); err == nil {

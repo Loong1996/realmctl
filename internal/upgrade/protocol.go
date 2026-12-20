@@ -55,11 +55,17 @@ type Request struct {
 	Server string `json:"server"`
 	From   Image  `json:"from"`
 	To     Image  `json:"to"`
+	Site   *Site  `json:"site,omitempty"`
+	Claim  bool   `json:"claim,omitempty"`
+	Pair   string `json:"pair,omitempty"`
 }
 
 func (r Request) Check() error {
 	if !ValidID(r.ID) || !hexHash.MatchString(r.Server) || !r.From.Valid() || !r.To.Valid() || (r.Action != Upgrade && r.Action != Rollback) {
 		return errors.New("升级清单格式无效")
+	}
+	if err := r.checkSite(); err != nil {
+		return err
 	}
 	if r.Action == Upgrade && older(r.To.Version, r.From.Version) {
 		return errors.New("目标版本低于在用版本，如需还原请使用回滚")

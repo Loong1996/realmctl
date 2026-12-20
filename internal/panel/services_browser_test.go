@@ -90,3 +90,17 @@ func TestConsoleBrowser(t *testing.T) {
 		t.Fatalf("%s: %v\n%s", engine, err, out)
 	}
 }
+
+func TestAdoptionBrowser(t *testing.T) {
+	agent := os.Getenv("REALMCTL_TEST_BROWSER")
+	if agent == "" {
+		t.Skip("set REALMCTL_TEST_BROWSER to verify existing-installation adoption")
+	}
+	address := fleetPanel(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "testdata/adoption.py", address, agent)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", agent, err, out)
+	}
+}

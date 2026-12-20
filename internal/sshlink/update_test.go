@@ -12,7 +12,7 @@ import (
 )
 
 func TestManagedScriptsParseAndBindReceipt(t *testing.T) {
-	for _, script := range []string{checkBuild, launchBuild, readBuild} {
+	for _, script := range []string{checkBuild, launchBuild, readBuild, launchSite, siteArch, reviewSite + "review", reviewSite + "rollback", issueSiteInvite} {
 		if err := exec.Command("/bin/sh", "-nc", script).Run(); err != nil {
 			t.Fatal(err)
 		}

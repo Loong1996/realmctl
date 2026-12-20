@@ -1,4 +1,5 @@
-import { sshList } from "./ssh-hosts.js";
+import { openUpdates } from "./updates.js";
+import { readInventory, sshList } from "./ssh-hosts.js";
 import { jumpSettings } from "./ssh-jumps.js";
 import { request } from "./api.js";
 import { h, button, iconButton, copyText, confirmAction, empty, toast } from "./ui.js";
@@ -97,6 +98,11 @@ export function openDeploy(ctx, onDone) {
   const meter = check("同时开启端口流量计量", "metering");
   const deps = check("从目标机系统软件源安装缺少的依赖", "deps");
   let poll, selected, permissions, runInstall, inspect, revision;
+  function adopt(hosts) {
+    const pair = permissions?.value || "read";
+    dlg.close();
+    openUpdates(ctx, { hosts, pair, onDone });
+  }
   const update = job => {
     if (!dlg.open) return;
     const pending = !job.done;
@@ -105,6 +111,16 @@ export function openDeploy(ctx, onDone) {
       h("ul", { class: "group" }, job.items.map(row => h("li", { class: "job-row" },
         h("strong", {}, row.host), h("span", { class: row.error ? "error" : "hint" }, row.error || row.stage),
         row.server && button("打开", "next", () => { dlg.close(); ctx.select(row.server); }, "link")))));
+    const existing = job.items.filter(row => row.needs_adoption);
+    const entry = body.querySelector(".ssh-existing");
+    if (entry) {
+      entry.hidden = false;
+      entry.querySelector("button").disabled = pending;
+    }
+    if (!pending && existing.length) {
+      body.querySelector(".ssh-existing")?.setAttribute("hidden","");
+      report.append(button("接管已有安装", "link", () => adopt(existing.map(row => row.host)), "primary"));
+    }
     selected.disabled = group.disabled = meter.firstChild.disabled = deps.firstChild.disabled = permissions.disabled = inspect.disabled = runInstall.disabled = pending;
     if (pending) {
       clearTimeout(poll);
@@ -131,7 +147,7 @@ export function openDeploy(ctx, onDone) {
     return run(async () => {
       w.loading();
       clearTimeout(poll);
-      const inventory = await request("/api/ssh", "GET", undefined, signal);
+      const inventory = await readInventory(w, load);
       const { hosts, job } = inventory;
       revision = inventory.revision;
       const controls = sshList(w, inventory, load, picked);
@@ -142,6 +158,11 @@ export function openDeploy(ctx, onDone) {
       actions(...(hosts.length ? [inspect, runInstall] : [button("刷新清单", "reload", () => load(), "secondary")]));
       report.replaceChildren();
       const parts = [controls.top];
+      if (hosts.length && inventory.supports_adoption) {
+        const take = button("接管已有安装", "link", () => adopt(checked(selected)), "link");
+        take.disabled = !!job && !job.done;
+        parts.push(h("div", { class:"ssh-existing" }, hint("目标机已装过 realmctl？"), take));
+      }
       if (hosts.length) parts.push(jumpSettings(inventory, () => load()),
         h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, deps,
         hint("目标机需要 Linux、systemd 和 root 或免交互 sudo。补齐依赖还需要可用的软件源。"),

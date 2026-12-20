@@ -18,6 +18,7 @@ import (
 
 type SSHJob struct {
 	inventory string
+	Pair      string       `json:"pair,omitempty"`
 	Action    string       `json:"action,omitempty"`
 	Preview   bool         `json:"preview,omitempty"`
 	Parallel  int          `json:"parallel,omitempty"`
@@ -33,16 +34,26 @@ type SSHJob struct {
 }
 
 type SSHJobItem struct {
-	Task    string `json:"task,omitempty"`
-	Arch    string `json:"arch,omitempty"`
-	From    string `json:"from,omitempty"`
-	To      string `json:"to,omitempty"`
-	Digest  string `json:"digest,omitempty"`
-	Outcome string `json:"outcome,omitempty"`
-	Host    string `json:"host"`
-	Stage   string `json:"stage"`
-	Error   string `json:"error,omitempty"`
-	Server  string `json:"server,omitempty"`
+	linkRevision  string // stays in the in-memory approval only
+	NeedsAdoption bool   `json:"needs_adoption,omitempty"`
+	Directory     string `json:"directory,omitempty"`
+	DataDir       string `json:"data_dir,omitempty"`
+	Listen        string `json:"listen,omitempty"`
+	Rules         int    `json:"rules,omitempty"`
+	Linked        bool   `json:"linked,omitempty"`
+	Pair          string `json:"pair,omitempty"`
+	Same          bool   `json:"same_build,omitempty"`
+	Adopted       bool   `json:"adopted,omitempty"`
+	Task          string `json:"task,omitempty"`
+	Arch          string `json:"arch,omitempty"`
+	From          string `json:"from,omitempty"`
+	To            string `json:"to,omitempty"`
+	Digest        string `json:"digest,omitempty"`
+	Outcome       string `json:"outcome,omitempty"`
+	Host          string `json:"host"`
+	Stage         string `json:"stage"`
+	Error         string `json:"error,omitempty"`
+	Server        string `json:"server,omitempty"`
 }
 
 type deploymentQueue struct {
@@ -72,7 +83,7 @@ func (s *Server) sshInventory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("ETag", `"`+routes.Revision+`"`)
-	writeJSON(w, 200, map[string]any{"hosts": routes.Hosts, "profiles": routes.Profiles, "jumps": routes.Jumps, "revision": routes.Revision, "job": s.deployments.snapshot(), "supports_updates": true})
+	writeJSON(w, 200, map[string]any{"hosts": routes.Hosts, "profiles": routes.Profiles, "jumps": routes.Jumps, "revision": routes.Revision, "job": s.deployments.snapshot(), "supports_updates": true, "supports_adoption": true})
 }
 
 func (s *Server) installStatus(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +206,7 @@ func (s *Server) runInstall(job *SSHJob, manage, metering, deps bool, group stri
 			}
 			if err != nil {
 				q.Lock()
+				item.NeedsAdoption = errors.Is(err, sshlink.ErrExisting)
 				item.Error = err.Error()
 				item.Stage = "失败"
 				q.Unlock()

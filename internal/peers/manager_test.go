@@ -158,3 +158,21 @@ func TestPeerListenerConflictPreservesWorkingListener(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSSHEnrollmentDoesNotMoveExistingListener(t *testing.T) {
+	// Refuse even a running non-default loopback listener; a stale review
+	// must not close anyone's live management channel.
+	m := testManager(t, true)
+	before := m.Directory()
+	if err := m.EnsureSSHListener(); err == nil {
+		t.Fatal("changed management port")
+	}
+	after := m.Directory()
+	if !after.Running || before.Listen != after.Listen {
+		t.Fatal("lost existing listener")
+	}
+	inv, err := m.Invite("", Read)
+	if err != nil || InvitationServer(inv.Code) != fingerprint(m.identity.Certificate[0]) || InvitationServer("invalid") != "" {
+		t.Fatal("invalid public identity", err)
+	}
+}

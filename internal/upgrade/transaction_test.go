@@ -155,6 +155,10 @@ func TestInterruptedUpdateCanOnlyRecoverBoundBackup(t *testing.T) {
 	}
 }
 
+func (o overview) check(version string, rules []model.Rule) error {
+	return o.checkAt(version, managedRoot+"/data", rules, false)
+}
+
 func TestServiceHealthChecksListenersAndQuota(t *testing.T) {
 	ports := 1
 	o := overview{Version: "v1", Sync: "now", DataDir: managedRoot + "/data", Ports: &ports, Running: true}

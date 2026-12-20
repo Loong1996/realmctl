@@ -324,6 +324,7 @@ func TestServiceOptInIsPreviewOnly(t *testing.T) {
 	if strings.Contains(run(true), "将启用") {
 		t.Fatal("enabled service by default")
 	}
+	run(true, "REALMCTL_VERSION=v0.6.0", "REALMCTL_INSTALL_PANEL=1")
 	run(false, "REALMCTL_INSTALL_PANEL=yes")
 	run(false, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_PANEL_LISTEN=0.0.0.0:8686")
 	run(false, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_PANEL_HTTPS=0", "REALMCTL_PANEL_TLS_NAME=panel.example.org")

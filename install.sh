@@ -267,7 +267,7 @@ if [ "$service" = 1 ]; then
   if [ "$external" = 1 ]; then say "将启用独立第三方 API（$api_listen）。"; fi
 fi
 case "$version" in
-  v0.4.*|v0.5.*)
+  v0.4.*|v0.5.*|v0.6.*)
     if [ -d "$data_dir" ]; then
       say "核对数据目录 $data_dir"
       if [ -f "$dest/realmctl" ] && [ "$same" = 0 ]; then
@@ -372,18 +372,23 @@ else
   say '开机自启可使用 sudo ./realmctl service install。已有服务请在合适时间重启以加载新版。'
 fi
 case "$installed" in
-  v0.3.*|v0.4.*|v0.5.*)
+  v0.3.*|v0.4.*|v0.5.*|v0.6.*)
     say '新版服务启动后，使用 sudo ./realmctl reload 查看更新方式，使用 sudo ./realmctl storage 查看存储占用。'
     say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。' ;;
 esac
 case "$installed" in
-  v0.4.*|v0.5.*)
+  v0.4.*|v0.5.*|v0.6.*)
     say '打开「全局总览 → 线路与审批」登记业务地址、端口池和下一跳。第三方授权在「应用接入」中设置。'
     say '无公网 IX 可用 sudo ./realmctl ssh jump 目标机 前置机 设置跳板。两台主机都需先加入本机 SSH 清单。' ;;
 esac
 case "$installed" in
-  v0.5.*)
+  v0.5.*|v0.6.*)
     say '常驻面板可用 sudo ./realmctl panel install 安装，使用 sudo ./realmctl panel account set admin 设置账号。'
     say '可从面板「服务与登录」查看状态、配置证书和第三方 API。' ;;
+esac
+case "$installed" in
+  v0.6.*)
+    say '管理已有服务可用「全局总览 → 批量升级 → 接管」。选择目标后先检查并预览，确认后原地更新。'
+    say '命令行使用 sudo ./realmctl ssh adopt 主机别名 查看接管预览，未指定 --confirm 时不会执行。' ;;
 esac
 if [ "$panel" = 0 ]; then say '本机面板使用 sudo ./realmctl panel --listen 127.0.0.1:8686，远程访问建议通过 SSH 隧道。'; fi

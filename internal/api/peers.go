@@ -41,13 +41,24 @@ func (s *Server) directory(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) peerListen(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Listen *string `json:"listen"`
+		Listen    *string `json:"listen"`
+		EnsureSSH bool    `json:"ensure_ssh"`
 	}
 	if err := decode(r, &body); err != nil || body.Listen == nil {
 		writeErr(w, http.StatusBadRequest, "请指定监听地址，关闭时传空字符串")
 		return
 	}
-	if err := s.Peers.Listen(strings.TrimSpace(*body.Listen)); err != nil {
+	var err error
+	if body.EnsureSSH {
+		if operator(r).ID != "owner" || *body.Listen != "127.0.0.1:8688" {
+			writeErr(w, 403, "仅本机所有者可为 SSH 初始化回环管理")
+			return
+		}
+		err = s.Peers.EnsureSSHListener()
+	} else {
+		err = s.Peers.Listen(strings.TrimSpace(*body.Listen))
+	}
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

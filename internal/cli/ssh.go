@@ -13,6 +13,7 @@ import (
 
 	"realmctl/internal/api"
 	"realmctl/internal/sshlink"
+	"realmctl/internal/upgrade"
 )
 
 func (a *app) ssh(args []string) error {
@@ -23,16 +24,21 @@ func (a *app) ssh(args []string) error {
 	case "allow", "remove", "list", "fingerprint", "test":
 		return a.sshProfiles(args[0], args[1:])
 	}
-	var dryRun, refresh bool
+	var dryRun, refresh, confirm bool
+	var pair string
 	version, parallel := "current", 1
 	fs := flag.NewFlagSet("ssh", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var deps, metering, manage bool
 	var group string
 	switch args[0] {
-	case "upgrade", "rollback":
+	case "upgrade", "rollback", "adopt":
 		fs.BoolVar(&dryRun, "dry-run", false, "仅预览，不切换程序")
 		fs.IntVar(&parallel, "parallel", 1, "首台验证通过后每批主机数")
+		if args[0] == "adopt" {
+			fs.StringVar(&pair, "pair", "keep", "keep 保留授权，read 只读，manage 可管理")
+			fs.BoolVar(&confirm, "confirm", false, "确认接管并升级")
+		}
 		if args[0] == "upgrade" {
 			fs.StringVar(&version, "version", "current", "current、latest 或正式版本号")
 		}
@@ -45,7 +51,7 @@ func (a *app) ssh(args []string) error {
 		fs.BoolVar(&manage, "manage", false, "安装后管理规则")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
-		return errors.New("用法：realmctl ssh list|allow|remove|jump|direct|check|install|upgrade|rollback|status [选项] [主机…]")
+		return errors.New("用法：realmctl ssh list|allow|remove|jump|direct|check|install|adopt|upgrade|rollback|status [选项] [主机…]")
 	}
 	if deps && args[0] != "install" {
 		return errors.New("--deps 仅可用于 ssh install")
@@ -132,18 +138,25 @@ func (a *app) ssh(args []string) error {
 			return err
 		}
 		return a.waitSSH(job, false)
-	case "upgrade", "rollback":
+	case "upgrade", "rollback", "adopt":
 		if len(hosts) == 0 {
 			return errors.New("请指定 SSH 清单中的主机。用 - 从标准输入批量读取")
 		}
 		var job api.SSHJob
 		payload := map[string]any{"action": args[0], "hosts": hosts, "version": version, "parallel": parallel}
+		if args[0] == "adopt" {
+			if confirm && dryRun {
+				return errors.New("--confirm 和 --dry-run 请只选一个")
+			}
+			dryRun = !confirm
+			payload["pair"] = pair
+		}
 		if err := a.call(http.MethodPost, "/api/ssh/updates", payload, &job); err != nil {
 			return err
 		}
 		return a.waitSSH(job, !dryRun)
 	default:
-		return errors.New("用法：realmctl ssh list|allow|remove|jump|direct|check|install|upgrade|rollback|status [选项] [主机…]")
+		return errors.New("用法：realmctl ssh list|allow|remove|jump|direct|check|install|adopt|upgrade|rollback|status [选项] [主机…]")
 	}
 }
 
@@ -157,6 +170,15 @@ func (a *app) showSSH(job api.SSHJob) error {
 			target = row.From + " → " + row.To + " " + row.Digest
 		}
 		fmt.Printf("%s  %s  %s  %s\n", row.Host, target, row.Stage, row.Error)
+		if row.Directory != "" {
+			fmt.Printf("  原目录 %s  数据目录 %s  规则 %d 条\n", row.Directory, row.DataDir, row.Rules)
+			if row.Pair != "" {
+				fmt.Println("  SSH 配对权限", row.Pair)
+			}
+		}
+	}
+	if job.Preview && job.Action == upgrade.Adopt && job.CanApply {
+		fmt.Println("仅预览。请核对以上路径与权限。确认后加入 --confirm 执行，程序切换会重启服务。")
 	}
 	if job.Warning != "" {
 		fmt.Fprintln(os.Stderr, job.Warning)
@@ -173,7 +195,12 @@ func (a *app) waitSSH(job api.SSHJob, apply bool) error {
 					_ = a.showSSH(job)
 				}
 				var next api.SSHJob
-				if err := a.call(http.MethodPost, "/api/ssh/updates/"+job.ID, map[string]bool{"confirm": true}, &next); err != nil {
+				body := map[string]any{"confirm": true}
+				if job.Action == upgrade.Adopt {
+					body["adopt"] = true
+					body["pair"] = job.Pair
+				}
+				if err := a.call(http.MethodPost, "/api/ssh/updates/"+job.ID, body, &next); err != nil {
 					return err
 				}
 				job, apply = next, false
@@ -207,4 +234,27 @@ func (a *app) waitSSH(job api.SSHJob, apply bool) error {
 		}
 		job = next
 	}
+}
+
+// Called inside the SSH channel only after the independent worker confirms
+// the new service is stable. The local control credential stays on target.
+func adoptedInvite(id string) error {
+	dir, role, listen, err := upgrade.PairSource(id)
+	if err != nil {
+		return err
+	}
+	target := app{dataDir: dir}
+	if listen == "" {
+		listen = "127.0.0.1:8688"
+		if err = target.call("PUT", "/api/peers/listen", map[string]any{"listen": listen, "ensure_ssh": true}, nil); err != nil {
+			return err
+		}
+	}
+	var invitation struct {
+		Code string `json:"code"`
+	}
+	if err = target.call("POST", "/api/peers/invites", map[string]string{"role": role, "address": listen}, &invitation); err != nil {
+		return err
+	}
+	return printJSON(invitation)
 }

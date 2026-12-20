@@ -8,13 +8,13 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.5.0 发布说明](docs/releases/v0.5.0.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.6.0 发布说明](docs/releases/v0.6.0.md)
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript / PHP 客户端](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
 **[多跳线路、审批与健康检查](docs/paths.md)** · [NodeInject 4.0 对接](docs/xboard-integration.md) · [升级与恢复](docs/releases/v0.4.0-upgrade.md) · [隔离验证结果和限制](docs/verification-paths.md)
 
-**[多机管理与 SSH 批量安装](docs/fleet.md)** · [批量升级与回滚](docs/fleet.md#批量升级与回滚) · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
+**[接管旧版并原地升级](docs/adoption.md)** · **[多机管理与 SSH 批量安装](docs/fleet.md)** · [批量升级与回滚](docs/fleet.md#批量升级与回滚) · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
 
 **[系统自检与流量配额](docs/traffic.md)** · [深色统计页](docs/images/traffic-dark.webp) · [手机配额设置](docs/images/traffic-quota-mobile.webp)
 
@@ -49,6 +49,12 @@ python3 sdk/python/example.py --key-file ./dashboard.key --server local
 
 ## 批量接入服务器
 
+**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.6.0。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
+
+![接管目标机前核对原程序和数据目录，示例数据](docs/images/adopt-review.webp)
+
+首次接管使用与 A 相同的版本。确认后在 B 备份原程序、配置和服务单元，沿用原路径。程序切换会重启目标服务，自检失败会尝试恢复旧程序。B 已有配对会保留，后续可直接升级或回滚。仅支持可核实身份、运行于 Linux systemd 的 `realmctl.service`。详见[接管条件、预览和回滚](docs/adoption.md)。
+
 如果 A 已运行本版 `serve`，而 B 和 C 只开放 SSH 和业务端口，可在 A 一次完成安装和配对。目标机需 Linux、systemd、root 或免交互 sudo 权限，并允许 SSH 转发到其回环管理端口。下列地址均为示例。
 
 **直接用 SSH 账号密码**。在「全局视图 → SSH 安装 → 添加主机」填写主机别名、地址、端口和账号，通过目标机控制台核对指纹，输入密码后点「保存并测试」。勾选机器、检查环境，再点「安装并配对」。使用命令行也可以完成这四步。
@@ -70,11 +76,11 @@ sudo ./realmctl ssh check edge-b ops@edge-c.example.org:2222
 sudo ./realmctl ssh install --manage --group 内网 edge-b ops@edge-c.example.org:2222
 ```
 
-也可仅执行第一行，再进入「全局视图 → SSH 安装」勾选目标。新安装使用 `/opt/realmctl`，被控端只在回环接口监听管理端口。此前手动安装的服务会保留原样。支持批量读取 `hosts.txt` 和管理端预备离线安装包，详见[安装指南](docs/fleet.md#通过-ssh-批量安装)。
+也可仅执行第一行，再进入「全局视图 → SSH 安装」勾选目标。新安装使用 `/opt/realmctl`，被控端只在回环接口监听管理端口。发现已有服务时会停止新安装，可继续[接管已有安装](docs/adoption.md)。支持批量读取 `hosts.txt` 和管理端预备离线安装包，详见[安装指南](docs/fleet.md#通过-ssh-批量安装)。
 
 如果需要在被控端开启端口计量，可在 `ssh install` 后加 `--meter`。再加 `--deps` 可从目标机的软件源安装缺少的系统工具。已备齐依赖的离线部署可省略 `--deps`。
 
-从 v0.3.0 起，在「全局总览 → 批量升级」预览版本和顺序。也可在 A 执行 `sudo ./realmctl ssh upgrade --dry-run edge-b ops@edge-c.example.org:2222`，确认后去掉 `--dry-run`。首台通过自检后才继续。仅更新 SSH 托管的 realmctl 程序，失败时尝试恢复该机原版本。[适用条件、手动回滚和中断恢复](docs/fleet.md#批量升级与回滚)。
+从 v0.3.0 起，在「全局总览 → 批量升级」预览版本和顺序。也可在 A 执行 `sudo ./realmctl ssh upgrade --dry-run edge-b ops@edge-c.example.org:2222`，确认后去掉 `--dry-run`。首台通过自检后才继续。仅更新由 SSH 安装或已接管的 realmctl 程序，失败时尝试恢复该机原版本。[适用条件、手动回滚和中断恢复](docs/fleet.md#批量升级与回滚)。
 
 ## 流量与配额
 
@@ -125,15 +131,15 @@ cd /opt/realmctl
 sudo ./realmctl panel account set admin
 ```
 
-**升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.5.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
+**升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.6.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.5.0/install.sh -o install-v0.5.0.sh
-less install-v0.5.0.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.6.0/install.sh -o install-v0.6.0.sh
+less install-v0.6.0.sh
 install_dir="$HOME/realmctl"
 data_dir="$install_dir/data"
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.5.0 REALMCTL_CHECK_ONLY=1 sh install-v0.5.0.sh
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.5.0 sh install-v0.5.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.0 REALMCTL_CHECK_ONLY=1 sh install-v0.6.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.0 sh install-v0.6.0.sh
 ```
 
 脚本核对本机程序的 SHA-256。如果提示流量主文件超过 112 MiB 或近期增量超过 16 MiB，请先阅读[升级与恢复](docs/releases/v0.4.0-upgrade.md)，核对计量历史。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
@@ -141,7 +147,7 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.5.0 s
 | 选项 | 含义 |
 |---|---|
 | `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
-| `REALMCTL_VERSION=v0.5.0` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_VERSION=v0.6.0` | 选择指定版本。省略时使用最新正式版 |
 | `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
 | `REALMCTL_DATA=/var/lib/realmctl` | 指定数据目录，默认使用安装目录下的 `data/`。显式安装服务时将此路径传给服务，不迁移数据 |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
@@ -328,6 +334,7 @@ realmctl ssh test edge-b
 realmctl ssh allow - < hosts.txt
 realmctl ssh check - < hosts.txt
 realmctl ssh install --manage --meter [--deps] --group 内网 - < hosts.txt
+realmctl ssh adopt [--pair keep|read|manage] [--dry-run | --confirm] [--parallel 1] - < hosts.txt
 realmctl ssh upgrade [--dry-run] [--parallel 1] [--version current|latest|vX.Y.Z] - < hosts.txt
 realmctl ssh rollback [--dry-run] - < hosts.txt
 realmctl ssh status [--refresh]

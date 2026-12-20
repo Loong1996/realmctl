@@ -96,3 +96,37 @@
   .ssh-editor .sheet-actions .btn, .deploy-sheet .sheet-actions .btn { padding-inline: 8px; font-size: 13px; }
   .deploy-sheet .sheet-actions .btn .icon { display: none; }
 }
+
+/* Reuse the upgrade sheet so a failed preflight keeps the selected hosts. */
+.ssh-existing {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 3px 10px; margin: -6px 0; padding-inline: 3px;
+}
+.ssh-existing .hint { margin: 0; }
+.ssh-existing .btn.link, .update-item .open-adopted { min-height: 36px; padding-inline: 2px; }
+.deploy-sheet .report > .primary { margin-top: 12px; }
+.adopt-form { padding: 14px 16px; }
+.adopt-form .field { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; }
+.adopt-form .hint { margin: 10px 0 0; }
+.update-item .open-adopted { grid-column: 2/-1; justify-self: start; }
+.installation-details {
+  grid-column: 2/-1; min-width: 0; display: grid; gap: 8px;
+  margin: 8px 0 0; padding: 12px 0 1px; border-top: 1px solid var(--line);
+}
+.installation-details > div { display: flex; align-items: baseline; gap: 14px; justify-content: space-between; }
+.installation-details dt { color: var(--muted); font-size: 13px; flex-shrink: 0; }
+.installation-details dd { color: var(--ink); margin: 0; text-align: end; overflow-wrap: anywhere; line-height: 1.5; }
+.installation-details bdi { font: 13px/1.5 var(--mono); }
+@media (max-width: 570px) {
+  .installation-details { grid-column: 1/-1; }
+  .installation-details dd { font-size: 13px; }
+  .updates-sheet .sheet-actions .btn { min-width: 0; padding-inline: 10px; font-size: 14px; }
+  .updates-sheet .sheet-actions .btn .icon { display: none; }
+  .updates-sheet .segment button { font-size: 14px; padding-inline: 5px; }
+  .adopt-form { padding: 12px; }
+  .adopt-form .field { grid-template-columns: minmax(0,1fr); gap: 7px; }
+}
+@media (max-width: 369px) {
+  .updates-sheet .sheet-actions .btn { padding-inline: 7px; font-size: 13px; }
+  .updates-sheet .segment button .icon { display: none; }
+}

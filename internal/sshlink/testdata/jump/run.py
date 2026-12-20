@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from shlex import quote
 
 if not __debug__:
     raise SystemExit("Assertions must be enabled")
@@ -21,8 +22,31 @@ parser.add_argument(
     help="use isolated password accounts and test systemd management",
 )
 parser.add_argument("--realm-archive", type=Path, required=True)
+parser.add_argument(
+    "--adopt",
+    action="store_true",
+    help="start from a manually installed previous binary",
+)
+parser.add_argument(
+    "--fail-once",
+    action="store_true",
+    help="force automatic rollback in the disposable guest",
+)
+parser.add_argument(
+    "--custom-data",
+    action="store_true",
+    help="exercise independent custom program and data paths",
+)
+parser.add_argument(
+    "--browser-image",
+    help="optional local image with Playwright Firefox and node user to exercise actual panel",
+)
 args = parser.parse_args()
-if args.previous and args.password:
+if args.adopt and not args.previous:
+    parser.error("--adopt requires --previous")
+if not args.adopt and (args.fail_once or args.custom_data or args.browser_image):
+    parser.error("Use --adopt with these options.")
+if args.previous and args.password and not args.adopt:
     parser.error("Test legacy upgrades and password login separately.")
 if args.realm_archive.name != "realm-aarch64-unknown-linux-musl.tar.gz":
     raise SystemExit("expected official Realm arm64 archive")
@@ -391,7 +415,269 @@ sh /root/installer.sh"""
     )
 
 
+def echo_service():
+    ssh("""systemd-run --quiet --unit=echo-lab python3 -c 'import socketserver
+class Echo(socketserver.BaseRequestHandler):
+ def handle(self): self.request.sendall(self.request.recv(1024))
+socketserver.TCPServer(("127.0.0.1",19145),Echo).serve_forever()'""")
+
+
+def real_panel(program_dir, data_dir, mode="adopt"):
+    # Avoid the command line, environment and Docker logs for all passwords.
+    key = secrets.token_urlsafe(26)
+    command(
+        "/tmp/realmctl",
+        "--data",
+        "/tmp/ctl",
+        "panel",
+        "account",
+        "set",
+        "fixture",
+        "--password-stdin",
+        stdin=key + "\n",
+    )
+    if mode == "adopt":
+        docker(
+            "exec",
+            "-d",
+            hub,
+            "/tmp/realmctl",
+            "--data",
+            "/tmp/ctl",
+            "panel",
+            "--listen",
+            "127.0.0.1:9911",
+            "--https",
+        )
+    wait_for(
+        lambda: (
+            command(
+                "curl", "-ksf", "https://127.0.0.1:9911/api/health", ok=False
+            ).returncode
+            == 0
+        ),
+        "owner panel",
+    )
+    r = docker(
+        "run",
+        "--pull=never",
+        "--rm",
+        "-i",
+        "--user",
+        "node",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:exec,size=600m",
+        "--shm-size=512m",
+        "-e",
+        "HOME=/tmp",
+        "-e",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "--network",
+        "container:" + hub,
+        "-v",
+        str(root / "adopt_panel.py") + ":/panel.py:ro",
+        args.browser_image,
+        "python3",
+        "/panel.py",
+        program_dir,
+        data_dir,
+        mode,
+        stdin=key + "\n",
+        timeout=515,
+    )
+    assert "PASS actual web panel" in r.stdout
+    msg(
+        "Firefox: real failed preflight to preview, permission, adoption and open server"
+        if mode == "adopt"
+        else "Firefox: explicit rollback of adopted service"
+    )
+
+
+def adoption():
+    if not args.password:
+        configure(True)
+    manager("new")
+    if args.password:
+        password_jump()
+    else:
+        cli("allow", "node@front:2222", "ix")
+    location = "/srv/old ctl" if args.custom_data else "/root/realmctl"
+    data = "/var/lib/custom-data" if args.custom_data else location + "/data"
+    flag = "--data " + data + " " if args.custom_data else ""
+    cd = "cd " + quote(location) + " && "
+    ctl = cd + "./realmctl " + flag
+    command(
+        "sh",
+        "-ec",
+        "mkdir /tmp/source && cp /lab/old /tmp/source/realmctl && cd /tmp/source && tar --no-same-owner -xzf /lab/realm-*.tar.gz realm && chmod 755 realmctl realm && tar -cf /tmp/source.tar realmctl realm",
+    )
+    remote = (
+        "set -eu; test $(cat /etc/hostname) = realmctl-disposable-ix; umask 077; test ! -e "
+        + quote(location)
+        + "; mkdir -p "
+        + quote(location)
+        + "; cd "
+        + quote(location)
+        + "; tar -xf -; ./realmctl "
+        + flag
+        + "service install"
+    )
+    command(
+        "sh",
+        "-ec",
+        "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -J node@front:2222 ix "
+        + quote(remote)
+        + " </tmp/source.tar",
+    )
+    wait_for(lambda: ssh(ctl + "status", ok=False).returncode == 0, "manual service")
+    msg("existing systemd installation " + location + " with data in " + data)
+    ssh(ctl + "rule add --listen 127.0.0.1:19966 --remote 127.0.0.1:19145 >/dev/null")
+    check = (
+        cd
+        + "sha256sum realmctl "
+        + data
+        + "/state.json realm;systemctl show -p MainPID realmctl"
+    )
+    before = ssh(check).stdout
+    for op in [("install", "--manage", "ix"), ("upgrade", "--dry-run", "ix")]:
+        result = cli(*op, ok=False)
+        assert (
+            result.returncode
+            and json.loads(result.stdout)["items"][0]["needs_adoption"]
+        )
+    v = json.loads(cli("adopt", "--pair", "manage", "ix").stdout)
+    row = v["items"][0]
+    assert (
+        v["preview"]
+        and v["can_apply"]
+        and row["directory"] == location
+        and row["data_dir"] == data
+    )
+    assert (
+        row["from"] == command("/lab/old", "version").stdout.strip()
+        and row["rules"] == 1
+    )
+    assert ssh(check).stdout == before
+    ssh(cd + "test ! -e .upgrades && test ! -e " + data + "/peer-identity.pem")
+    msg(
+        "non-managed installation identified, preview retained live files, PID and permissions"
+    )
+    if args.fail_once:
+        # Fail *only* this disposable guest's first attempt to run a different
+        # executable. systemd must be able to recover the original build.
+        ssh(
+            cd
+            + """set -eu
+test "$(cat /etc/hostname)" = realmctl-disposable-ix
+sha256sum realmctl >/root/expected-old
+mkdir -p /etc/systemd/system/realmctl.service.d
+printf '[Service]\\nExecStartPre=/usr/bin/sha256sum -c --status /root/expected-old\\n' >/etc/systemd/system/realmctl.service.d/lab.conf
+systemctl daemon-reload
+"""
+        )
+        # An approval issued before the unit changed must make no replacement.
+        command(
+            "python3",
+            "-c",
+            """import http.client,json,sys
+from pathlib import Path
+assert Path("/.dockerenv").exists()
+token=json.loads(Path("/tmp/ctl/state.json").read_text())["settings"]["token"]
+c=http.client.HTTPConnection("127.0.0.1",8687,timeout=12)
+c.request("POST","/api/ssh/updates/"+sys.argv[1],json.dumps({"adopt":True,"confirm":True,"pair":"manage"}),{"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+assert c.getresponse().status==202
+c.close()""",
+            v["id"],
+        )
+
+        def stale_finished():
+            return json.loads(cli("status").stdout)["done"]
+
+        wait_for(stale_finished, "revalidation", 150)
+        rejected = json.loads(cli("status").stdout)["items"][0]
+        assert (
+            rejected["outcome"] == "failed" and "自预览后发生变化" in rejected["error"]
+        ), rejected.get("error")
+        assert ssh(check).stdout == before
+        msg("superseded review refused before any program switch")
+        r = cli("adopt", "--pair", "manage", "--confirm", "ix", ok=False)
+        row = json.loads(r.stdout)["items"][0]
+        assert r.returncode and row["outcome"] == "rolled_back", (
+            row["stage"],
+            row.get("error"),
+        )
+        assert before.splitlines()[0] == ssh(cd + "sha256sum realmctl").stdout.strip()
+        ssh(ctl + "rule list --json | grep -q 19966")
+        ssh(
+            "test ! -f "
+            + data
+            + "/peer-identity.pem && systemctl is-active --quiet realmctl && unlink /etc/systemd/system/realmctl.service.d/lab.conf && systemctl daemon-reload"
+        )
+        msg(
+            "systemd rejected first update; automatic rollback restored old service without granting access"
+        )
+
+    if args.browser_image:
+        real_panel(location, data)
+    else:
+        row = json.loads(cli("adopt", "--pair", "manage", "--confirm", "ix").stdout)[
+            "items"
+        ][0]
+        assert row["outcome"] == "succeeded" and row["linked"]
+    ssh(ctl + "rule list --json |grep -q 19966")
+    ssh(
+        cd
+        + "test ! -e .ssh-managed && test -f "
+        + data
+        + "/peer-identity.pem && test -e .upgrades/previous.json && test -f /var/lib/realmctl-ssh-updates/installation.json && test $(stat -c %a .upgrades/config-*.json) = 600 && test $(stat -c %a .upgrades/unit-*.service) = 600 && test $(stat -c %a realmctl) = 755"
+    )
+    assert before.splitlines()[2] == ssh(cd + "sha256sum realm").stdout.strip()
+    assert ssh(ctl + "version").stdout == command("/tmp/realmctl", "version").stdout
+    msg(
+        "upgrade paired, active rule, service paths, permissions and original Realm preserved, private backups available"
+    )
+    echo_service()
+    manage("create")
+    echo()
+    assert (
+        json.loads(cli("upgrade", "--dry-run", "ix").stdout)["items"][0]["outcome"]
+        == "unchanged"
+    )
+    before_repeat = ssh("systemctl show -p MainPID realmctl").stdout
+    check_pair = json.loads(cli("adopt", "--pair", "read", "--confirm", "ix").stdout)[
+        "items"
+    ][0]
+    assert (
+        check_pair["same_build"] and check_pair["linked"] and "pair" not in check_pair
+    )
+    assert ssh("systemctl show -p MainPID realmctl").stdout == before_repeat
+    manage("read")
+    msg("repeat adoption did not restart or downgrade existing grant")
+    if args.browser_image:
+        real_panel(location, data, "rollback")
+    else:
+        cli("rollback", "ix")
+    assert before.splitlines()[0] == ssh(cd + "sha256sum realmctl").stdout.strip()
+    manage("read")
+    echo()
+    msg(
+        "manual rollback restored exact program and preserved subsequent rules, quotas, credentials and links"
+    )
+    cli("upgrade", "ix")
+    manage("read")
+    echo()
+    msg("subsequent normal upgrade works for adopted instance")
+
+
 def lifecycle():
+    if args.adopt:
+        adoption()
+        return
     if args.previous:
         configure(True)
     manager("old" if args.previous else "new")
@@ -404,10 +690,7 @@ def lifecycle():
         prepare_jump()
     cli("install", "--manage", "--meter", "ix")
     msg("offline install, managed role, mTLS pair, metering enabled")
-    ssh("""systemd-run --quiet --unit=echo-lab python3 -c 'import socketserver
-class Echo(socketserver.BaseRequestHandler):
- def handle(self): self.request.sendall(self.request.recv(1024))
-socketserver.TCPServer(("127.0.0.1",19145),Echo).serve_forever()'""")
+    echo_service()
     manage("create")
     echo()
     msg("management via loopback tunnel, real TCP echo through Realm and quota set")

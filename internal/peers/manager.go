@@ -101,6 +101,21 @@ func (m *Manager) closeLocked() {
 func (m *Manager) Listen(raw string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.listenLocked(raw)
+}
+
+// EnsureSSHListener never replaces an existing interface or moves a peer
+// listener in order to complete a new controller's enrollment.
+func (m *Manager) EnsureSSHListener() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if current := m.store.Snapshot().Settings.PeerListen; current != "" {
+		return errors.New("管理监听已改变，请重新检查")
+	}
+	return m.listenLocked("127.0.0.1:8688")
+}
+
+func (m *Manager) listenLocked(raw string) error {
 	snapshot := m.store.Snapshot()
 	addr, err := ops.PeerListen(snapshot, raw)
 	if err != nil {

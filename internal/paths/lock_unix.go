@@ -40,3 +40,17 @@ func LockWithin(dir string, wait time.Duration) (*os.File, error) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// LockProgram matches the one-click installer's flock on the executable
+// directory itself, independently of the long-lived data directory lock.
+func LockProgram(path string) (*os.File, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}

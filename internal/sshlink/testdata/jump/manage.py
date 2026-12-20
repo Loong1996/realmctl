@@ -81,9 +81,17 @@ elif action == "denied":
 snapshot = call(base + "/snapshot")
 server, rule = json.loads(Path("/tmp/original.json").read_text())
 assert peers[0]["id"] == server
-assert (
-    snapshot["rules"][0]["id"] == rule and snapshot["rules"][0]["listen_port"] == 19144
-)
+
+
+# Adoption keeps pre-existing rules; the newly created fixture can be at
+# any index. Check the unique ID and port, including after every rollback.
+def fixture_rule(data):
+    matches = [row for row in data["rules"] if row["id"] == rule]
+    assert len(matches) == 1 and matches[0]["listen_port"] == 19144
+    return matches[0]
+
+
+fixture_rule(snapshot)
 if action in ("disable", "enable"):
     call(
         base + "/changes",
@@ -91,7 +99,7 @@ if action in ("disable", "enable"):
         "POST",
         snapshot["revision"],
     )
-    assert call(base + "/snapshot")["rules"][0]["enabled"] == (action == "enable")
+    assert fixture_rule(call(base + "/snapshot"))["enabled"] == (action == "enable")
 traffic = call(base + "/traffic")
 assert traffic["policy"]["quotas"][0]["reset_day"] == 15
 assert traffic["policy"]["quotas"][0]["bytes"] == 1073741824

@@ -362,7 +362,17 @@ func run(ctx context.Context, dir, host, script string, in io.Reader) ([]byte, e
 			case 40:
 				return nil, errors.New("目标机需要 Linux、systemd、tar 和 sha256sum")
 			case 41:
-				return nil, errors.New("发现已有服务或安装目录，已保留原配置。请使用现有服务生成配对码")
+				return nil, ErrExisting
+			case 54:
+				return nil, errAdopted
+			case 55:
+				return nil, &rejected{errors.New("接管需要 systemd-run、flock、tar、sha256sum、stat 和 mktemp")}
+			case 56:
+				return nil, &rejected{errors.New("请检查目标机 /var/lib 的目录权限和可用空间")}
+			case 58:
+				return nil, &rejected{errors.New("目标机 /var/lib 可用空间不足，请预留升级包和 64 MiB")}
+			case 57:
+				return nil, &rejected{errors.New("目标机运行的程序已变化，未配对")}
 			case 42:
 				return nil, &rejected{errors.New("安装包校验失败，未启用服务")}
 			case 43:

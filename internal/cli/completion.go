@@ -136,12 +136,14 @@ _realmctl() {
       _realmctl_words "auto ports single" "$cur"
       ;;
     ssh)
-      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove fingerprint test jump direct check install upgrade rollback status" "$cur"
+      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove fingerprint test jump direct check install adopt upgrade rollback status" "$cur"
       elif [ "$a2" = allow ]; then _realmctl_words "--name --alias --host --user --port --batch --system --password --password-stdin --fingerprint --via --identity-file --passphrase --replace --json" "$cur"
       elif [ "$a2" = fingerprint ]; then _realmctl_words "--via --json" "$cur"
       elif [ "$a2" = list ]; then _realmctl_words "--details --json" "$cur"
       elif [ "$prev" = --version ]; then _realmctl_words "current latest" "$cur"
       elif [ "$prev" = --parallel ]; then _realmctl_words "1 2 3" "$cur"
+      elif [ "$prev" = --pair ]; then _realmctl_words "keep read manage" "$cur"
+      elif [ "$a2" = adopt ]; then _realmctl_words "--pair --dry-run --confirm --parallel --json" "$cur"
       elif [ "$a2" = upgrade ]; then _realmctl_words "--dry-run --version --parallel --json" "$cur"
       elif [ "$a2" = rollback ]; then _realmctl_words "--dry-run --parallel --json" "$cur"
       elif [ "$a2" = status ]; then _realmctl_words "--refresh --json" "$cur"

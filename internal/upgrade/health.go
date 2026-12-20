@@ -38,8 +38,8 @@ type overview struct {
 	} `json:"live"`
 }
 
-func (o overview) check(version string, rules []model.Rule) error {
-	if o.Version != version || o.DataDir != managedRoot+"/data" || o.Sync == "" || o.Ports == nil {
+func (o overview) checkAt(version, dataDir string, rules []model.Rule, legacy bool) error {
+	if o.Version != version || o.DataDir != dataDir || o.Sync == "" || o.Ports == nil {
 		return errors.New("未能确认版本、数据目录或首次同步")
 	}
 	if o.FirewallError != "" {
@@ -54,6 +54,11 @@ func (o overview) check(version string, rules []model.Rule) error {
 	n := 0
 	for _, r := range rules {
 		if !r.Enabled {
+			continue
+		}
+		// v0.1.x reported aggregate port health, before per-rule live data.
+		if legacy && strings.HasPrefix(version, "v0.1.") && o.Live.Rules == nil {
+			n++
 			continue
 		}
 		switch o.Live.Rules[r.ID].Listen {
@@ -110,7 +115,14 @@ func localRead(ctx context.Context, path, token string, dst any) error {
 	return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(dst)
 }
 
-func checkService(ctx context.Context, version string) (int, error) {
+type serviceLocation struct {
+	root, data string
+	legacy     bool
+}
+
+var originalLocation = serviceLocation{root: managedRoot, data: managedRoot + "/data"}
+
+func (l serviceLocation) checkService(ctx context.Context, version string) (int, error) {
 	if property(ctx, "ActiveState") != "active" {
 		return 0, errors.New("systemd 服务未就绪")
 	}
@@ -120,7 +132,7 @@ func checkService(ctx context.Context, version string) (int, error) {
 		return 0, errors.New("无法确认服务进程")
 	}
 	running, err := os.Stat("/proc/" + pid + "/exe")
-	installed, e := os.Stat(managedRoot + "/realmctl")
+	installed, e := os.Stat(filepath.Join(l.root, "realmctl"))
 	if err != nil || e != nil || !os.SameFile(running, installed) {
 		return 0, errors.New("服务进程与已安装的程序不符")
 	}
@@ -135,7 +147,7 @@ func checkService(ctx context.Context, version string) (int, error) {
 		} `json:"settings"`
 		Rules []model.Rule `json:"rules"`
 	}
-	raw, err := regular(filepath.Join(managedRoot, "data", "state.json"), 64<<20)
+	raw, err := regular(filepath.Join(l.data, "state.json"), 64<<20)
 	if err != nil || json.Unmarshal(raw, &state) != nil || state.Settings.Token == "" {
 		return 0, errors.New("无法检查本机配置")
 	}
@@ -143,7 +155,7 @@ func checkService(ctx context.Context, version string) (int, error) {
 	if localRead(ctx, "overview", state.Settings.Token, &o) != nil {
 		return 0, errors.New("本机管理接口不可用")
 	}
-	if err = o.check(version, state.Rules); err != nil {
+	if err = o.checkAt(version, l.data, state.Rules, l.legacy); err != nil {
 		return 0, err
 	}
 	if state.Settings.PeerListen != "" {
@@ -158,12 +170,12 @@ func checkService(ctx context.Context, version string) (int, error) {
 	return n, nil
 }
 
-func healthy(ctx context.Context, version string) error {
-	_, err := checkService(ctx, version)
+func (l serviceLocation) healthy(ctx context.Context, version string) error {
+	_, err := l.checkService(ctx, version)
 	return err
 }
 
-func restart(ctx context.Context, version string) error {
+func (l serviceLocation) restart(ctx context.Context, version string) error {
 	// A failed candidate can have tripped StartLimitBurst. Clear only this
 	// service's counter so that the original executable can be started.
 	_, _ = command(ctx, "systemctl", "reset-failed", "realmctl.service")
@@ -175,7 +187,7 @@ func restart(ctx context.Context, version string) error {
 	}
 	wait, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	return waitStable(wait, time.Second, 3*time.Second, func() (int, error) { return checkService(wait, version) })
+	return waitStable(wait, time.Second, 3*time.Second, func() (int, error) { return l.checkService(wait, version) })
 }
 
 // Allow a full meter sample between healthy observations. A probe canceled

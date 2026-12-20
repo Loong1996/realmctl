@@ -26,9 +26,10 @@ func RunWorker() error {
 		return refused
 	}
 	stage := filepath.Dir(exe)
-	base := filepath.Join(managedRoot, privateDir)
+	base := filepath.Dir(stage)
 	id := filepath.Base(stage)
-	if !ValidID(id) || filepath.Dir(stage) != base || !privateRoot(managedRoot) || !privateRoot(base) || !privateRoot(stage) {
+	legacy := base == filepath.Join(managedRoot, privateDir) && privateRoot(managedRoot)
+	if !ValidID(id) || (!legacy && (base != SiteBase || !trustedDirectory(base))) || !privateRoot(base) || !privateRoot(stage) {
 		return refused
 	}
 	real, err := filepath.EvalSymlinks(exe)
@@ -52,17 +53,32 @@ func RunWorker() error {
 	defer lock.Close()
 	pruneResults(base)
 	var r Request
-	data, err := regular(filepath.Join(stage, "request.json"), 4096)
+	data, err := regular(filepath.Join(stage, "request.json"), 32<<10)
 	if err != nil || json.Unmarshal(data, &r) != nil || r.ID != id || r.Check() != nil {
 		return fail("升级请求不完整")
+	}
+	if (r.Site != nil) != (base == SiteBase) {
+		return fail("升级通道和服务类型不一致")
+	}
+	if bytes, ok := storage.Free(base); !ok || bytes < storage.ReserveBytes {
+		return fail("目标机磁盘剩余空间不足 64 MiB")
+	}
+	if r.Site != nil {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		ctx, cancel := context.WithTimeout(ctx, 115*time.Second)
+		defer cancel()
+		return write(activateSite(ctx, stage, r))
 	}
 	marker, err := os.Lstat(filepath.Join(managedRoot, ".ssh-managed"))
 	if err != nil || !marker.Mode().IsRegular() || ServerID(filepath.Join(managedRoot, "data")) != r.Server {
 		return fail("目标服务器身份或安装标记已变化")
 	}
-	if bytes, ok := storage.Free(base); !ok || bytes < storage.ReserveBytes {
-		return fail("目标机磁盘剩余空间不足 64 MiB")
+	dirLock, e := paths.LockProgram(managedRoot)
+	if e != nil {
+		return fail(errBusy.Error())
 	}
+	defer dirLock.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 95*time.Second)
@@ -70,7 +86,7 @@ func RunWorker() error {
 	if property(ctx, "WorkingDirectory") != managedRoot {
 		return fail("服务工作目录不符合 SSH 托管安装")
 	}
-	t := transaction{root: managedRoot, stage: stage, version: programVersion, healthy: healthy, restart: restart}
+	t := transaction{root: managedRoot, stage: stage, version: programVersion, healthy: originalLocation.healthy, restart: originalLocation.restart}
 	return write(t.execute(ctx, r))
 }
 

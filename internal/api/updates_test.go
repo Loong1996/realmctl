@@ -134,3 +134,84 @@ func TestCanaryStopsNewWaves(t *testing.T) {
 		t.Fatal(skipped)
 	}
 }
+
+func TestAdoptionRequiresOwnerScopeAndExactConfirmation(t *testing.T) {
+	n := newNode(t)
+	path := "/api/ssh/updates"
+	dir := n.api.Engine.DataDir
+	if err := sshlink.UpdateInventory(dir, []string{"fixture"}, false); err != nil {
+		t.Fatal(err)
+	}
+	hosts := []string{"fixture"}
+	for _, body := range []map[string]any{
+		{"action": "adopt", "hosts": hosts},
+		{"action": "adopt", "hosts": hosts, "pair": "admin"},
+		{"action": "adopt", "hosts": hosts, "version": "latest", "pair": "manage"},
+		{"action": "adopt", "hosts": hosts, "directory": "/opt/other", "pair": "read"},
+		{"action": "adopt", "hosts": hosts, "pair": "manage", "command": "ignored"},
+		{"action": "upgrade", "hosts": hosts, "pair": "read"},
+		{"action": "rollback", "hosts": hosts, "pair": "manage"},
+	} {
+		n.send("POST", path, body, "", 400)
+	}
+	view, e := sshlink.Routes(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	queue := &n.api.deployments
+	id := model.NewToken()
+	queue.last = &SSHJob{inventory: view.Revision, Preview: true, ID: id, Action: "adopt", Pair: "manage", CanApply: true, Done: true, Items: []SSHJobItem{{Host: "fixture", Outcome: "ready"}}}
+	queue.approval = &updateApproval{expires: time.Now().Add(time.Minute)}
+	for _, body := range []map[string]any{
+		{"confirm": true},
+		{"confirm": true, "adopt": true, "pair": "read"},
+		{"confirm": true, "adopt": true, "pair": "manage", "data_dir": "/other"},
+		{"confirm": false, "adopt": true, "pair": "manage"},
+	} {
+		n.send("POST", path+"/"+id, body, "", 400)
+		if queue.latest != nil || queue.approval == nil {
+			t.Fatal("invalid confirm had side effects")
+		}
+	}
+	confirm := map[string]any{"confirm": true, "adopt": true, "pair": "manage"}
+	n.send("POST", path+"/"+id, confirm, "", 409)
+	queue.last.Items[0].linkRevision = "changed"
+	n.send("POST", path+"/"+id, confirm, "", 409)
+	if queue.approval != nil || queue.last.CanApply {
+		t.Fatal("outdated peer selection still actionable")
+	}
+	var u struct{ Key string }
+	n.getResult(n.send("POST", "/api/users", map[string]any{"name": "limited", "role": "admin"}, "", 200), &u)
+	n.token = u.Key
+	n.send("POST", path, map[string]any{"action": "adopt", "hosts": hosts, "pair": "keep"}, "", 403)
+	n.send("POST", path+"/"+id, confirm, "", 403)
+	n.send("PUT", "/api/peers/listen", map[string]any{"listen": "127.0.0.1:8688", "ensure_ssh": true}, "", 403)
+}
+
+func TestTakeoverReceiptsAreReadOnlyAfterRestart(t *testing.T) {
+	dir := t.TempDir()
+	q := deploymentQueue{latest: &SSHJob{ID: model.NewToken(), Action: "adopt", Pair: "read", Items: []SSHJobItem{{Host: "lab", Directory: "/root/realmctl", DataDir: "/var/lib/old", Pair: "read", Outcome: "running"}}}}
+	if !q.persist(dir) {
+		t.Fatal("not persisted")
+	}
+	var next deploymentQueue
+	next.loadUpdate(dir)
+	old := next.applied()
+	if old == nil || old.Action != "adopt" || old.CanApply || !old.Done || old.Items[0].Outcome != "unknown" || old.Items[0].DataDir != "/var/lib/old" {
+		t.Fatal("unsafe recovery", old)
+	}
+}
+
+func TestAdoptionPeerSelectionIgnoresUnrelatedLinks(t *testing.T) {
+	target := model.LinkedServer{ID: "one", SSH: "old", Role: "read"}
+	other := model.LinkedServer{ID: "two", SSH: "new"}
+	approved := linkRevision([]model.LinkedServer{target}, "old", "one")
+	if approved != linkRevision([]model.LinkedServer{other, target}, "old", "one") {
+		t.Fatal("unrelated pairing invalidated batch")
+	}
+	for _, v := range []model.LinkedServer{{ID: "one", SSH: "old", Role: "manage"}, {ID: "one", SSH: "new"}, {ID: "two", SSH: "old"}} {
+		if approved == linkRevision([]model.LinkedServer{v}, "old", "one") {
+			t.Fatal("changed identity, route or grant unnoticed")
+		}
+	}
+}
