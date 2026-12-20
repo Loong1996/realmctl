@@ -18,8 +18,21 @@ export const selection = (label, boxes) => h("fieldset", { class: "pick-list gro
   h("legend", { class: "sr-only" }, label), boxes);
 export const live = (n, rule) => n?.live?.rules?.[rule.id] || {};
 export const signalNames = { ready: "已监听", paused: "配额暂停", stopped: "未运行", missing: "未监听", unknown: "待确认", disabled: "已停用" };
-export const healthState = (n, rule) => !rule.enabled ? "disabled"
-  : n?.realm_error || n?.firewall_error ? "failure" : live(n, rule).listen || "unknown";
+export function crossesLimit(ov, extra) {
+  const r = ov?.reload;
+  return r?.mode === "ports" && r.auto_limit > 0 && ov.rule_enabled + extra > r.auto_limit;
+}
+export function reloadNote(ov, extra = 0) {
+  if (crossesLimit(ov, extra)) return "启用数量将超过 " + ov.reload.auto_limit + "，自动切换为单进程会重启全部转发。";
+  return ov?.reload?.mode === "ports" ? "按端口更新。改动监听、协议或下一跳会中断对应端口的连接。"
+    : "单进程运行。生效中的转发配置改变时会重启全部转发。";
+}
+export function healthState(n, rule) {
+  if (!rule.enabled) return "disabled";
+  const failed = n?.reload?.failed_ports ?? n?.failed_ports;
+  if (n?.firewall_error || (n?.realm_error && (!failed?.length || failed.includes(rule.listen_port)))) return "failure";
+  return live(n, rule).listen || "unknown";
+}
 export function badge(state, text) {
   return h("span", { class: "state-mark " + state }, text || signalNames[state] || "异常");
 }

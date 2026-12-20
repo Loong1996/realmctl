@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"realmctl/internal/model"
+	"realmctl/internal/storage"
 )
 
 // Do not hide an earlier gap just because today's probe succeeds. Use the
@@ -17,7 +18,7 @@ func (c *Collector) noteGaps(now time.Time, active model.State, p plan, ready bo
 		}
 		if c.data.Gaps[date] == nil {
 			c.data.Gaps[date] = map[string]bool{}
-			if len(c.data.Gaps) > 93 {
+			if len(c.data.Gaps) > storage.TrafficDays {
 				oldest := sortedKeys(c.data.Gaps)[0]
 				delete(c.data.Gaps, oldest)
 				if date == oldest {

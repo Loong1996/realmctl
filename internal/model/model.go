@@ -66,9 +66,10 @@ type Controller struct {
 }
 
 type Settings struct {
-	Monitor    bool `json:"monitor,omitempty"`
-	Metering   bool `json:"metering,omitempty"`
-	PanelHTTPS bool `json:"panel_https,omitempty"`
+	ReloadMode string `json:"reload_mode,omitempty"`
+	Monitor    bool   `json:"monitor,omitempty"`
+	Metering   bool   `json:"metering,omitempty"`
+	PanelHTTPS bool   `json:"panel_https,omitempty"`
 	// EntryHost is used in the panel only. It never changes the bind address.
 	EntryHost      string   `json:"entry_host,omitempty"`
 	PeerListen     string   `json:"peer_listen,omitempty"`
@@ -132,6 +133,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		APIListen:      "127.0.0.1:8686",
 		LogLevel:       "warn",
+		ReloadMode:     "auto",
 		DNSIntervalSec: 60,
 		Nameservers:    []string{"119.29.29.29", "223.5.5.5"},
 		Firewall:       "auto",
@@ -189,6 +191,9 @@ func Normalize(st *State) {
 	}
 	if st.Settings.Token == "" {
 		st.Settings.Token = NewToken()
+	}
+	if st.Settings.ReloadMode == "" {
+		st.Settings.ReloadMode = def.ReloadMode
 	}
 	if st.Settings.LogLevel == "" {
 		st.Settings.LogLevel = def.LogLevel

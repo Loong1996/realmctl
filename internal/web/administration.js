@@ -144,7 +144,11 @@ export function openDeploy(ctx, onDone) {
         add, line(h("h3", {}, "已授权主机 · " + hosts.length), hosts.length && all || ""), selected,
         h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, deps, hint("补齐依赖需要目标机能访问系统软件源。仅检查环境不会安装软件。"), hint("关闭窗口不影响任务。重开可查看最近一次结果。"), report];
       body.replaceChildren(...(hosts.length ? parts : [parts[0], add, hint("清单为空。授权后点「刷新清单」。")]));
-      if (job) update(job);
+      if (job && !job.action) update(job);
+      if (job?.action && !job.done) {
+        inspect.disabled = runInstall.disabled = true;
+        report.replaceChildren(hint("升级或回滚任务正在进行。完成后请重新打开安装窗口。"));
+      }
     });
   }
   dlg.addEventListener("close", () => clearTimeout(poll), { once: true });

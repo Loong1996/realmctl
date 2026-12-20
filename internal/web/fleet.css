@@ -324,3 +324,47 @@
   .summary-bar strong { font-size: 18px; }
   .audit-list time { max-width: 62px; }
 }
+
+/* Owner-only SSH upgrade review */
+.work-sheet.updates-sheet { width: min(650px, 95vw); }
+.updates-sheet .segment { width: 100%; }
+.updates-sheet .segment button { min-height: 36px; }
+.updates-sheet .update-versions { display: flex; gap: 14px; }
+.updates-sheet .field { flex: 1; min-width: 0; }
+.updates-sheet .field :is(input,select) { width: 100%; min-width: 0; }
+.updates-sheet [hidden] { display: none; }
+.updates-sheet .update-history { justify-self: start; }
+.update-status { font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
+.update-example { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--fill); padding: 14px; border-radius: 13px; }
+.update-items { margin: 0; padding: 0 16px; list-style: none; }
+.update-item {
+  display: grid; grid-template-columns: auto minmax(0,1fr) minmax(0,38%); align-items: center;
+  gap: 5px 12px; padding-block: 14px; font-size: 14px; --result: var(--blue);
+}
+.update-item[data-result="ready"] { --result: var(--green); }
+.update-item[data-result="failure"] { --result: var(--red); }
+.update-item[data-result="attention"] { --result: var(--orange); }
+.update-icon {
+  display: grid; place-items: center; color: var(--result); width: 30px; height: 30px;
+  background: color-mix(in srgb, currentColor 10%, transparent); border-radius: 50%;
+}
+.update-stage { color: var(--result); font-size: 13px; font-weight: 550; text-align: end; }
+.update-host small { margin-left: 7px; color: var(--blue); }
+.update-host .hint { display: block; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.update-host code { font-size: 12px; font-family: var(--mono); }
+.update-item p { grid-column: 2/-1; }
+@media (max-width: 1050px) {
+  .tools .updates-button .icon, .tools .deploy-button .icon { display: none; }
+}
+@media (max-width: 720px) {
+  .toolbar .tools :is(.updates-button,.deploy-button) { gap: 0; font-size: 0; padding: 0; min-width: 40px; }
+  .toolbar .tools :is(.updates-button,.deploy-button) .icon { display: block; }
+}
+@media (max-width: 500px) {
+  .updates-sheet .update-versions, .updates-sheet .stat-pickers { flex-wrap: wrap; gap: 10px; }
+  .updates-sheet .field { flex: 1 1 155px; }
+  .updates-sheet .sheet-actions .icon { display: none; }
+  .update-item { grid-template-columns: auto minmax(0,1fr); gap: 4px 10px; }
+  .update-icon { grid-row: 1/3; }
+  .update-stage { grid-column: 2; text-align: start; }
+}

@@ -47,24 +47,32 @@ func socketData(raw []byte, owners map[string]bool, tcp bool, out map[int]socket
 	}
 }
 
-// Count only sockets owned by the actual realm process. A different daemon
-// binding a failed rule's port must not turn the status green.
-func processSockets(pid int) (map[int]sockets, bool) {
+// ProcessSockets reads each per-PID descriptor table, then scans the
+// namespace-wide protocol tables only once. Another program binding a
+// requested port must not make a failed Realm listener appear healthy.
+func ProcessSockets(pids ...int) (map[int]sockets, bool) {
 	out := map[int]sockets{}
-	if pid <= 0 {
-		return out, false
-	}
-	dir := fmt.Sprintf("/proc/%d/fd", pid)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return out, false
-	}
 	owners := map[string]bool{}
-	for _, entry := range entries {
-		name, err := os.Readlink(dir + "/" + entry.Name())
-		if err == nil && strings.HasPrefix(name, "socket:[") {
-			owners[strings.TrimSuffix(name[8:], "]")] = true
+	scanned := false
+	for _, pid := range pids {
+		if pid <= 0 {
+			continue
 		}
+		dir := fmt.Sprintf("/proc/%d/fd", pid)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		scanned = true
+		for _, entry := range entries {
+			name, err := os.Readlink(dir + "/" + entry.Name())
+			if err == nil && strings.HasPrefix(name, "socket:[") {
+				owners[strings.TrimSuffix(name[8:], "]")] = true
+			}
+		}
+	}
+	if !scanned {
+		return out, false
 	}
 	ok := false
 	for _, name := range []string{"tcp", "tcp6", "udp", "udp6"} {

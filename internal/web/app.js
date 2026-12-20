@@ -12,7 +12,7 @@ import { settingsView } from "./settings.js";
 import { fleetPages, fleetHeader, fleetView } from "./fleet.js";
 import { startFeed, stopFeed, visibility } from "./live.js";
 import { openBatch, openHistory } from "./changes.js";
-import { signalNames, healthState } from "./shared.js";
+import { signalNames, healthState, reloadNote } from "./shared.js";
 import { showTeam } from "./administration.js";
 
 const app = document.getElementById("app");
@@ -188,7 +188,7 @@ function header(ctx) {
   if ((!ctx.readOnly || ctx.toggleOnly) && (page === "/" || page === "/allow")) {
     const sync = button("立即同步", "sync", async () => {
       if (saving) return;
-      const ok = await confirmAction("立即同步？", "重新解析来源域名，并按已保存的配置更新防火墙和 realm。转发配置有变化时，realm 会重启。", "立即同步", false);
+      const ok = await confirmAction("立即同步？", "重新解析来源域名，并按已保存的配置更新防火墙和 Realm。" + reloadNote(ov), "立即同步", false);
       if (!ok || ctx !== active) return;
       busy(sync, true);
       try {

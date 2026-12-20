@@ -74,6 +74,14 @@ if __name__ == "__main__":
             time.sleep(0.5)
             drain()
             print(int(count) - len(pending))
+    elif proto == "hold":
+        # One socket for the entire scenario, with no reconnect or retry.
+        with socket.create_connection((address, 18313), timeout=5) as conn:
+            for _ in sys.stdin:
+                data = os.urandom(512)
+                conn.sendall(data)
+                assert conn.recv(len(data), socket.MSG_WAITALL) == data
+                print("ok", flush=True)
     elif proto == "tcp":
         with socket.create_connection((address, 18313), timeout=4) as conn:
             for _ in range(int(count)):

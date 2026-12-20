@@ -33,6 +33,7 @@ type AllowIn struct {
 }
 
 type SettingsIn struct {
+	ReloadMode     *string  `json:"reload_mode"`
 	Monitor        *bool    `json:"monitor"`
 	Metering       *bool    `json:"metering"`
 	PanelHTTPS     *bool    `json:"panel_https"`
@@ -176,6 +177,14 @@ func SetAllowEnabled(st *model.State, id string, enabled bool) (model.Allow, err
 
 func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 	restartListen := false
+	if in.ReloadMode != nil {
+		switch *in.ReloadMode {
+		case "auto", "single", "ports":
+			st.Settings.ReloadMode = *in.ReloadMode
+		default:
+			return false, fmt.Errorf("更新模式应为 auto、ports 或 single")
+		}
+	}
 	if in.Monitor != nil {
 		st.Settings.Monitor = *in.Monitor
 	}

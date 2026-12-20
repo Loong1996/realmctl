@@ -7,7 +7,16 @@ import (
 	"strings"
 )
 
+const (
+	TrafficDays   = 93
+	TrafficMonths = 24
+	AuditRotation = 2 << 20
+)
+
 type Report struct {
+	TrafficDays    int     `json:"traffic_days"`
+	TrafficMonths  int     `json:"traffic_months"`
+	AuditRotation  int64   `json:"audit_rotation_bytes"`
 	LogBytes       int64   `json:"log_bytes"`
 	LogLimit       int64   `json:"log_limit"`
 	LegacyBytes    int64   `json:"legacy_bytes"`
@@ -37,7 +46,7 @@ func Warning(free uint64, ok bool, writeFailed bool) string {
 // Read only the named data files. Never follow symlinks, traverse user
 // subdirectories, or expose log contents in a diagnostic response.
 func Inspect(dir string) Report {
-	r := Report{LogLimit: 2 * LogBytes * (1 + Backups)}
+	r := Report{TrafficDays: TrafficDays, TrafficMonths: TrafficMonths, AuditRotation: AuditRotation, LogLimit: 2 * LogBytes * (1 + Backups)}
 	if free, ok := Free(dir); ok {
 		r.FreeBytes = &free
 		r.Warning = Warning(free, true, false)
@@ -100,6 +109,6 @@ func Inspect(dir string) Report {
 	}
 	r.AuditBytes = size("app-audit.jsonl") + size("app-audit.jsonl.1")
 	r.TrafficBytes = size("traffic.json") + size("traffic.recent.json")
-	r.StateBytes = size("state.json") + size("integrations.json") + size("alerts.json")
+	r.StateBytes = size("state.json") + size("integrations.json") + size("alerts.json") + size("ssh-upgrade.json")
 	return r
 }

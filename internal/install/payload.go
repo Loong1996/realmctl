@@ -165,14 +165,20 @@ func checkStagedVersion(dir, tag string) error {
 	return fmt.Errorf("跨架构安装包与管理端版本不符，请从 %s 的离线包同步程序、VERSION 和 SHA256SUMS", tag)
 }
 
+type archiveFile struct {
+	name string
+	data []byte
+}
+
 func pack(ctl, realm []byte) ([]byte, error) {
+	return packFiles(archiveFile{"realmctl", ctl}, archiveFile{"realm", realm})
+}
+
+func packFiles(files ...archiveFile) ([]byte, error) {
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)
 	var sums strings.Builder
-	for _, file := range []struct {
-		name string
-		data []byte
-	}{{"realmctl", ctl}, {"realm", realm}} {
+	for _, file := range files {
 		if err := tw.WriteHeader(&tar.Header{Name: file.name, Mode: 0755, Size: int64(len(file.data))}); err != nil {
 			return nil, err
 		}

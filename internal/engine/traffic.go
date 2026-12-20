@@ -25,9 +25,12 @@ func (e *Engine) SampleTraffic(ctx context.Context) {
 	if e.Traffic == nil || ctx.Err() != nil {
 		return
 	}
-	e.Traffic.Sample(ctx, e.Store.Snapshot(), e.status.RealmPID)
+	e.Traffic.Sample(ctx, e.Store.Snapshot(), e.status.processes()...)
 	next := pausedRules(e.Traffic.Snapshot())
 	changed := e.retryTraffic || !maps.Equal(next, e.suspended)
+	if p, ok := e.Runner.(interface{ Exited() bool }); ok && p.Exited() {
+		changed = true
+	}
 	if changed && ctx.Err() == nil {
 		e.applyCurrentLocked(ctx)
 	}

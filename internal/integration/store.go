@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"realmctl/internal/storage"
 	"realmctl/internal/store"
 )
 
@@ -248,7 +249,7 @@ func (db *DB) Record(row Audit) error {
 	defer db.auditMu.Unlock()
 	row.At = time.Now().UTC()
 	name := filepath.Join(db.dir, "app-audit.jsonl")
-	if info, e := os.Stat(name); e == nil && info.Size() >= 2<<20 {
+	if info, e := os.Stat(name); e == nil && info.Size() >= storage.AuditRotation {
 		if err := os.Rename(name, name+".1"); err != nil {
 			return err
 		}

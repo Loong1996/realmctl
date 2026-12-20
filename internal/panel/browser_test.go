@@ -231,3 +231,17 @@ func TestTrafficBrowser(t *testing.T) {
 		t.Fatalf("%s %v\n%s", browser, err, out)
 	}
 }
+
+func TestUpdateBrowser(t *testing.T) {
+	browser := os.Getenv("REALMCTL_TEST_BROWSER")
+	if browser == "" {
+		t.Skip("set REALMCTL_TEST_BROWSER for the update review and reload mode")
+	}
+	url := fleetPanel(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "testdata/updates.py", url, browser)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", browser, err, out)
+	}
+}

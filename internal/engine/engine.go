@@ -44,6 +44,9 @@ type Engine struct {
 }
 
 type Status struct {
+	PIDs            []int
+	PortPIDs        map[int]int
+	Reload          Reload
 	RealmRunning    bool
 	RealmPID        int
 	RealmBin        string
@@ -58,14 +61,16 @@ type Status struct {
 }
 
 type memo struct {
-	realmErr string
-	realmSig string
-	fwErr    string
-	plan     firewall.Plan
-	havePlan bool
+	autoSingle bool
+	realmErr   string
+	realmSig   string
+	fwErr      string
+	plan       firewall.Plan
+	havePlan   bool
 }
 
 type Result struct {
+	Reload          Reload   `json:"reload"`
 	RealmRestarted  bool     `json:"realm_restarted"`
 	FirewallApplied bool     `json:"firewall_applied"`
 	FirewallError   string   `json:"firewall_error"`

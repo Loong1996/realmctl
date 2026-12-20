@@ -1,3 +1,4 @@
+import { openUpdates } from "./updates.js";
 import { showApps } from "./integrations.js";
 import { request } from "./api.js";
 import { icon } from "./icons.js";
@@ -25,7 +26,9 @@ export function fleetHeader(ctx, mobilePicker) {
   };
   const controls = h("div", { class: "tools" }, iconButton("刷新数据", "reload", ctx.reload, "glass"));
   if (ctx.page === "/fleet") {
-    if (ctx.owner) controls.append(button("SSH 安装", "terminal", () => openDeploy(ctx), "glass deploy-button"));
+    if (ctx.owner) controls.append(
+      button("SSH 安装", "terminal", () => openDeploy(ctx), "glass deploy-button"),
+      button("批量升级", "download", () => openUpdates(ctx), "glass updates-button"));
     controls.append(button("服务器", "server", ctx.servers, "primary"));
   } else if (ctx.page === "/traffic") {
     ctx.meterButton = iconButton("计量设置", "settings", () => ctx.meterSettings?.(), "glass");

@@ -1,6 +1,6 @@
 import { preference } from "./api.js";
 import { policyPicker } from "./changes.js";
-import { call, connectionCount, bytes, healthState, signalNames } from "./shared.js";
+import { call, connectionCount, bytes, healthState, signalNames, reloadNote, crossesLimit } from "./shared.js";
 import { address, entryHost, protocolName } from "./ports.js";
 import { groupActions, targetEditor } from "./targets.js";
 import { icon } from "./icons.js";
@@ -74,6 +74,8 @@ function editor(ctx, { resource, item, title, fields, read, validate, hint }) {
     const body = { ...read(), remark: remark.value.trim(), enabled: enabled.firstChild.checked };
     const problem = validate?.(body);
     if (problem) return showError(error, problem);
+    if (resource === "rules" && body.enabled && !item?.enabled && crossesLimit(ctx.ov, 1)
+      && !await confirmAction("切换到单进程？", reloadNote(ctx.ov, 1), "确认保存")) return;
     if (resource === "allows") {
       if (body.enabled && allSources(body) && (!item?.enabled || item.value !== body.value || item.scoped && !body.scoped) && !(await confirmAll(body))) return;
       if (!body.enabled && onlySource(ctx, item) && !(await confirmLast())) return;
@@ -141,7 +143,7 @@ export async function ruleEditor(ctx, item) {
         return "监听端口 " + body.listen_port + " 已有规则，停用的规则也会占用这个端口。";
       }
     },
-    hint: "每个监听端口只能有一条规则。可在地址栏粘贴「主机:端口」。更改生效中的转发配置会重启 realm。",
+    hint: "每个监听端口只能有一条规则。可在地址栏粘贴「主机:端口」。" + reloadNote(ctx.ov, item?.enabled ? 0 : 1),
   });
 }
 
@@ -198,6 +200,8 @@ function controls(ctx, item, isRule) {
     onclick: async () => {
       if (!isRule && item.enabled && onlySource(ctx, item) && !await confirmLast()) return;
       if (!isRule && !item.enabled && allSources(item) && !await confirmAll(item)) return;
+      if (isRule && !item.enabled && crossesLimit(ctx.ov, 1)
+        && !await confirmAction("切换到单进程？", reloadNote(ctx.ov, 1), "确认启用")) return;
       const body = { enabled: !item.enabled };
       if (ctx.data.can_patch_enabled) {
         await run(toggle, "PATCH", body, "已" + action + " " + label);

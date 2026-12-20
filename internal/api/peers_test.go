@@ -163,6 +163,7 @@ func TestManyToManyControl(t *testing.T) {
 	a.send("GET", ab+"/peers", nil, "", 404)
 	a.send("GET", ab+"/peers/servers/anything/rules", nil, "", 404)
 	a.send("PUT", ab+"/settings", map[string]string{"realm_bin": "/tmp/other"}, "", 403)
+	a.send("PUT", ab+"/settings", map[string]string{"reload_mode": "ports"}, "", 403)
 	a.send("PUT", ab+"/settings", map[string]string{"token": "do-not-change"}, "", 403)
 	c.send("POST", cd+"/targets", ports(), "", 200)
 	if len(a.api.Engine.Store.Snapshot().Rules) != 0 || len(c.api.Engine.Store.Snapshot().Rules) != 0 {

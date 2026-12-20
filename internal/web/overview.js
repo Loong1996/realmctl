@@ -60,6 +60,8 @@ function statusLine(ctx) {
   return h("div", { class: "status-line" },
     h("span", { title: ov.firewall_error || "防火墙" }, icon("shield", 17), backend),
     h("span", { title: "上次同步" }, icon("sync", 16), "上次同步 ", formatTime(ov.last_sync, true)),
+    ov.reload?.mode && h("span", { title: "上次同步保留 " + ov.reload.kept + " 个进程" },
+      icon("route", 16), ov.reload.mode === "ports" ? "按端口 · " + ov.reload.workers + " 个进程" : "单进程"),
     button("配置预览", "code", () => preview(ctx), "link"));
 }
 

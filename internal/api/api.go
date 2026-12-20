@@ -51,6 +51,7 @@ func New(eng *engine.Engine) *Server {
 	operations.HandleFunc("POST /api/apply-rules", s.commitOnPeer)
 	operations.HandleFunc("GET /api/app-receipts/{id}", s.receiptOnPeer)
 	s.Peers = peers.New(eng.Store, operations)
+	s.deployments.loadUpdate(eng.DataDir)
 	return s
 }
 
@@ -211,6 +212,8 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		"realm_bin_ok":            status.RealmBinOK,
 		"realm_running":           status.RealmRunning,
 		"realm_pid":               status.RealmPID,
+		"realm_workers":           status.PortPIDs,
+		"reload":                  status.Reload,
 		"realm_error":             status.RealmError,
 		"firewall_backend":        status.FirewallBackend,
 		"firewall_error":          status.FirewallError,
@@ -383,6 +386,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"monitor":            cfg.Monitor,
 		"token_set":          cfg.Token != "",
 		"realm_bin":          cfg.RealmBin,
+		"reload_mode":        cfg.ReloadMode,
 		"log_level":          cfg.LogLevel,
 		"dns_interval_sec":   cfg.DNSIntervalSec,
 		"nameservers":        cfg.Nameservers,
@@ -399,8 +403,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, remote := peers.Caller(r.Context())
-	if (remote || operator(r).ID != "owner") && (in.Token != nil || in.RealmBin != nil) {
-		writeErr(w, 403, "仅本机所有者可修改控制令牌和执行程序路径")
+	if (remote || operator(r).ID != "owner") && (in.Token != nil || in.RealmBin != nil || in.ReloadMode != nil) {
+		writeErr(w, 403, "仅本机所有者可修改控制令牌、更新模式和执行程序路径")
 		return
 	}
 	if (remote || !operator(r).admin()) && (in.Monitor != nil || in.Metering != nil || in.PanelHTTPS != nil || in.APIListen != nil || in.Firewall != nil) {

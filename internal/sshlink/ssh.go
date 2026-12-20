@@ -1,5 +1,5 @@
-// Package sshlink implements the two SSH operations available to the server
-// owner: a tunnel to a local realmctl TLS listener, and a fixed installation
+// Package sshlink implements the SSH operations available to the server
+// owner: a tunnel to a local realmctl TLS listener, and a fixed installation and update
 // workflow. No panel or peer may select an arbitrary remote command or SSH flag.
 package sshlink
 
@@ -240,6 +240,10 @@ func (c *capped) Write(p []byte) (int, error) {
 	}
 	return n, nil
 }
+
+// rejected marks a failure before a remote upgrade worker was started.
+type rejected struct{ error }
+
 func run(ctx context.Context, dir, host, script string, in io.Reader) ([]byte, error) {
 	cmd, err := command(ctx, dir, host, "", script)
 	if err != nil {
@@ -265,12 +269,20 @@ func run(ctx context.Context, dir, host, script string, in io.Reader) ([]byte, e
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			switch exit.ExitCode() {
+			case 53:
+				return nil, &rejected{errors.New("传送的升级程序不可运行，请核对目标架构和管理端离线包")}
+			case 49:
+				return nil, &rejected{errors.New("仅支持具有 systemd-run 和 flock 的 SSH 托管安装，请检查服务目录和权限")}
+			case 50:
+				return nil, &rejected{errors.New("目标机已有上传任务，请稍后重试")}
+			case 51:
+				return nil, &rejected{errors.New("无法启动目标机的临时升级服务，原程序未替换")}
 			case 40:
 				return nil, errors.New("目标机需要 Linux、systemd、tar 和 sha256sum")
 			case 41:
 				return nil, errors.New("发现已有服务或安装目录，已保留原配置。请使用现有服务生成配对码")
 			case 42:
-				return nil, errors.New("安装包校验失败，未启用服务")
+				return nil, &rejected{errors.New("安装包校验失败，未启用服务")}
 			case 43:
 				return nil, errors.New("服务启动失败，已保留安装文件，请检查目标机的 systemd 日志")
 			case 44:

@@ -1,6 +1,6 @@
 # realmctl
 
-通过面板、命令行或第三方应用管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。支持直接配对、SSH 隧道、被控端主动连接和 SSH 批量安装。
+通过面板、命令行或第三方应用管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。支持直接配对、SSH 隧道、被控端主动连接和 SSH 批量安装、升级与失败回滚。
 
 ```
 来源 → 这台机器（realmctl + realm）→ 下一跳
@@ -12,7 +12,7 @@
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript SDK](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
-**[多机管理与 SSH 批量安装](docs/fleet.md)** · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
+**[多机管理与 SSH 批量安装](docs/fleet.md)** · [批量升级与回滚](docs/fleet.md#批量升级与回滚) · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
 
 **[系统自检与流量配额](docs/traffic.md)** · [深色统计页](docs/images/traffic-dark.webp) · [手机配额设置](docs/images/traffic-quota-mobile.webp)
 
@@ -51,6 +51,8 @@ sudo ./realmctl ssh install --manage --group 内网 edge-b ops@edge-c.example.or
 
 如果需要在被控端开启端口计量，可在 `ssh install` 后加 `--meter`。再加 `--deps` 可从目标机的软件源安装缺少的系统工具。已备齐依赖的离线部署可省略 `--deps`。
 
+使用本仓库新版管理端时，在「全局总览 → 批量升级」预览版本和顺序。也可在 A 执行 `sudo ./realmctl ssh upgrade --dry-run edge-b ops@edge-c.example.org:2222`，确认后去掉 `--dry-run`。首台通过自检后才继续。仅更新 SSH 托管的 realmctl 程序，失败时尝试恢复该机原版本。[适用条件、手动回滚和中断恢复](docs/fleet.md#批量升级与回滚)。
+
 ## 流量与配额
 
 在「全局视图 → 流量统计」选择服务器、目标主机或端口。先用「计量设置」选公网网卡，按需开启端口计量。点击「添加配额」可指定重置日、预警比例和超额处理。默认只告警。选择自动暂停后，被控机独立执行，关掉面板也会生效。
@@ -79,7 +81,7 @@ sudo ./realmctl traffic quota list
 - 匹配的来源集合为空时，该端口拒绝外部新连接
 - SSH（22）、面板端口、本机控制端口 8687、已配置的服务器管理端口和运行中的独立应用接口端口不能用于转发
 
-下一跳可以是 IP 或域名。域名交给 realm 自己解析。来源域名的变化只改防火墙，不重启 realm。转发配置改变时会重写 `realm.toml` 并重启 realm。
+下一跳可以是 IP 或域名。域名交给 realm 自己解析。来源域名的变化只改防火墙，不重启 realm。转发配置改变时会重写 `realm.toml`。本仓库新版在 Linux 上默认按端口更新，改动下一跳会重启对应端口，其他端口保持运行。自动模式超过 64 条启用规则时会切换至单进程。请用 `./realmctl reload` 查看实际模式，参阅[更新方式和断流范围](docs/operations.md#规则热更新)。
 
 ## 一键安装
 
@@ -125,6 +127,7 @@ REALMCTL_VERSION=v0.2.0 REALMCTL_HOME="$HOME/realmctl" sh install.sh
     integrations.json  # 应用、授权、回执和投递队列，包含敏感信息
     app-audit.jsonl    # 应用审计记录
     ssh_hosts          # 管理端本地授权的 SSH 清单
+    ssh-upgrade.json   # 最近一次已执行的批量升级或回滚
     history/           # 最近 50 次配置变更
     traffic.json       # 流量历史、计数器基线与缺口日期
     traffic.recent.json # 两次完整保存之间的增量，合并后移除
@@ -261,6 +264,10 @@ realmctl ssh list
 realmctl ssh allow - < hosts.txt
 realmctl ssh check - < hosts.txt
 realmctl ssh install --manage --meter [--deps] --group 内网 - < hosts.txt
+realmctl ssh upgrade [--dry-run] [--parallel 1] [--version current|latest|vX.Y.Z] - < hosts.txt
+realmctl ssh rollback [--dry-run] - < hosts.txt
+realmctl ssh status [--refresh]
+realmctl reload [auto|ports|single]
 realmctl peer list
 realmctl doctor [--install] [--json]
 realmctl storage [--json]

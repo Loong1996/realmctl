@@ -7,6 +7,7 @@ import selectors
 import subprocess
 import sys
 import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 if not __debug__:
@@ -59,6 +60,44 @@ def ask(op):
 
 def send(protocol, count):
     docker("exec", peer, "python3", "/test/echo.py", info["ip"], protocol, str(count))
+
+
+@contextmanager
+def hold_connection():
+    pid = ask("workers")["18313"]
+    with subprocess.Popen(
+        [
+            "docker",
+            "exec",
+            "-i",
+            peer,
+            "python3",
+            "/test/echo.py",
+            info["ip"],
+            "hold",
+            "1",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as stream:
+
+        def ping():
+            assert ask("workers")["18313"] == pid, "unrelated TCP listener replaced"
+            stream.stdin.write("ping\n")
+            stream.stdin.flush()
+            with selectors.DefaultSelector() as selector:
+                selector.register(stream.stdout, selectors.EVENT_READ)
+                assert selector.select(8), "TCP session stalled"
+                assert stream.stdout.readline() == "ok\n", "TCP session lost"
+
+        try:
+            ping()
+            yield ping
+            ping()
+        finally:
+            stream.stdin.close()
+            stream.wait(timeout=10)
 
 
 def total(data, proto="udp"):
@@ -220,13 +259,16 @@ try:
         view = update(quotas=[quota("port", "18314", limit)])
         assert view["quotas"][0]["status"] == "warning"
         ensure_listen(True)
-        send("udp", 8)
-        sample = ask("fresh")
-        assert sample["quotas"][0]["paused"] and sample["rules"][ids["udp"]]["paused"]
-        ensure_listen(False)
-        assert all(ask("rules"))
-        send("tcp", 1)
-        assert any("超额" in item for item in ask("alerts"))
+        with hold_connection() if opts.during_edits else nullcontext():
+            send("udp", 8)
+            sample = ask("fresh")
+            assert (
+                sample["quotas"][0]["paused"] and sample["rules"][ids["udp"]]["paused"]
+            )
+            ensure_listen(False)
+            assert all(ask("rules"))
+            send("tcp", 1)
+            assert any("超额" in item for item in ask("alerts"))
         ask("restart")
         assert ask("fresh")["quotas"][0]["paused"]
         ensure_listen(False)
@@ -266,40 +308,54 @@ try:
                 check("switch " + wanted, before, changed, 4)
             update(backend="auto")
         if opts.during_edits:
-            count = 4096
-            before = ask("fresh")
-            with subprocess.Popen(
-                [
-                    "docker",
-                    "exec",
-                    peer,
-                    "python3",
-                    "/test/echo.py",
-                    info["ip"],
-                    "during-edits",
-                    str(count),
-                ],
-                stdout=subprocess.PIPE,
-                text=True,
-            ) as source:
-                for i in range(8):
-                    time.sleep(0.38)
-                    assert source.poll() is None, "sender finished before the last edit"
-                    ask("during-edits " + str(i))
-                echoed = int(source.communicate(timeout=60)[0])
-                assert source.returncode == 0 and 0 < echoed <= count
-            after = ask("fresh")
-            delta = tuple(b - a for a, b in zip(total(before), total(after)))
-            print(
-                "During edits, sent",
-                count,
-                "received",
-                echoed,
-                "RX/TX",
-                delta,
-                flush=True,
-            )
-            assert delta == (count * packet, echoed * packet)
+            with hold_connection() as ping:
+                assert ask("isolate")
+                ping()
+                print(
+                    "TCP SURVIVED EDIT, DISABLE, DELETE, CRASH AND PORT CONFLICT",
+                    flush=True,
+                )
+                assert ask("fresh")["rules"][ids["tcp"]]["tcp_connections"] >= 1
+                count = 4096
+                before = ask("fresh")
+                with subprocess.Popen(
+                    [
+                        "docker",
+                        "exec",
+                        peer,
+                        "python3",
+                        "/test/echo.py",
+                        info["ip"],
+                        "during-edits",
+                        str(count),
+                    ],
+                    stdout=subprocess.PIPE,
+                    text=True,
+                ) as source:
+                    for i in range(8):
+                        time.sleep(0.38)
+                        assert source.poll() is None, (
+                            "sender finished before the last edit"
+                        )
+                        ask("during-edits " + str(i))
+                        ping()
+                    echoed = int(source.communicate(timeout=60)[0])
+                    assert source.returncode == 0 and echoed == count, (echoed, count)
+                after = ask("fresh")
+                delta = tuple(b - a for a, b in zip(total(before), total(after)))
+                print(
+                    "During edits, sent",
+                    count,
+                    "received",
+                    echoed,
+                    "RX/TX",
+                    delta,
+                    flush=True,
+                )
+                assert delta == (count * packet, echoed * packet)
+            assert ask("mode")
+            send("tcp", 1)
+            send("udp", 1)
         shared = ask("shared")
         before = ask("fresh")
         send("udp", 4)

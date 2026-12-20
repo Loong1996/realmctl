@@ -25,6 +25,9 @@ import (
 // credentials or other delegation data. Every server contributes its own
 // snapshot; no second-hop management calls are made.
 type NodeSummary struct {
+	FailedPorts          []int                   `json:"failed_ports,omitempty"`
+	ReloadMode           string                  `json:"reload_mode,omitempty"`
+	WorkerCount          int                     `json:"worker_count,omitempty"`
 	StorageWarning       string                  `json:"storage_warning,omitempty"`
 	SupportsTraffic      bool                    `json:"supports_traffic_policy,omitempty"`
 	SupportsTransactions bool                    `json:"supports_rule_transactions,omitempty"`
@@ -73,7 +76,9 @@ func (s *Server) summary(role string) NodeSummary {
 	st := s.Engine.Store.Snapshot()
 	status := s.Engine.Status()
 	host, _ := os.Hostname()
-	return NodeSummary{StorageWarning: s.storageWarning(), SupportsTraffic: true, SupportsTransactions: true, Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
+	return NodeSummary{
+		FailedPorts: status.Reload.Failed, ReloadMode: status.Reload.Mode, WorkerCount: status.Reload.Workers,
+		StorageWarning: s.storageWarning(), SupportsTraffic: true, SupportsTransactions: true, Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
 		EntryHost: st.Settings.EntryHost, RealmRunning: status.RealmRunning, RealmError: status.RealmError,
 		FirewallError: status.FirewallError, Firewall: status.FirewallBackend, Sync: status.LastSync,
 		Rules: st.Rules, Targets: st.Targets, Live: s.metrics.Snapshot()}

@@ -107,6 +107,59 @@ def call(op):
             "ids": ids,
             "backend": ov["firewall_backend"],
         }
+    if op == "workers":
+        data = api("overview")
+        assert data["reload"]["mode"] == "ports"
+        return data["realm_workers"]
+    if op == "isolate":
+        original = call("workers")
+        rules = api("rules")
+        target = next(r for r in rules["rules"] if r["listen_port"] == 18315)
+        path = "rules/" + target["id"]
+        target["name"] = "rename only"
+        api(path, target, "PUT", rules["revisions"][target["id"]])
+        assert call("workers") == original
+        target["remote_port"] += 10
+        api(path, target, "PUT")
+        new = call("workers")
+        assert new["18315"] != original["18315"]
+        api(path, {"enabled": False}, "PATCH")
+        assert "18315" not in call("workers")
+        api(path, {"enabled": True}, "PATCH")
+        previous = call("workers")["18315"]
+        assert previous > 1
+        os.kill(previous, 9)
+        for _ in range(160):
+            time.sleep(0.05)
+            now = call("workers").get("18315")
+            if now and now != previous:
+                break
+        else:
+            raise AssertionError("worker not recovered")
+        api(path, method="DELETE")
+        assert "18315" not in call("workers")
+        # A different program holding a TCP socket cannot count as Realm.
+        with socket.socket(socket.AF_INET6 if ":" in peer else socket.AF_INET) as used:
+            used.bind((bind, 18318))
+            used.listen(1)
+            bad = add(18318)
+            data = api("overview")
+            assert data["realm_error"] and data["reload"]["failed_ports"] == [18318]
+            assert "18318" not in call("workers")
+        api("sync", {}, "POST")
+        assert call("workers")["18318"] > 1
+        assert not api("overview")["realm_error"]
+        api("rules/" + bad, method="DELETE")
+        assert call("workers") == {k: v for k, v in original.items() if k != "18315"}
+        return True
+    if op == "mode":
+        api("settings", {"reload_mode": "single"}, "PUT")
+        data = api("overview")
+        assert data["reload"]["mode"] == "single" and data["reload"]["workers"] == 1
+        assert not data["realm_workers"] and data["realm_running"]
+        api("settings", {"reload_mode": "ports"}, "PUT")
+        assert len(call("workers")) > 1
+        return True
     if op == "fresh":
         return sample()
     if op == "history-up":

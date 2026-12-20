@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -79,9 +80,11 @@ func (e *Engine) Sync(ctx context.Context) Result {
 // a full DNS refresh here can leave an over-limit listener running for minutes.
 func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 	st := e.Store.Snapshot()
+	configured := st.Rules
+	mode := e.reloadMode(st)
 	var next map[string]bool
 	if e.Traffic != nil {
-		view := e.Traffic.Prepare(ctx, st, e.status.RealmPID)
+		view := e.Traffic.Prepare(ctx, st, e.status.processes()...)
 		next = pausedRules(view)
 		st = meter.Effective(st, view)
 	}
@@ -92,18 +95,10 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 	tomlPath := filepath.Join(e.DataDir, "realm.toml")
 	bin := paths.ResolveRealm(e.ExeDir, st.Settings.RealmBin)
 	_, binErr := os.Stat(bin)
-	desiredSig := shortHash(bin + "\n" + tomlText)
-	// A running old plan is normally kept if the replacement cannot be
-	// written or filtered. It cannot be kept when it includes a newly
-	// suspended listener. The next sample retries any failed transition.
-	if e.memo.realmSig != "" && e.memo.realmSig != desiredSig {
-		for id := range next {
-			if !e.suspended[id] {
-				e.reconcile(supervise.RunSpec{})
-				e.memo.realmSig = ""
-				break
-			}
-		}
+	desiredSig := shortHash(mode + "\n" + bin + "\n" + tomlText)
+	stoppedByQuota := 0
+	if e.memo.realmSig != "" {
+		stoppedByQuota = e.stopCapped(st, next)
 	}
 	prev, _ := os.ReadFile(tomlPath)
 	tomlChanged := string(prev) != tomlText
@@ -124,6 +119,10 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 	var fw firewall.Status
 	switch {
 	case ctx.Err() != nil:
+		// A canceled caller must not erase the PIDs of running workers,
+		// particularly after an earlier quota decision stopped only one.
+		spec.Want, spec.Hold, spec.Signature = true, true, e.memo.realmSig
+		run = e.reconcile(spec)
 	case !render.HasEnabled(st):
 		run = e.reconcile(spec)
 		e.memo.realmSig = ""
@@ -135,6 +134,7 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 	case writeErr != nil:
 		if e.memo.realmSig != "" {
 			spec.Want = true
+			spec.Hold = true
 			spec.Signature = e.memo.realmSig
 			run = e.reconcile(spec)
 		}
@@ -157,9 +157,14 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 		if start {
 			spec.Want = true
 			spec.Signature = desiredSig
+			if mode == "ports" {
+				spec.Units = portUnits(st, bin)
+			}
 			run = e.reconcile(spec)
-			if run.Error == "" && run.Running {
+			if run.Running {
 				e.memo.realmSig = desiredSig
+			} else {
+				e.memo.realmSig = ""
 			}
 			if !samePorts(cover, plan) {
 				narrow := e.apply(ctx, plan, backend)
@@ -172,23 +177,37 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 				e.memo.plan = plan
 				e.memo.havePlan = true
 			}
-		} else if e.memo.realmSig != "" && ctx.Err() == nil {
+		} else if e.memo.realmSig != "" {
 			spec.Want = true
+			spec.Hold = true
 			spec.Signature = e.memo.realmSig
 			run = e.reconcile(spec)
 		}
+	}
+	if e.Traffic != nil && !slices.Equal(run.PIDs, e.status.PIDs) {
+		e.Traffic.RefreshSockets(configured, run.PIDs...)
 	}
 	// A running process can still be using the previous configuration.
 	if writeErr != nil {
 		run.Error = "写入 realm 配置失败：" + writeErr.Error()
 	}
-	restarted := tomlChanged && run.Running && run.Error == ""
+	reload := Reload{Mode: mode, Workers: len(run.PIDs), Kept: run.Kept, Started: run.Started, Stopped: run.Stopped + stoppedByQuota, Failed: run.Failed}
+	if st.Settings.ReloadMode == "auto" {
+		reload.AutoLimit = autoPortLimit
+	}
+	if spec.Hold && e.status.Reload.Mode != "" {
+		reload.Mode = e.status.Reload.Mode
+		reload.Kept = reload.Workers
+	}
+	restarted := reload.Stopped > 0 && reload.Started > 0 && reload.Kept == 0 && run.Running && run.Error == ""
 	if run.Error != "" && run.Error != e.memo.realmErr {
 		e.note("error", run.Error)
 	} else if run.Error == "" && e.memo.realmErr != "" && run.Running {
 		e.note("info", "realm 已开始转发")
+	} else if mode == "ports" && (reload.Started+reload.Stopped) > 0 {
+		e.note("info", fmt.Sprintf("按端口更新 · 保留 %d 个进程，启动 %d 个，停止 %d 个", reload.Kept, reload.Started, reload.Stopped))
 	} else if restarted {
-		e.note("info", "realm 配置已更新，已重启")
+		e.note("info", "已更新单进程 Realm 配置并重启")
 	}
 	e.memo.realmErr = run.Error
 
@@ -207,6 +226,7 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 		e.retryTraffic = true
 	}
 	e.status = Status{
+		PIDs: run.PIDs, PortPIDs: run.Ports, Reload: reload,
 		RealmRunning:    run.Running,
 		RealmPID:        run.PID,
 		RealmBin:        bin,
@@ -221,6 +241,7 @@ func (e *Engine) applyCurrentLocked(ctx context.Context) Result {
 	}
 	return Result{
 		RealmRestarted:  restarted,
+		Reload:          reload,
 		FirewallApplied: fw.Applied,
 		FirewallError:   fw.Error,
 		RealmError:      run.Error,

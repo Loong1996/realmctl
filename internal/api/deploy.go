@@ -4,44 +4,63 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"realmctl/internal/install"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"realmctl/internal/install"
 	"realmctl/internal/model"
 	"realmctl/internal/peers"
 	"realmctl/internal/sshlink"
 )
 
-type rollout struct {
-	ID      string        `json:"id"`
-	Install bool          `json:"install"`
-	Done    bool          `json:"done"`
-	Items   []rolloutItem `json:"items"`
+type SSHJob struct {
+	Action   string       `json:"action,omitempty"`
+	Preview  bool         `json:"preview,omitempty"`
+	Parallel int          `json:"parallel,omitempty"`
+	Version  string       `json:"version,omitempty"`
+	CanApply bool         `json:"can_apply,omitempty"`
+	Expires  string       `json:"expires,omitempty"`
+	Warning  string       `json:"warning,omitempty"`
+	Updated  string       `json:"updated,omitempty"`
+	ID       string       `json:"id"`
+	Install  bool         `json:"install"`
+	Done     bool         `json:"done"`
+	Items    []SSHJobItem `json:"items"`
 }
 
-type rolloutItem struct {
-	Host   string `json:"host"`
-	Stage  string `json:"stage"`
-	Error  string `json:"error,omitempty"`
-	Server string `json:"server,omitempty"`
+type SSHJobItem struct {
+	Task    string `json:"task,omitempty"`
+	Arch    string `json:"arch,omitempty"`
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Digest  string `json:"digest,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Host    string `json:"host"`
+	Stage   string `json:"stage"`
+	Error   string `json:"error,omitempty"`
+	Server  string `json:"server,omitempty"`
 }
 
 type deploymentQueue struct {
 	sync.Mutex
-	last *rollout
+	last     *SSHJob
+	latest   *SSHJob // last applied update, independent of later previews or installations
+	approval *updateApproval
 }
 
-func (q *deploymentQueue) snapshot() *rollout {
+func (q *deploymentQueue) snapshot() *SSHJob {
 	q.Lock()
 	defer q.Unlock()
-	if q.last == nil {
+	return copyRollout(q.last)
+}
+func copyRollout(job *SSHJob) *SSHJob {
+	if job == nil {
 		return nil
 	}
-	copyJob := *q.last
-	copyJob.Items = append([]rolloutItem(nil), q.last.Items...)
+	copyJob := *job
+	copyJob.Items = append([]SSHJobItem(nil), job.Items...)
 	return &copyJob
 }
 func (s *Server) sshInventory(w http.ResponseWriter, r *http.Request) {
@@ -50,11 +69,14 @@ func (s *Server) sshInventory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"hosts": hosts, "job": s.deployments.snapshot()})
+	writeJSON(w, 200, map[string]any{"hosts": hosts, "job": s.deployments.snapshot(), "supports_updates": true})
 }
 
 func (s *Server) installStatus(w http.ResponseWriter, r *http.Request) {
 	job := s.deployments.snapshot()
+	if job == nil || job.ID != r.PathValue("id") {
+		job = s.deployments.applied()
+	}
 	if job == nil || job.ID != r.PathValue("id") {
 		writeErr(w, 404, "任务已结束或已被新的任务替换，请刷新服务器列表")
 		return
@@ -80,7 +102,7 @@ func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "分组名称最多 64 个字符")
 		return
 	}
-	job := &rollout{ID: model.NewToken(), Install: in.Install}
+	job := &SSHJob{ID: model.NewToken(), Install: in.Install}
 	seen := map[string]bool{}
 	for _, host := range in.Hosts {
 		if seen[host] || sshlink.Allowed(s.Engine.DataDir, host) != nil {
@@ -88,7 +110,7 @@ func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seen[host] = true
-		job.Items = append(job.Items, rolloutItem{Host: host, Stage: "等待处理"})
+		job.Items = append(job.Items, SSHJobItem{Host: host, Stage: "等待处理"})
 	}
 	q := &s.deployments
 	q.Lock()
@@ -98,12 +120,13 @@ func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.last = job
+	q.approval = nil
 	q.Unlock()
 	writeJSON(w, http.StatusAccepted, q.snapshot())
 	go s.runInstall(job, in.Role == peers.Manage, in.Metering, in.Deps, in.Group)
 }
 
-func (s *Server) runInstall(job *rollout, manage, metering, deps bool, group string) {
+func (s *Server) runInstall(job *SSHJob, manage, metering, deps bool, group string) {
 	bundles := &install.Payloads{Dir: s.Engine.ExeDir}
 	q := &s.deployments
 	var wg sync.WaitGroup
@@ -111,7 +134,7 @@ func (s *Server) runInstall(job *rollout, manage, metering, deps bool, group str
 	for i := range job.Items {
 		slots <- struct{}{}
 		wg.Add(1)
-		go func(item *rolloutItem) {
+		go func(item *SSHJobItem) {
 			defer wg.Done()
 			defer func() { <-slots }()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

@@ -1,3 +1,4 @@
+import { openUpdates } from "./updates.js";
 import { openDoctor } from "./doctor.js";
 import { showApps } from "./integrations.js";
 import { preference } from "./api.js";
@@ -55,6 +56,9 @@ export function settingsView(ctx) {
   const servers = h("input", { type: "text", name: "nameservers", spellcheck: "false", required: true,
     value: (cfg.nameservers || []).join(" "), placeholder: "119.29.29.29 223.5.5.5" });
   const fw = select("firewall", [["auto", "自动选择"], ["nft", "nftables"], ["iptables", "iptables"], ["off", "关闭管理"]]);
+  const reload = select("reload_mode", [["auto", "自动选择"], ["ports", "按端口热更新"], ["single", "单进程"]]);
+  reload.disabled = !!ctx.server || !ctx.owner;
+  const currentMode = ov.reload?.mode === "ports" ? "按端口" : "单进程";
   const level = select("log_level", [["warn", "警告"], ["info", "信息"], ["debug", "调试"], ["error", "错误"], ["off", "关闭"]]);
   const toggle = name => h("select", { name, "data-switch": true },
     h("option", { value: "off", selected: !cfg[name] }, "关闭"), h("option", { value: "on", selected: !!cfg[name] }, "开启"));
@@ -77,7 +81,13 @@ export function settingsView(ctx) {
       row("防火墙", fw, "关闭管理将撤掉 realmctl 的过滤规则。"),
       row("DNS 服务器", servers, "用于来源和下一跳域名，最多 4 个，用空格或逗号分隔。"),
       row("解析间隔（秒）", seconds("dns_interval_sec", 15), "每 15 至 86400 秒刷新一次来源域名。")),
-    section("server", "realm",
+    section("server", "Realm 转发",
+      cfg.reload_mode && row("规则更新方式", reload,
+        (ov.reload?.mode ? "当前" + currentMode + "运行，" + ov.reload.workers + " 个进程。" : "") +
+        (reload.disabled ? "仅本机所有者可更改。" : "Linux 自动模式最多隔离 64 个端口，超出时会重启并转为单进程。")),
+      cfg.reload_mode && h("div", { class: "setting" }, h("span", { class: "hint" },
+        "按端口时，修改目标只重启对应端口。每个启用端口使用一个进程。更改全局参数或切换运行方式可能中断全部连接。")),
+
       row("程序路径", text("realm_bin", "使用程序目录里的 realm"), "留空时使用与 realmctl 同目录的程序。"),
       row("日志级别", level), row("TCP 超时（秒）", seconds("tcp_timeout", 1)), row("UDP 超时（秒）", seconds("udp_timeout", 1))),
     cfg.metering !== undefined && section("traffic", "流量与告警",
@@ -133,6 +143,8 @@ export function settingsView(ctx) {
       body.entry_host ? "统一对外访问地址？" : "清除旧地址？",
       "将移除这台服务器上各组原有的访问地址。实际监听和转发不受影响。",
       body.entry_host ? "统一使用" : "清除地址", !body.entry_host)) return;
+    if (body.reload_mode && ov.realm_running && !await confirmAction("切换规则更新方式？",
+      "若实际运行方式发生变化，现有转发将重启，已建立的连接可能断开。", "确认切换", false)) return;
     if (body.firewall === "off" && !await confirmAction("关闭防火墙管理？",
       "realmctl 将撤掉自己的防火墙规则。来源白名单不再限制连接，请先确认其他访问限制已生效。", "关闭管理")) return;
     busy(submit, true);
@@ -156,6 +168,7 @@ export function settingsView(ctx) {
       ov.supports_policy && button("历史与备份", "history", () => openHistory(ctx), "secondary"),
       !ctx.server && ctx.owner && button("系统自检", "shield", openDoctor, "secondary"),
       ctx.owner && button("SSH 批量安装", "terminal", () => openDeploy(ctx), "secondary"),
+      ctx.owner && button("批量升级", "download", () => openUpdates(ctx), "secondary"),
       h("small", { class: "hint" }, ctx.user.name + " · " + roles[ctx.user.role])),
     h("div", { class: "about" }, h("div", {},
       h("strong", {}, ov.hostname || "本机"), h("p", { class: "hint" },

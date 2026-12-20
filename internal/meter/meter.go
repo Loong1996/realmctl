@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"realmctl/internal/model"
+	"realmctl/internal/storage"
 )
 
 type Bytes struct {
@@ -181,8 +182,8 @@ func (c *Collector) record(now time.Time, id string, b Bytes, ready bool) Flow {
 	if !ready {
 		return v
 	}
-	addPeriod(c.data.Daily, now.Format("2006-01-02"), id, b, 93)
-	addPeriod(c.data.Monthly, now.Format("2006-01"), id, b, 24)
+	addPeriod(c.data.Daily, now.Format("2006-01-02"), id, b, storage.TrafficDays)
+	addPeriod(c.data.Monthly, now.Format("2006-01"), id, b, storage.TrafficMonths)
 	v.Total = v.Total.add(b)
 	c.data.Total[id] = v.Total
 	if elapsed := now.Sub(c.last).Seconds(); !c.last.IsZero() && elapsed > 0 {
@@ -297,24 +298,24 @@ func (c *Collector) lookupTargets(ctx context.Context, now time.Time, st model.S
 	c.servers = append([]string(nil), st.Settings.Nameservers...)
 }
 
-func (c *Collector) Sample(ctx context.Context, st model.State, pid int) {
+func (c *Collector) Sample(ctx context.Context, st model.State, pids ...int) {
 	c.work.Lock()
 	defer c.work.Unlock()
-	c.sample(ctx, st, pid)
+	c.sample(ctx, st, pids...)
 }
 
 // Prepare is called before changing listeners. It also restores the last
 // billing cycle before a restarted daemon is allowed to start Realm.
-func (c *Collector) Prepare(ctx context.Context, st model.State, pid int) Live {
+func (c *Collector) Prepare(ctx context.Context, st model.State, pids ...int) Live {
 	c.work.Lock()
 	defer c.work.Unlock()
 	if c.last.IsZero() || c.lastOn != st.Settings.Metering || !reflect.DeepEqual(c.lastRules, st.Rules) || !reflect.DeepEqual(c.lastConfig, st.TrafficConfig()) {
-		c.sample(ctx, st, pid)
+		c.sample(ctx, st, pids...)
 	}
 	return c.Snapshot()
 }
 
-func (c *Collector) sample(ctx context.Context, st model.State, pid int) {
+func (c *Collector) sample(ctx context.Context, st model.State, pids ...int) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -363,8 +364,6 @@ func (c *Collector) sample(ctx context.Context, st model.State, pid int) {
 	if c.loadErr {
 		c.addProblem("流量文件损坏或不可读，原文件已保留")
 	}
-	sockets, known := processSockets(pid)
-	udp, udpKnown := udpCounts(st.Rules)
 	view := Live{At: model.Stamp(now), Enabled: st.Settings.Metering, Backend: c.backend, Host: c.flow(now, "", "host", hostOK),
 		Rules: map[string]Rule{}, Targets: map[string]Sides{}, Interfaces: Interfaces(cfg)}
 	view.Quotas = quotas
@@ -378,12 +377,57 @@ func (c *Collector) sample(ctx context.Context, st model.State, pid int) {
 		active := ready && r.Enabled && !paused[r.ID]
 		side := c.sides(now, r.ID, active, active && !p.shared[r.ID] && !p.unresolved[r.ID])
 		v := Rule{Flow: side.Client, Upstream: side.Upstream, Combined: side.Combined, Shared: p.shared[r.ID], Paused: paused[r.ID], Listen: "unknown", TCP: -1}
+		view.Rules[r.ID] = v
+	}
+	updateSockets(&view, st.Rules, pids)
+	for name, active := range targets {
+		view.Targets[name] = c.sides(now, bucket("target", name), ready && active, ready && active && !unknown[name] && !p.ambiguous[name])
+	}
+	view.Sides = c.sides(now, bucket("server", ""), ready, ready && len(unknown) == 0)
+	c.lastOn = st.Settings.Metering
+	c.lastRules = append([]model.Rule{}, st.Rules...)
+	c.lastConfig = cfg
+	if !c.loadErr && c.checkpoint(now) != nil {
+		c.addProblem("流量写盘失败，请检查数据目录")
+	}
+	c.last = now
+	c.kernelGap = false
+	view.Problem = c.issue
+	c.mu.Lock()
+	c.view = view
+	c.mu.Unlock()
+}
+
+// RefreshSockets publishes the new listener state immediately after workers
+// change. Keep the counter sample and its timestamp intact.
+func (c *Collector) RefreshSockets(rules []model.Rule, pids ...int) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	c.work.Lock()
+	defer c.work.Unlock()
+	view := c.Snapshot()
+	view.Rules = maps.Clone(view.Rules)
+	updateSockets(&view, rules, pids)
+	c.mu.Lock()
+	c.view = view
+	c.mu.Unlock()
+}
+func updateSockets(view *Live, rules []model.Rule, pids []int) {
+	sockets, known := ProcessSockets(pids...)
+	udp, udpKnown := udpCounts(rules)
+	for _, r := range rules {
+		v, ok := view.Rules[r.ID]
+		if !ok {
+			continue
+		}
+		v.Listen, v.TCP, v.UDP = "unknown", -1, nil
 		switch {
 		case !r.Enabled:
 			v.Listen = "disabled"
 		case v.Paused:
 			v.Listen = "paused"
-		case pid <= 0:
+		case len(pids) == 0 || pids[0] <= 0:
 			v.Listen = "stopped"
 		case known:
 			s := sockets[r.ListenPort]
@@ -402,22 +446,6 @@ func (c *Collector) sample(ctx context.Context, st model.State, pid int) {
 		}
 		view.Rules[r.ID] = v
 	}
-	for name, active := range targets {
-		view.Targets[name] = c.sides(now, bucket("target", name), ready && active, ready && active && !unknown[name] && !p.ambiguous[name])
-	}
-	view.Sides = c.sides(now, bucket("server", ""), ready, ready && len(unknown) == 0)
-	c.lastOn = st.Settings.Metering
-	c.lastRules = append([]model.Rule{}, st.Rules...)
-	c.lastConfig = cfg
-	if !c.loadErr && c.checkpoint(now) != nil {
-		c.addProblem("流量写盘失败，请检查数据目录")
-	}
-	c.last = now
-	c.kernelGap = false
-	view.Problem = c.issue
-	c.mu.Lock()
-	c.view = view
-	c.mu.Unlock()
 }
 
 // Settle after the forwarding process has stopped. When a read fails keep

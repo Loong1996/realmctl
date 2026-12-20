@@ -9,7 +9,7 @@ function storageReport(disk) {
     ["运行日志", bytes(disk.log_bytes) + " / " + bytes(disk.log_limit)],
     ["流量记录", bytes(disk.traffic_bytes)],
     ["配置历史 · " + disk.history_count + " 份", bytes(disk.history_bytes)],
-    ["应用审计", bytes(disk.audit_bytes)],
+    ["应用审计", bytes(disk.audit_bytes) + " / 约 " + bytes(2 * (disk.audit_rotation_bytes || 2097152))],
     ["配置与告警", bytes(disk.state_bytes)],
   ];
   return h("section", { class: "group disk-report" },
@@ -19,7 +19,8 @@ function storageReport(disk) {
     disk.legacy_bytes > 0 && h("p", { class: "caution" }, "另有旧版大日志 " + bytes(disk.legacy_bytes) + "，请检查数据目录并自行归档。"),
     disk.legacy_conflict && h("p", { class: "caution" }, "同名 .legacy 归档已存在，相关日志暂停写入。请先将旧档移到安全位置。"),
     disk.incomplete && hint("部分文件状态不可读，统计可能不完整。"),
-    hint("两类运行日志分别滚动，每类最多 4 份，每份 8 MiB。"));
+    hint("运行日志共用 64 MiB。标准输出和错误输出各保留 4 份，每份 8 MiB。"),
+    hint("流量记录保留最近 ", disk.traffic_days || 93, " 个记录日、", disk.traffic_months || 24, " 个记录月和累计值。容量随规则和目标数量变化，没有固定的 MiB 上限。"));
 }
 
 export function openDoctor() {

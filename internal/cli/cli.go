@@ -25,6 +25,7 @@ import (
 	"realmctl/internal/panel"
 	"realmctl/internal/paths"
 	"realmctl/internal/store"
+	"realmctl/internal/upgrade"
 	"realmctl/internal/version"
 )
 
@@ -67,12 +68,23 @@ func (a *app) run(args []string) error {
 		}
 		fmt.Println(version.Current())
 		return nil
+	case "managed-activate":
+		if len(args) == 2 && args[1] == "--check" {
+			fmt.Println(upgrade.WorkerProtocol)
+			return nil
+		}
+		if len(args) != 1 {
+			return errors.New("内部升级操作不接受参数")
+		}
+		return upgrade.RunWorker()
 	case "serve":
 		return a.serve(args[1:])
 	case "panel":
 		return a.panel(args[1:])
 	case "status":
 		return a.status()
+	case "reload":
+		return a.reload(args[1:])
 	case "app":
 		return a.apps(args[1:])
 	case "peer":
@@ -177,6 +189,9 @@ func (a *app) status() error {
 			fmt.Printf("realm 在转发，pid %v\n", out["realm_pid"])
 		} else {
 			fmt.Println("realm 没在转发")
+		}
+		if reload, ok := out["reload"].(map[string]any); ok {
+			fmt.Printf("规则更新 %v，%v 个进程\n", reload["mode"], reload["workers"])
 		}
 		fmt.Printf("防火墙 %v\n", out["firewall_backend"])
 		if msg, _ := out["realm_error"].(string); msg != "" {
@@ -1010,6 +1025,8 @@ const usage = `用法
       重新启用一条白名单。
   realmctl allow disable ID
       暂时停用一条白名单，条目还留着。
+  realmctl reload [auto|ports|single]
+      查看或更改规则更新方式。切换实际运行方式会重启转发。
   realmctl dns
       看现在用的 DNS，以及来源域名的解析间隔。
   realmctl dns set 119.29.29.29 223.5.5.5
@@ -1023,6 +1040,10 @@ const usage = `用法
   realmctl ssh allow 主机别名 [用户@主机:端口 …]
   realmctl ssh list | remove 主机别名
   realmctl ssh check 主机别名 …
+  realmctl ssh upgrade [--dry-run] [--version current|latest|vX.Y.Z] [--parallel 1-3] 主机别名 …
+  realmctl ssh rollback [--dry-run] [--parallel 1-3] 主机别名 …
+  realmctl ssh status [--refresh]
+      受管服务器按顺序先验证首台，失败时尝试还原该机。--refresh 只查询结果。
   realmctl ssh install [--manage] [--meter] [--deps] [--group 名称] 主机别名 …
   ` + trafficUsage + `
   realmctl realm install

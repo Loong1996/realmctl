@@ -1,3 +1,4 @@
+import { crossesLimit, reloadNote } from "./shared.js";
 import { h, button, iconButton, sheet, errorLine, showError, busy, confirmAction } from "./ui.js";
 import { icon } from "./icons.js";
 import { policyPicker, openBatch } from "./changes.js";
@@ -63,6 +64,8 @@ export function targetEditor(ctx, target, append = false) {
   const table = h("div", { class: "mapping-rows" });
   const preview = h("div", { class: "mapping-preview" });
   const submit = h("button", { type: "submit", class: "btn primary" });
+  const impact = h("p", { class: "hint" });
+  const previousCount = original.filter(r => r.enabled).length;
   const rows = [];
   const defaultProto = protocol("both", "默认协议");
   const importBox = h("textarea", { rows: 2, autocomplete: "off", spellcheck: "false", "aria-label": "端口清单",
@@ -70,6 +73,8 @@ export function targetEditor(ctx, target, append = false) {
 
   function update() {
     const enabled = rows.filter(r => r.enabled.checked).length;
+    impact.textContent = reloadNote(ctx.ov, enabled - previousCount);
+    impact.className = crossesLimit(ctx.ov, enabled - previousCount) ? "caution" : "hint";
     submit.textContent = "保存 " + rows.length + " 条转发";
     submit.disabled = !rows.length;
     const sample = rows.find(r => r.local.value) || rows[0];
@@ -169,6 +174,8 @@ export function targetEditor(ctx, target, append = false) {
       const data = read();
       const removed = original.filter(r => data.remove_ids.includes(r.id)).map(r => r.listen_port);
       const changes = [];
+      const extra = data.ports.filter(r => r.enabled).length - previousCount;
+      if (crossesLimit(ctx.ov, extra)) changes.push(reloadNote(ctx.ov, extra));
       if (target && data.host !== target.host) changes.push("整组目标将从 " + target.host + " 改为 " + data.host + "。");
       if (removed.length) changes.push("将移除监听端口 " + removed.join("、") + "。");
       if (original.length && source && source.value().policy) changes.push("整组将统一使用新的来源策略。");
@@ -179,7 +186,8 @@ export function targetEditor(ctx, target, append = false) {
       controls.disabled = true;
       cancel.disabled = true;
       await ctx.change(groupPath(target), target ? "PUT" : "POST", data,
-        result => "已保存 " + result.host + " 的 " + result.count + " 条转发", target?.revision);
+        result => "已保存 " + result.host + " 的 " + result.count + " 条转发" +
+          (result.reload?.mode === "ports" ? " · 保留 " + result.reload.kept + " 个进程" : ""), target?.revision);
     } catch (e) {
       if (dlg.open) showError(error, e.message);
     } finally {
@@ -208,7 +216,7 @@ export function targetEditor(ctx, target, append = false) {
     h("p", { class: "mobile-mapping-hint hint" }, "每行按监听端口 → 目标端口填写，勾选即启用。"),
     table,
     source && h("details", { class: "port-import policy-options" }, policyTitle, source.node),
-    h("p", { class: "hint" }, "保存后统一同步，转发配置改变时 realm 会重启。"));
+    impact);
   const form = h("form", { onsubmit: save, oninput: update },
     h("div", { class: "target-scroll" }, controls), error,
     h("footer", { class: "sheet-actions" }, cancel, submit));
@@ -239,7 +247,7 @@ export function groupActions(ctx, target, members) {
     const deleting = enabled == null;
     const control = button(title, symbol, async () => {
       const detail = ctx.label + " 上指向 " + label + " 的全部 " + members.length + " 条规则都在操作范围内，包含筛选隐藏的端口。"
-        + (deleting ? "可在配置历史中恢复。" : "更改生效中的转发配置会重启 realm。");
+        + (deleting ? "可在配置历史中恢复。" : "") + reloadNote(ctx.ov, enabled ? members.length - on : -on);
       if (!await confirmAction(title + "？", detail, title, deleting || !enabled)) return;
       dlg.setAttribute("aria-busy", "true");
       actions.inert = true;

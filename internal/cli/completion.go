@@ -85,7 +85,7 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync token password rule allow dns realm peer ssh app traffic doctor storage service update completion version help" "$cur"
+    _realmctl_words "serve panel status sync reload token password rule allow dns realm peer ssh app traffic doctor storage service update completion version help" "$cur"
     return
   fi
 
@@ -119,8 +119,17 @@ _realmctl() {
         _realmctl_words "--url --events --grants --ttl --key-out" "$cur"
       fi
       ;;
+    reload)
+      _realmctl_words "auto ports single" "$cur"
+      ;;
     ssh)
-      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove check install" "$cur"; else _realmctl_words "--manage --group --meter --deps" "$cur"; fi
+      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove check install upgrade rollback status" "$cur"
+      elif [ "$prev" = --version ]; then _realmctl_words "current latest" "$cur"
+      elif [ "$prev" = --parallel ]; then _realmctl_words "1 2 3" "$cur"
+      elif [ "$a2" = upgrade ]; then _realmctl_words "--dry-run --version --parallel --json" "$cur"
+      elif [ "$a2" = rollback ]; then _realmctl_words "--dry-run --parallel --json" "$cur"
+      elif [ "$a2" = status ]; then _realmctl_words "--refresh --json" "$cur"
+      else _realmctl_words "--manage --group --meter --deps" "$cur"; fi
       ;;
     peer)
       if [ "$n" -eq 1 ]; then

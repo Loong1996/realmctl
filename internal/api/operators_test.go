@@ -82,6 +82,7 @@ func TestOnlyLocalOwnerCanSetProcessOrControlCredential(t *testing.T) {
 	n.getResult(n.send("POST", "/api/users", map[string]any{"name": "operator", "role": "admin"}, "", 200), &issued)
 	n.token = issued.Key
 	n.send("PUT", "/api/settings", map[string]string{"realm_bin": "/mock/realm"}, "", 403)
+	n.send("PUT", "/api/settings", map[string]string{"reload_mode": "ports"}, "", 403)
 	n.send("PUT", "/api/settings", map[string]string{"token": "not-a-real-secret"}, "", 403)
 	n.send("PUT", "/api/settings", map[string]string{"log_level": "error"}, "", 200)
 	after := n.api.Engine.Store.Snapshot().Settings
