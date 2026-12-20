@@ -25,6 +25,7 @@ import (
 // credentials or other delegation data. Every server contributes its own
 // snapshot; no second-hop management calls are made.
 type NodeSummary struct {
+	Reserved             []int                   `json:"reserved_ports,omitempty"`
 	FailedPorts          []int                   `json:"failed_ports,omitempty"`
 	ReloadMode           string                  `json:"reload_mode,omitempty"`
 	WorkerCount          int                     `json:"worker_count,omitempty"`
@@ -77,6 +78,7 @@ func (s *Server) summary(role string) NodeSummary {
 	status := s.Engine.Status()
 	host, _ := os.Hostname()
 	return NodeSummary{
+		Reserved:    ops.SystemPorts(st),
 		FailedPorts: status.Reload.Failed, ReloadMode: status.Reload.Mode, WorkerCount: status.Reload.Workers,
 		StorageWarning: s.storageWarning(), SupportsTraffic: true, SupportsTransactions: true, Hostname: host, Version: version.Current(), Role: role, Revision: ops.ConfigRevision(st),
 		EntryHost: st.Settings.EntryHost, RealmRunning: status.RealmRunning, RealmError: status.RealmError,
@@ -163,12 +165,18 @@ func (s *Server) samplePeer(ctx context.Context, peer model.LinkedServer, force 
 	return base
 }
 func (s *Server) fleetView(parent context.Context, who account, force bool) frame {
+	return s.visibleFrame(parent, who, force, "")
+}
+
+// A device page needs one live status, even if the account can administer
+// hundreds of peers. Apply the filter before any remote sampling or SSH dial.
+func (s *Server) visibleFrame(parent context.Context, who account, force bool, only string) frame {
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	who.Hash = ""
 	result := frame{Session: who.Operator, At: model.Stamp(time.Now()), Servers: []fleetNode{}, Alerts: []Alert{}}
 	st := s.Engine.Store.Snapshot()
-	if who.sees("") {
+	if (only == "" || only == "local") && who.sees("") {
 		own := s.summary(who.Role)
 		result.Servers = append(result.Servers, fleetNode{NodeSummary: own, ID: "local", Name: own.Hostname, Via: "本机", Online: true, Checked: result.At})
 	}
@@ -178,7 +186,7 @@ func (s *Server) fleetView(parent context.Context, who account, force bool) fram
 	}
 	var queue []task
 	for _, peer := range st.Servers {
-		if !who.sees(peer.ID) {
+		if only != "" && peer.ID != only || !who.sees(peer.ID) {
 			continue
 		}
 		queue = append(queue, task{len(result.Servers), peer})
@@ -219,6 +227,15 @@ func (s *Server) fleet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) live(w http.ResponseWriter, r *http.Request) {
+	only := r.URL.Query().Get("server")
+	if r.URL.RawQuery != "" && (only != "local" && !configTag.MatchString(only) || len(r.URL.Query()["server"]) != 1) {
+		writeErr(w, 400, "请选择有效的服务器")
+		return
+	}
+	if only != "" && !operator(r).sees(only) {
+		writeErr(w, 403, "没有权限读取这台服务器")
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, 500, "此连接不支持实时更新")
@@ -236,7 +253,21 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		frame := s.fleetView(ctx, who, false)
+		if only != "" && !who.sees(only) {
+			return
+		}
+		frame := s.visibleFrame(ctx, who, false, only)
+		if only != "" {
+			for i := range frame.Servers {
+				// The device page already has the initial rule and target
+				// definitions. It consumes just the revision and live data.
+				row := &frame.Servers[i]
+				row.Rules = nil
+				row.Targets = nil
+				row.Live.Targets = nil
+				row.Live.Interfaces = nil
+			}
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -261,7 +292,7 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func sameAccount(a, b account) bool {
-	return a.ID == b.ID && a.Role == b.Role && a.Name == b.Name && strings.Join(a.Servers, ",") == strings.Join(b.Servers, ",")
+	return a.ID == b.ID && a.Role == b.Role && a.Approve == b.Approve && a.Name == b.Name && strings.Join(a.Servers, ",") == strings.Join(b.Servers, ",")
 }
 
 func (s *Server) traffic(w http.ResponseWriter, r *http.Request) {

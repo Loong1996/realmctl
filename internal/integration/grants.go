@@ -18,14 +18,27 @@ var (
 	RuleID    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	ObjectID  = regexp.MustCompile(`^[a-f0-9]{32}$`)
 	tenantID  = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
-	AllScopes = []string{"servers:read", "rules:read", "targets:read", "metrics:read", "alerts:read", "events:read", "rules:toggle", "rules:write"}
+	AllScopes = []string{"servers:read", "rules:read", "targets:read", "metrics:read", "alerts:read", "events:read", "rules:toggle", "rules:write",
+		"rules:create", "rules:update", "rules:delete", "rules:manage_own", "paths:read", "paths:write", "health:read", "health:check",
+		"proposals:read", "proposals:submit", "proposals:cancel", "business:read", "ports:read", "test-points:read"}
 )
 
 type Grant struct {
-	Server string   `json:"server_id"`
-	Scopes []string `json:"scopes"`
-	Rules  []string `json:"rule_ids,omitempty"`
-	Write  []string `json:"write_ids,omitempty"`
+	Mode     string   `json:"mode,omitempty"`
+	Group    string   `json:"server_group,omitempty"`
+	Paths    []string `json:"path_ids,omitempty"`
+	OwnOnly  bool     `json:"own_only,omitempty"`
+	MaxRules int      `json:"max_rules,omitempty"`
+	MaxPaths int      `json:"max_paths,omitempty"`
+	Policies []Policy `json:"policies,omitempty"`
+	// Derived for the current snapshot only. Never supplied by callers.
+	Internal bool            `json:"-"`
+	Visible  map[string]bool `json:"-"`
+	Owned    map[string]bool `json:"-"`
+	Server   string          `json:"server_id"`
+	Scopes   []string        `json:"scopes"`
+	Rules    []string        `json:"rule_ids,omitempty"`
+	Write    []string        `json:"write_ids,omitempty"`
 }
 type Registration struct {
 	Name     string    `json:"name"`
@@ -38,6 +51,7 @@ type Registration struct {
 	Relay    string    `json:"connector_url,omitempty"`
 }
 type Application struct {
+	Paused bool `json:"paused,omitempty"`
 	Registration
 	ID         string    `json:"id"`
 	KeyID      string    `json:"key_id"`
@@ -66,6 +80,9 @@ type Principal struct {
 
 func (g Grant) Has(scope string) bool { return slices.Contains(g.Scopes, scope) }
 func (g Grant) Sees(id string) bool {
+	if g.Visible != nil {
+		return g.Visible[id]
+	}
 	return g.Has("rules:read") && (len(g.Rules) == 0 || slices.Contains(g.Rules, id))
 }
 func (g Grant) Allows(id, scope string) bool {
@@ -119,14 +136,27 @@ func ValidScopes(list []string) bool {
 		}
 		seen[v] = true
 	}
+	for _, key := range []string{"rules:create", "rules:update", "rules:manage_own"} {
+		if seen[key] && !seen["targets:read"] {
+			return false
+		}
+	}
+	if seen["rules:delete"] && !seen["rules:read"] || seen["paths:write"] && (!seen["paths:read"] || !seen["targets:read"]) ||
+		(seen["proposals:submit"] || seen["proposals:cancel"]) && !seen["proposals:read"] || seen["health:check"] && !seen["health:read"] ||
+		(seen["health:read"] || seen["test-points:read"]) && !seen["paths:read"] {
+		return false
+	}
 	return seen["servers:read"] && (!seen["targets:read"] && !seen["rules:toggle"] || seen["rules:read"]) &&
 		(!seen["rules:write"] || seen["rules:toggle"] && seen["targets:read"])
 }
 func validateGrant(g Grant) error {
+	if err := g.validatePolicy(); err != nil {
+		return err
+	}
 	if !ServerID.MatchString(g.Server) || !ValidScopes(g.Scopes) {
 		return errors.New("节点或权限组合无效。启停需要读规则，编辑还需查看目标和启停权限")
 	}
-	if len(g.Rules) > 0 && !g.Has("rules:read") || len(g.Write) > 0 && !g.Has("rules:toggle") {
+	if len(g.Rules) > 0 && !g.Has("rules:read") || len(g.Write) > 0 && !g.Has("rules:toggle") && !g.Has("rules:update") && !g.Has("rules:delete") {
 		return errors.New("规则范围缺少对应权限")
 	}
 	// An explicitly empty list must not silently broaden a grant to all rules.
@@ -236,9 +266,9 @@ func subjectAllows(w model.Operator, g Grant) bool {
 	}
 	switch w.Role {
 	case "read":
-		return !g.Has("rules:toggle") && !g.Has("rules:write")
+		return !g.CanChange()
 	case "operate":
-		return !g.Has("rules:write")
+		return !(g.Has("rules:write") || g.Has("rules:create") || g.Has("rules:update") || g.Has("rules:delete") || g.Has("rules:manage_own") || g.Has("paths:write") || g.Has("proposals:submit") || g.Has("health:check"))
 	case "manage":
 		return true
 	}
@@ -294,14 +324,14 @@ func (s State) Authenticate(secret, audience string, now time.Time) (Principal, 
 	h := Digest(secret)
 	if strings.HasPrefix(secret, "rci_") {
 		for _, a := range s.Apps {
-			if a.Kind == "service" && a.Expires.After(now) && Equal(a.Hash, h) {
+			if !a.Paused && a.Kind == "service" && a.Expires.After(now) && Equal(a.Hash, h) {
 				return Principal{Entry: a, Scopes: a.Scopes(), Source: "service"}, true
 			}
 		}
 	}
 	if strings.HasPrefix(secret, "rca_") {
 		if t, ok := s.Tokens[h]; ok && t.Audience == audience && t.Expires.After(now) && Equal(t.AccessHash, h) {
-			if a, ok := s.Apps[t.AppID]; ok && a.Kind == "oauth" && a.KeyID == t.KeyID && a.Subject == t.Subject && a.Expires.After(now) {
+			if a, ok := s.Apps[t.AppID]; ok && !a.Paused && a.Kind == "oauth" && a.KeyID == t.KeyID && a.Subject == t.Subject && a.Expires.After(now) {
 				return Principal{Entry: a, Scopes: t.Scopes, Family: t.Family, UserVersion: t.UserVersion, Source: "oauth"}, true
 			}
 		}

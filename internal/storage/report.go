@@ -4,31 +4,44 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
 const (
-	TrafficDays   = 93
-	TrafficMonths = 24
-	AuditRotation = 2 << 20
+	HistoryMaxBytes      = 64 << 20
+	TrafficDays          = 93
+	TrafficMonths        = 24
+	TrafficSnapshotBytes = 112 << 20
+	TrafficDeltaBytes    = 16 << 20
+	TrafficMaxBytes      = TrafficSnapshotBytes + TrafficDeltaBytes
+	AuditRotation        = 2 << 20
 )
 
 type Report struct {
-	TrafficDays    int     `json:"traffic_days"`
-	TrafficMonths  int     `json:"traffic_months"`
-	AuditRotation  int64   `json:"audit_rotation_bytes"`
-	LogBytes       int64   `json:"log_bytes"`
-	LogLimit       int64   `json:"log_limit"`
-	LegacyBytes    int64   `json:"legacy_bytes"`
-	LegacyConflict bool    `json:"legacy_conflict,omitempty"`
-	HistoryBytes   int64   `json:"history_bytes"`
-	HistoryCount   int     `json:"history_count"`
-	TrafficBytes   int64   `json:"traffic_bytes"`
-	AuditBytes     int64   `json:"audit_bytes"`
-	StateBytes     int64   `json:"state_bytes"`
-	FreeBytes      *uint64 `json:"free_bytes,omitempty"`
-	Warning        string  `json:"warning,omitempty"`
-	Incomplete     bool    `json:"incomplete,omitempty"`
+	WorkflowBytes   int64   `json:"workflow_bytes"`
+	WorkflowCount   int     `json:"workflow_files"`
+	CatalogBytes    int64   `json:"catalog_bytes"`
+	HealthBytes     int64   `json:"health_bytes"`
+	HistoryLimit    int64   `json:"history_limit"`
+	CacheBytes      int64   `json:"cache_bytes"`
+	TrafficDays     int     `json:"traffic_days"`
+	TrafficMonths   int     `json:"traffic_months"`
+	AuditRotation   int64   `json:"audit_rotation_bytes"`
+	LogBytes        int64   `json:"log_bytes"`
+	LogLimit        int64   `json:"log_limit"`
+	LegacyBytes     int64   `json:"legacy_bytes"`
+	LegacyConflict  bool    `json:"legacy_conflict,omitempty"`
+	HistoryBytes    int64   `json:"history_bytes"`
+	HistoryCount    int     `json:"history_count"`
+	TrafficBytes    int64   `json:"traffic_bytes"`
+	TrafficLimit    int64   `json:"traffic_limit"`
+	TrafficOversize bool    `json:"traffic_oversize,omitempty"`
+	AuditBytes      int64   `json:"audit_bytes"`
+	StateBytes      int64   `json:"state_bytes"`
+	FreeBytes       *uint64 `json:"free_bytes,omitempty"`
+	Warning         string  `json:"warning,omitempty"`
+	Incomplete      bool    `json:"incomplete,omitempty"`
 }
 
 func Warning(free uint64, ok bool, writeFailed bool) string {
@@ -46,7 +59,7 @@ func Warning(free uint64, ok bool, writeFailed bool) string {
 // Read only the named data files. Never follow symlinks, traverse user
 // subdirectories, or expose log contents in a diagnostic response.
 func Inspect(dir string) Report {
-	r := Report{TrafficDays: TrafficDays, TrafficMonths: TrafficMonths, AuditRotation: AuditRotation, LogLimit: 2 * LogBytes * (1 + Backups)}
+	r := Report{HistoryLimit: HistoryMaxBytes, TrafficDays: TrafficDays, TrafficMonths: TrafficMonths, AuditRotation: AuditRotation, LogLimit: 2 * LogBytes * (1 + Backups)}
 	if free, ok := Free(dir); ok {
 		r.FreeBytes = &free
 		r.Warning = Warning(free, true, false)
@@ -107,8 +120,61 @@ func Inspect(dir string) Report {
 			}
 		}
 	}
+	if isDir("workflows") {
+		files, err := os.ReadDir(filepath.Join(dir, "workflows"))
+		if err != nil {
+			r.Incomplete = true
+		}
+		for _, f := range files {
+			if !f.Type().IsRegular() {
+				r.Incomplete = true
+				continue
+			}
+			bytes := size(filepath.Join("workflows", f.Name()))
+			switch f.Name() {
+			case "catalog.json", "limits.json":
+				r.CatalogBytes += bytes
+			case "health.json":
+				r.HealthBytes += bytes
+			default:
+				if strings.HasSuffix(f.Name(), ".json") {
+					r.WorkflowCount++
+					r.WorkflowBytes += bytes
+				} else if StagingFile("workflows", f.Name()) {
+					r.CacheBytes += bytes
+				}
+			}
+		}
+	}
+	if entries, e := os.ReadDir(dir); e == nil {
+		for _, f := range entries {
+			if StagingFile("", f.Name()) && f.Type().IsRegular() {
+				r.CacheBytes += size(f.Name())
+			}
+		}
+	} else {
+		r.Incomplete = true
+	}
 	r.AuditBytes = size("app-audit.jsonl") + size("app-audit.jsonl.1")
-	r.TrafficBytes = size("traffic.json") + size("traffic.recent.json")
-	r.StateBytes = size("state.json") + size("integrations.json") + size("alerts.json") + size("ssh-upgrade.json")
+	base, delta := size("traffic.json"), size("traffic.recent.json")
+	r.TrafficBytes = base + delta
+	r.TrafficLimit = TrafficMaxBytes
+	r.TrafficOversize = base > TrafficSnapshotBytes || delta > TrafficDeltaBytes
+	r.StateBytes = size("state.json") + size("integrations.json") + size("alerts.json") + size("ssh-upgrade.json") + size("ssh_jumps.json") + size("ssh_jump_v1.conf") + size("ssh_hosts")
 	return r
+}
+
+// Match only CreateTemp patterns used by this service. User exports,
+// upgrades, arbitrary dotfiles and the authoritative data files never match.
+var staleData = regexp.MustCompile(`^\.(state\.json|traffic\.json|traffic\.recent\.json|integrations\.json|ssh-upgrade\.json|alerts\.json|ssh_jumps\.json|ssh_jump_v1\.conf|ssh-hosts)-[0-9]{1,10}$`)
+var staleFlow = regexp.MustCompile(`^\.(catalog|health|limits|[a-f0-9]{32})\.json-[0-9]{1,10}$`)
+
+func StagingFile(folder, name string) bool {
+	switch folder {
+	case "":
+		return staleData.MatchString(name)
+	case "workflows":
+		return staleFlow.MatchString(name)
+	}
+	return false
 }

@@ -3,11 +3,16 @@ package panel
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"strings"
 	"testing"
 
 	"realmctl/internal/version"
 )
+
+func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
+	return handlerWithFactors(password, proxy, nil)
+}
 
 func TestPanelPassword(t *testing.T) {
 	h := handler("secret-pass", nil)

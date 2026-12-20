@@ -48,7 +48,7 @@ export function connectionCount(item) {
 }
 export function workSheet(title, style = "") {
   const dlg = sheet(title, "work-sheet " + style), error = errorLine();
-  const body = h("div", { class: "work-body" }), foot = h("footer", { class: "sheet-actions" });
+  const body = h("div", { class: "work-body", tabindex: "0" }), foot = h("footer", { class: "sheet-actions" });
   const cancel = button("关闭", null, () => dlg.close(), "secondary");
   foot.append(cancel);
   const tasks = new AbortController();

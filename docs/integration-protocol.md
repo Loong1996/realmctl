@@ -2,13 +2,13 @@
 
 先由本机所有者[注册应用](open-api.md)。所有接口都由 `realmctl serve` 提供，第三方后端自行维护用户界面和登录态。公网部署使用已配置的 HTTPS 源，下文把这个源称为 `ORIGIN`。同机默认源为 `http://127.0.0.1:8687`。
 
-[完整 OpenAPI 3.1.1](../internal/web/openapi.yaml) · [Python 与 TypeScript 客户端](../sdk/README.md) · [验证步骤](../internal/api/testdata/integrations/README.md)
+[完整 OpenAPI 3.1.1](../internal/web/openapi.yaml) · [Python、TypeScript 与 PHP 客户端](../sdk/README.md) · [验证步骤](../internal/api/testdata/integrations/README.md)
 
 ## 资源与发现
 
 接口定义也可从 `GET /api/v1/openapi.yaml` 获取。导入 [OpenAPI](https://spec.openapis.org/oas/v3.1.1.html) 工具后，将默认源替换为本实例的地址。以下业务路径均相对于 `/api/v1`。
 
-每次请求使用 `Authorization: Bearer <应用密钥或访问令牌>`。服务端只接收一个 Authorization 请求头，不接收 URL 令牌、Cookie、任意查询串、Origin 或通用代理路径。服务凭据和 OAuth 访问令牌不能登录面板。已有 `rctl_` 个人访问码和 owner 控制令牌也不能直接调用 v1。请勿把服务凭据写入网页或浏览器存储。参见 [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1)。
+每次请求使用 `Authorization: Bearer <应用密钥或访问令牌>`。服务端只接收一个 Authorization 请求头，不接收 URL 令牌、Cookie、Origin 或通用代理路径。只有列出的 GET 列表可带分页和增量参数，其他查询串会被拒绝。服务凭据和 OAuth 访问令牌不能登录面板。已有 `rctl_` 个人访问码和 owner 控制令牌也不能直接调用 v1。请勿把服务凭据写入网页或浏览器存储。参见 [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1)。
 
 | 方法与路径 | 用途 |
 |---|---|
@@ -29,22 +29,32 @@
 
 服务器、应用、规则和操作的 ID 都应作不透明字符串保存。`local` 总是当前管理端，远程节点使用完整 ID。不能用目标主机地址或展示名称替代 ID。节点的 `online` 表示管理链路可用，`realm_running` 表示观察到进程运行。`enabled` 表示规则配置，应用若要判断业务可用性还应使用本业务的健康检查。`available=false` 表示当前没有有效的流量样本。
 
+### 线路、审批与增量读取
+
+通过 `capabilities.features` 发现 `business_profiles`、`granular_grants`、`port_pools`、`pagination`、`paths`、`proposals`、`receipts`、`usage`、`health`、`test-points` 和 `events`。详细路径、请求样例、权限字段、状态机与错误处理见[完整接入流程](xboard-integration.md#接口索引)，不要求安装其他平台。
+
+- `GET /servers/{id}` 返回单个授权设备，`/permissions` 查看权限上限，`GET/POST /servers/{id}/ports` 查询或检查端口。POST 只做检查，不锁定端口。
+- `POST /changes/preview` 发送 `rules` 或 `paths` 意图，无需初始 ETag。保留返回的强 ETag 和 `preview_id`，提交 `POST /changes` 或 `POST /proposals` 时分别放在 `If-Match` 和 `X-Preview-ID`，另带幂等键。只有整批都允许直接管理才能直接执行。预览的 `can_submit` 表示全部涉及设备都允许申请，`requires_approval` 表示整批必须先审批。服务器或规则权限中的 `actions` 则分别列出 `create/update/delete/toggle` 的处理方式。
+- `202` 仅表示受理。`GET /operations/{id}` 返回原单机回执或包含 `server_ids` 和步骤的异步任务。审批、人工核对和归档只在管理端执行。
+- 新列表默认 25，最大 100。旧 `/servers`、`/servers/{id}/rules` 显式传 `offset` 或 `limit` 才分页。`/paths`、`/proposals`、`/paths/health` 和 `/events` 支持 `since`。事件窗口会轮转，后台应周期性全量核对。
+- 无 Webhook 时，查询 `/events` 或连接 `/stream` 会启用约 90 秒的授权设备变化观测，继续查询可续期。可每 30–60 秒带抖动轮询。超过观测窗口后重新建立基线，不能补发期间的所有设备变化。线路事件只发给来源应用和同租户、每跳都明确授权该线路的接收方。申请和执行结果只通知原应用，OAuth 还会核对会话。
+
 ## 流量和配额
 
 `GET /servers/{id}/metrics` 与 SSE 的 `metrics` 使用相同结构。Open API v1 新增的字段均为可选项，接入旧节点时请先检查字段是否存在。接收和发送始终从被统计服务器的角度计算。
 
 | 权限条件 | 返回内容 |
 |---|---|
-| `metrics:read` | 顶层 `rx_bytes`、`tx_bytes` 为所选网卡的累计字节，`rx_bytes_per_second`、`tx_bytes_per_second` 为当前速率 |
+| `metrics:read` | 允许整机指标时，顶层 `rx_bytes`、`tx_bytes` 为所选网卡的累计字节，`rx_bytes_per_second`、`tx_bytes_per_second` 为当前速率。限规则、归属、匹配条件、线路或部分规则不可见时省略整机计量值，顶层 `available=false` |
 | 再有 `rules:read` | `rules[]` 仅包含仍获准的规则。每行顶层流量为客户端侧，`upstream` 是下一跳侧，`combined` 为双侧合计。`upstream_shared` 表示共用下一跳。`quota_paused` 和 `listen=paused` 表示因配额暂停 |
-| 规则授权覆盖全机，未限定规则 ID | `forwarding.client`、`forwarding.upstream`、`forwarding.combined` 是服务器汇总。共享下一跳只计一次 |
+| 规则授权覆盖全机，无规则 ID、归属、匹配条件或线路限制 | `forwarding.client`、`forwarding.upstream`、`forwarding.combined` 是服务器汇总。共享下一跳只计一次 |
 | 具备上述全机读取条件及 `alerts:read` | `quotas[]` 返回服务器和现有端口配额。读取当前目标主机配额还需要 `targets:read` |
 
 配额包含 `scope`、`ref`、`side`、`direction`、`bytes`、`used`、`reset_day`、`warn_percent`、`action`、`period_start`、`next_reset`、`status` 和 `paused`。整机范围省略 `ref`。`incomplete=true` 表示本周期存在已知缺口。`available=false` 时不应将缺失速率显示为零，已有累计值仍可展示。第三方接口不下发网卡名称、原始计量错误或系统安装权限。
 
 节点告警摘要增加 `quota_warning` 和 `quota_exceeded`，分别使用 `warning` 和 `error` 级别。受限应用需要具有相应规则读取权，才能知道自己可见的规则因配额暂停。`enabled=true` 表示用户希望启用该规则，与是否被配额暂停相互独立。配额的编辑入口与[统计误差说明](traffic.md)见管理端文档。
 
-## 写入和并发
+## 旧单设备写入和并发
 
 按 [HTTP 条件写入](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1) 执行以下流程。所有带请求体的写入使用 `Content-Type: application/json`，字段名为小写，拒绝重复、未知、意外的 null 字段和多余 JSON。单条启停最多 2 KiB，新增或替换最多 8 KiB，批量最多 256 KiB 和 128 个动作。
 
@@ -66,9 +76,9 @@
 }
 ```
 
-也可以提交 `{"action":"enable","id":"…"}`、`disable`、`delete` 或带 `id` 和完整 `rule` 的 `update`。同一批次不得重复指定规则。启停按 `rules:toggle` 核验，其他动作还需 `rules:write`。同节点先校验整组再一次保存，可交换已有端口，任何一项不合法都不会部分写入。
+也可以提交 `{"action":"enable","id":"…"}`、`disable`、`delete` 或带 `id` 和完整 `rule` 的 `update`。同一批次不得重复指定规则。启停按 `rules:toggle` 或自建规则权限核验，其他动作支持 `rules:write` 或对应的细分权限。完整替换规则时若变动 `enabled`，还要满足启停权限，原值与新值分别检查。同节点先校验整组再一次保存，可交换已有端口，任何一项不合法都不会部分写入。
 
-跨机中转需要每一跳分别获得授权。要搭建 A → B → NAS，先检查 B 到 NAS，再提交 A 到 B 的规则。分别保存每台机器的回执。没有跨机原子事务保证。
+跨机中转需要每一跳分别获得授权。建议使用 `/paths/preview` 生成下游优先的完整方案。多机操作逐台持久化和回读，不能保证跨机原子事务。
 
 ### 回执与故障处理
 
@@ -85,7 +95,7 @@
 
 - `401` 需要更新凭据。`403` 授权不足。`404` 资源不在可见范围或已消失。清除相应缓存。
 - `409 key_reused` 表示键绑定了其他意图。`409 upgrade_required` 表示目标节点不支持安全提交。`428` 缺少版本。`412` 版本已变化。读取最新内容并让用户核对。
-- `429` 表示并发、频率或操作容量达到上限。每应用同时最多 12 个请求、每分钟 360 次，所有应用共 96 个在途请求。单实例控制端和目标端各保留最多 2048 个有效操作，窗口为 24 小时。
+- `429` 表示并发、频率或操作容量达到上限。每应用同时最多 12 个请求、每分钟 360 次，所有应用共 96 个在途请求。参见[单机回执、任务账本与恢复名额](paths.md#存储和容量)。提交、手动检测等写操作另有每分钟权重和并发限制，429 时遵守 `Retry-After`。
 - `502` 或断线时先查单。A 在调用 B 前保存意图，B 在提交事务内记录操作 ID。A 重启后会把中断的意图标为结果未知，查单时尝试取回 B 已保存的回执。B 未留下记录或无法重新验证授权时，仍需人工核对。应用撤销、授权范围收窄或超过保留期后不能依赖原回执。
 - `503` 表示暂时无法核验节点或持久化数据。反向连接被撤销和对端离线都可能出现此状态。不要自动改为操作本机。
 
@@ -137,7 +147,7 @@ data: {"at":"2026-12-19T12:00:00Z","items":[{"id":"local","name":"A","online":tr
 ./realmctl app audit "$APP_ID"
 ```
 
-调用 `app test` 会排队发送 `test` 事件。其余事件来自约 8 秒一次的状态比较，无需面板打开。节点第一次正常采样时建立基线，第一次已离线或已有故障时也会告警。`server.status` 是进程状态变化，`rules.changed` 只含可见规则的版本摘要。短于采样间隔的变化可能合并，审计和配置历史适用于追查具体操作。
+调用 `app test` 会排队发送 `test` 事件。传统设备事件来自约 8 秒一次的状态比较。线路、申请和执行事件由管理服务生成，无需面板打开。节点第一次正常采样时建立基线，第一次已离线或已有故障时也会告警。`server.status` 是进程状态变化，`rules.changed` 只含可见规则的版本摘要。短于采样间隔的变化可能合并，审计和配置历史适用于追查具体操作。
 
 投递为 HTTPS POST，消息是 JSON。接收端先限制请求大小，再对原始字节验签。使用 `--key-out` 中去掉换行后的整段签名密钥（含前缀）作为 HMAC 密钥。请求头和签名输入如下。
 
@@ -154,7 +164,7 @@ message = timestamp + "." + delivery_id + "." + raw_body
 {"id":"0123456789abcdef0123456789abcdef","type":"server.offline","at":"2026-12-19T12:00:00Z","app_id":"fedcba9876543210fedcba9876543210","server_id":"local","online":false}
 ```
 
-单次投递最长 10 秒，失败后从 5 秒起指数退避，含首次共尝试 8 次。`realmctl app retry 应用ID` 可重试尚在保留期内的失败事件。单实例队列最多 1024 条，事件保留 24 小时。`realmctl app unhook 应用ID` 移除订阅并清空待发事件。不要依赖严格顺序或恰好一次投递，收到变化通知后以最新 API 结果为准。
+单次投递最长 10 秒，失败后从 5 秒起指数退避，含首次共尝试 8 次。`realmctl app retry 应用ID` 可重试尚在保留期内的失败事件。单应用最多排队 128 条，单实例最多 1024 条，事件保留 24 小时。`realmctl app unhook 应用ID` 移除订阅并清空待发事件。不要依赖严格顺序或恰好一次投递，收到变化通知后以最新 API 结果为准。
 
 ## 出站连接器
 
@@ -188,5 +198,13 @@ Webhook 与连接器的接收地址都须为固定公网 HTTPS 地址。禁止�
 | `create`、`preview`、`commit` | `server_id`、`if_match`、`body`。提交批量变更还需 `preview_id` |
 | `update`、`toggle`、`delete` | `server_id`、`rule_id`、`if_match`。除删除外还需 `body` |
 | `operation` | `operation_id` |
+| `server`、`permissions`、`ports`、`ports.check` | `server_id`。检查端口还需 `body` |
+| `paths`、`paths.health`、`proposals`、`test-points`、`events`、`usage` | 仅分页资源传 `offset/limit`，支持增量时可传 `since` |
+| `path`、`path.health`、`path.check` | `path_id` |
+| `paths.check` | `body.path_ids` |
+| `paths.preview`、`changes.preview`、`proposals.preview` | `body` |
+| `paths.commit`、`changes.commit`、`proposals.submit` | `body`、`if_match`、`preview_id` |
+| `path.update`、`path.delete` | `path_id`、`if_match`、`preview_id`。仅更新需 `body` |
+| `proposal`、`proposal.cancel` | `proposal_id`。取消需申请本身的 `if_match` |
 
 `if_match` 是之前的 `etag` 原值，包含双引号。写入自动使用任务 ID 作为幂等键。连接器单条回复上限为 2 MiB。持续订阅场景请使用 Webhook，或按需请求最新状态。

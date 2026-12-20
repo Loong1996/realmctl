@@ -153,19 +153,13 @@ func UpdateInventory(dir string, hosts []string, remove bool) error {
 }
 
 func Allowed(dir, target string) error {
-	hosts, err := Inventory(dir)
-	if err != nil {
-		return err
-	}
-	i := sort.SearchStrings(hosts, target)
-	if i >= len(hosts) || hosts[i] != target {
-		return errors.New("该 SSH 主机未在本机授权清单中，请在管理端执行 realmctl ssh allow")
-	}
-	return nil
+	_, err := Route(dir, target)
+	return err
 }
 
 func command(ctx context.Context, dir, target, forward, script string) (*exec.Cmd, error) {
-	if err := Allowed(dir, target); err != nil {
+	via, err := Route(dir, target)
+	if err != nil {
 		return nil, err
 	}
 	args, err := arguments(target)
@@ -185,7 +179,14 @@ func command(ctx context.Context, dir, target, forward, script string) (*exec.Cm
 	} else {
 		return nil, errors.New("缺少 SSH 操作")
 	}
+	if via != "" {
+		// Keep the filename constant even when the data path contains spaces.
+		args = append([]string{"-F", jumpConfigName, "-J", via}, args...)
+	}
 	cmd := exec.CommandContext(ctx, "ssh", args...)
+	if via != "" {
+		cmd.Dir = dir
+	}
 	cmd.WaitDelay = 3 * time.Second
 	return cmd, nil
 }

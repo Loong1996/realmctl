@@ -1,16 +1,18 @@
 import { preference, subscribe } from "./api.js";
 import { toast } from "./ui.js";
 
-let task, timer, recent = null;
+let task, timer, recent = null, selected = "";
 const notificationsOn = () => preference("notifications") === "on";
 export function stopFeed(reset = false) {
   clearTimeout(timer);
   task?.abort();
   task = null;
-  if (reset) recent = null;
+  if (reset) { recent = null; selected = ""; }
 }
 
-export function startFeed(consume) {
+export function startFeed(consume, server = "") {
+  if (selected !== server) stopFeed();
+  selected = server;
   if (task || document.hidden && !notificationsOn()) return;
   task = new AbortController();
   const { signal } = task;
@@ -28,7 +30,7 @@ export function startFeed(consume) {
       }
     }
     consume(frame);
-  }), 850);
+  }, selected), 850);
 }
 
 export async function notificationControl(control) {
@@ -48,6 +50,6 @@ export async function notificationControl(control) {
 
 export function notificationLabel() { return notificationsOn() ? "关闭系统通知" : "开启系统通知"; }
 export function visibility(consume) {
-  if (!document.hidden) startFeed(consume);
+  if (!document.hidden) startFeed(consume, selected);
   else if (!notificationsOn()) stopFeed();
 }

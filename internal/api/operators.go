@@ -56,6 +56,9 @@ func (a account) permits(r *http.Request) bool {
 	if a.admin() {
 		return true
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/work/") {
+		return a.Approve && a.Role == "manage" && (r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/work/requests") || r.Method == "POST" && r.URL.Path == "/api/work/review")
+	}
 	if r.URL.Path == "/api/authorizations" || r.URL.Path == "/api/authorizations/approve" || r.URL.Path == "/api/authorizations/deny" || r.URL.Path == "/api/authorizations/disconnect" {
 		return true
 	}
@@ -154,6 +157,7 @@ func (s *Server) accounts(w http.ResponseWriter, r *http.Request) {
 func (s *Server) editAccount(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name, Role string
+		Approve    bool `json:"can_approve"`
 		Servers    []string
 	}
 	id := r.PathValue("id")
@@ -230,6 +234,7 @@ func (s *Server) editAccount(w http.ResponseWriter, r *http.Request) {
 					delete(allowed, v)
 				}
 				out.Name, out.Role, out.Servers = input.Name, input.Role, input.Servers
+				out.Approve = input.Approve && input.Role == "manage"
 			}
 			if secret != "" {
 				out.Hash = hashKey(secret)

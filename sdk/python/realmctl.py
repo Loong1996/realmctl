@@ -16,7 +16,8 @@ LOCAL = "http://127.0.0.1:8687"
 
 
 class Problem(Exception):
-    def __init__(self, status, detail):
+    def __init__(self, status, detail, retry_after=None):
+        self.retry_after = retry_after
         self.status = status
         self.detail = detail
         self.code = detail.get("code", detail.get("error", "invalid_response"))
@@ -29,6 +30,20 @@ def _id(value):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
         raise ValueError("Invalid resource ID")
     return value
+
+
+def _page(limit, offset, since=None):
+    if (
+        type(limit) is not int
+        or not 1 <= limit <= 100
+        or type(offset) is not int
+        or not 0 <= offset <= 10000000
+    ):
+        raise ValueError("Expected limit 1..100 and a nonnegative offset")
+    fields = {"limit": limit, "offset": offset}
+    if since is not None:
+        fields["since"] = since
+    return "?" + urlencode(fields)
 
 
 def _origin(value):
@@ -77,7 +92,12 @@ class _Transport:
                     problem = json.loads(res.read(65536))
                 except (ValueError, UnicodeError):
                     problem = {}
-                raise Problem(res.status, problem if isinstance(problem, dict) else {})
+                retry = res.getheader("Retry-After") or ""
+                raise Problem(
+                    res.status,
+                    problem if isinstance(problem, dict) else {},
+                    int(retry) if retry.isdigit() and len(retry) < 9 else None,
+                )
             yield res
         finally:
             conn.close()
@@ -93,18 +113,27 @@ class Client:
         self._auth = {"Authorization": "Bearer " + token}
 
     def _json(
-        self, path, method="GET", payload=None, etag=None, key=None, preview=None
+        self,
+        path,
+        method="GET",
+        payload=None,
+        etag=None,
+        key=None,
+        preview=None,
+        *,
+        check=False,
+        cancel=False,
     ):
         headers = dict(self._auth)
         body = None
         if payload is not None:
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
-        if method != "GET":
+        if method != "GET" and not check:
             if not etag:
                 raise ValueError("Read the resource first and keep its original ETag")
             headers["If-Match"] = etag
-            if not path.endswith("/preview"):
+            if not path.endswith("/preview") and not cancel:
                 if not key:
                     raise ValueError("Supply an idempotency key for this intent")
                 headers["Idempotency-Key"] = key
@@ -179,6 +208,102 @@ class Client:
             key,
             preview_id,
         )[0]
+
+    def server_page(self, *, limit=25, offset=0):
+        return self._json("/servers" + _page(limit, offset))[0]
+
+    def server(self, server):
+        return self._json(f"/servers/{_id(server)}")[0]
+
+    def permissions(self, server):
+        return self._json(f"/servers/{_id(server)}/permissions")[0]
+
+    def ports(self, server):
+        return self._json(f"/servers/{_id(server)}/ports")[0]
+
+    def check_ports(self, server, query):
+        """Recommend or check ports without reserving them."""
+        return self._json(f"/servers/{_id(server)}/ports", "POST", query, check=True)[0]
+
+    def rule_page(self, server, *, limit=25, offset=0):
+        return self._json(f"/servers/{_id(server)}/rules" + _page(limit, offset))
+
+    def usage(self):
+        return self._json("/usage")[0]
+
+    def events(self, *, limit=25, offset=0, since=None):
+        return self._json("/events" + _page(limit, offset, since))[0]
+
+    def paths(self, *, limit=25, offset=0, since=None):
+        return self._json("/paths" + _page(limit, offset, since))[0]
+
+    def path(self, path_id):
+        """Return (path, current read ETag). Commits use the plan's own ETag."""
+        return self._json(f"/paths/{_id(path_id)}")
+
+    def health(self, *, limit=25, offset=0, since=None):
+        return self._json("/paths/health" + _page(limit, offset, since))[0]
+
+    def path_health(self, path_id):
+        return self._json(f"/paths/{_id(path_id)}/health")[0]
+
+    def check_path(self, path_id):
+        return self._json(f"/paths/{_id(path_id)}/check", "POST", check=True)[0]
+
+    def check_paths(self, ids):
+        return self._json("/paths/check", "POST", {"path_ids": list(ids)}, check=True)[
+            0
+        ]
+
+    def test_points(self, *, limit=25, offset=0):
+        return self._json("/test-points" + _page(limit, offset))[0]
+
+    def proposals(self, *, limit=25, offset=0, since=None):
+        return self._json("/proposals" + _page(limit, offset, since))[0]
+
+    def proposal(self, proposal_id):
+        return self._json(f"/proposals/{_id(proposal_id)}")
+
+    def cancel_proposal(self, proposal_id, etag):
+        return self._json(
+            f"/proposals/{_id(proposal_id)}/cancel", "POST", etag=etag, cancel=True
+        )[0]
+
+    def preview_intent(self, intent):
+        """Plan a rules or paths intent. Returns (plan, strong ETag)."""
+        return self._json("/changes/preview", "POST", intent, check=True)
+
+    def preview_paths(self, intent):
+        return self._json("/paths/preview", "POST", intent, check=True)
+
+    def preview_proposal(self, intent):
+        return self._json("/proposals/preview", "POST", intent, check=True)
+
+    def _submit(self, path, method, payload, preview, key):
+        plan, etag = preview
+        ident = plan.get("preview_id")
+        if not ident or etag != f'"{ident}"':
+            raise ValueError("Expected the original plan and its strong ETag")
+        if path != "/proposals" and plan.get("can_execute") is not True:
+            raise ValueError("This plan requires an explicit proposal")
+        return self._json(path, method, payload, etag, key, ident)[0]
+
+    def submit_intent(self, intent, preview, key):
+        return self._submit("/changes", "POST", intent, preview, key)
+
+    def submit_paths(self, intent, preview, key):
+        return self._submit("/paths", "POST", intent, preview, key)
+
+    def update_path(self, path_id, spec, preview, key):
+        """Preview one update in a PathIntent, then send its path object."""
+        return self._submit(f"/paths/{_id(path_id)}", "PUT", spec, preview, key)
+
+    def delete_path(self, path_id, preview, key):
+        return self._submit(f"/paths/{_id(path_id)}", "DELETE", None, preview, key)
+
+    def submit_proposal(self, intent, preview, key):
+        """Always request independent review. Never auto-fallback after a denial."""
+        return self._submit("/proposals", "POST", intent, preview, key)
 
     def snapshots(self):
         """Yield all snapshots for one SSE connection. Reconnect with backoff on EOF."""

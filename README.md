@@ -8,9 +8,11 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.3.0 升级说明](docs/releases/v0.3.0.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.4.0 发布说明](docs/releases/v0.4.0.md)
 
-**[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript SDK](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
+**[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript / PHP 客户端](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
+
+**[多跳线路、审批与健康检查](docs/paths.md)** · [NodeInject 4.0 对接](docs/xboard-integration.md) · [升级与恢复](docs/releases/v0.4.0-upgrade.md) · [隔离验证结果和限制](docs/verification-paths.md)
 
 **[多机管理与 SSH 批量安装](docs/fleet.md)** · [批量升级与回滚](docs/fleet.md#批量升级与回滚) · [跨机拓扑](docs/images/fleet-topology.webp) · [流量趋势](docs/images/fleet-traffic.webp) · [手机拓扑](docs/images/fleet-mobile.webp)
 
@@ -21,6 +23,14 @@
 [面板使用说明](#使用面板) · [手机界面](docs/images/panel-mobile.webp) · [深色界面](docs/images/panel-dark.webp) · [操作体验评估与改进记录](docs/panel-review.md)
 
 ![多机全局总览，离线示例数据](docs/images/fleet-overview.webp)
+
+## 线路与审批
+
+打开「全局总览 → 线路与审批」，先登记业务地址、可用端口、允许的下一跳和落地目标。可以让前置 A 和 B 都监听 20001，共用 IX 的 30001。预览中能看到实际变更数量、每跳地址和共享关系。多条线路可以一起迁移、分组、启停或解除绑定。
+
+第三方应用可按设备、端口、目标和所有权分别设置只读、申请或直接管理。需要审批的变更在管理端独立确认。后台执行、回执核对、队列清理和可选健康检查无需打开面板。这些入口从 v0.4.0 开始提供。
+
+![隔离环境中的三条线路和共用中转规则](docs/images/work-plan1370.webp)
 
 ## 用自己的应用管理转发
 
@@ -93,23 +103,25 @@ cd ~/realmctl
 sudo ./realmctl doctor
 ```
 
-**升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.3.0。把 `install_dir` 改为实际安装目录，检查结果后再执行最后一行。
+**升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.4.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.3.0/install.sh -o install.sh
-less install.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.4.0/install.sh -o install-v0.4.0.sh
+less install-v0.4.0.sh
 install_dir="$HOME/realmctl"
-REALMCTL_HOME="$install_dir" REALMCTL_VERSION=v0.3.0 REALMCTL_CHECK_ONLY=1 sh install.sh
-REALMCTL_HOME="$install_dir" REALMCTL_VERSION=v0.3.0 sh install.sh
+data_dir="$install_dir/data"
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.4.0 REALMCTL_CHECK_ONLY=1 sh install-v0.4.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.4.0 sh install-v0.4.0.sh
 ```
 
-脚本核对本机程序的 SHA-256。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
+脚本核对本机程序的 SHA-256。如果提示流量主文件超过 112 MiB 或近期增量超过 16 MiB，请先阅读[升级与恢复](docs/releases/v0.4.0-upgrade.md)，核对计量历史。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
 
 | 选项 | 含义 |
 |---|---|
 | `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
-| `REALMCTL_VERSION=v0.3.0` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_VERSION=v0.4.0` | 选择指定版本。省略时使用最新正式版 |
 | `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
+| `REALMCTL_DATA=/var/lib/realmctl` | 指定要核对的数据目录，默认检查安装目录下的 `data/`。不会迁移数据或更改 systemd 配置 |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
 | `REALMCTL_INSTALL_DEPS=1` | 使用本机软件源补齐缺失的系统工具，需 root。默认关闭，也可在安装后执行 `sudo ./realmctl doctor --install` |
 | `REALMCTL_COMPLETION=0` | 跳过 Bash 补全安装 |
@@ -133,9 +145,12 @@ REALMCTL_HOME="$install_dir" REALMCTL_VERSION=v0.3.0 sh install.sh
     api-listener.json  # 可选的独立 HTTPS 入口配置
     integrations.json  # 应用、授权、回执和投递队列，包含敏感信息
     app-audit.jsonl    # 应用审计记录
+    workflows/         # 业务资料、线路、审批、执行回执与健康样本
+    panel-mfa/         # 可选的面板 TOTP 验证设置，包含敏感信息
     ssh_hosts          # 管理端本地授权的 SSH 清单
+    ssh_jumps.json     # 可选的目标与跳板关系
     ssh-upgrade.json   # 最近一次已执行的批量升级或回滚
-    history/           # 最近 50 次配置变更
+    history/           # 最多 50 份配置快照，合计最多 64 MiB
     traffic.json       # 流量历史、计数器基线与缺口日期
     traffic.recent.json # 两次完整保存之间的增量，合并后移除
     alerts.json        # 告警记录
@@ -147,7 +162,7 @@ REALMCTL_HOME="$install_dir" REALMCTL_VERSION=v0.3.0 sh install.sh
 
 无论在哪个目录执行，数据都在可执行文件旁边的 `data/`。要用别的位置：`--data` 或环境变量 `REALMCTL_DATA`。
 
-执行 `sudo ./realmctl storage` 可查看运行日志、审计、流量和历史的磁盘占用。两类 Realm 运行日志分别按 8 MiB 滚动，合计最多 64 MiB。旧版大日志、手工备份和系统日志另计。详细限制见[长期运行说明](docs/operations.md#磁盘占用)。
+执行 `sudo ./realmctl storage` 可查看运行日志、审计、流量和历史的磁盘占用。两类 Realm 运行日志分别按 8 MiB 滚动，合计最多 64 MiB。从 v0.4.0 起，流量记录另设 128 MiB 写入上限。旧版大日志、手工备份和系统日志另计。详细限制见[长期运行说明](docs/operations.md#磁盘占用)。
 
 ## 在服务器上
 
@@ -278,6 +293,8 @@ realmctl reload [auto|ports|single]
 realmctl peer list
 realmctl doctor [--install] [--json]
 realmctl storage [--json]
+realmctl mfa status|enable|disable [账号 ID]
+realmctl ssh jump [目标机 前置机]
 realmctl traffic [on|off]
 realmctl traffic settings [--backend auto|nft|iptables] [--interfaces all|physical|eth0,eth1]
 realmctl traffic report --scope server --side host

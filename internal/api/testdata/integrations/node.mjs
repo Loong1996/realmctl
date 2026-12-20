@@ -3,6 +3,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
+import dgram from "node:dgram";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
@@ -15,7 +16,7 @@ let daemon = spawn("/lab/realmctl", ["--data", "/tmp/ctl", "serve"], { stdio: "i
 const echo = net.createServer((sock) => sock.on("error", () => {}).pipe(sock));
 echo.listen(18444, "127.0.0.1");
 await once(echo, "listening");
-let owner, appID, appKey, sshd;
+let owner, appID, appKey, sshd, endpoint, receiver, workflowClient;
 function check(v, msg) {
   if (!v) throw Error(msg);
 }
@@ -82,6 +83,83 @@ async function call(req) {
     return { rules: ids };
   }
   switch (req.op) {
+    case "prepare-paths": {
+      const inventory = await api("/work/profiles");
+      for (const [server, profile] of Object.entries(req.profiles)) {
+        const listed = inventory.items.find(i => i.server_id === server);
+        await api("/work/profiles/"+server, profile, "PUT", {"If-Match": '"'+listed.revision+'"'});
+      }
+      const settings = await api("/work/resources");
+      await api("/work/limits", {...settings.limits, submissions_per_minute:60,burst:20}, "PUT",
+        {"If-Match": '"'+settings.revision+'"'});
+      const issued = await api("/apps",{name:"test-workflows",kind:"service",tenant:"trial",
+        grants:req.grants,expires_at:new Date(Date.now()+3600000).toISOString()});
+      appID=issued.id;
+      appKey=issued.key;
+      workflowClient=true;
+      return true;
+    }
+    case "approve": {
+      const review=await api("/work/requests/"+req.id+"?verify=1");
+      check(review.can_review,"approval not permitted");
+      const data=await api("/work/review",{items:[{id:review.id,revision:review.revision}],confirm:true,
+        decision:"approve",actions:review.actions,path_count:review.path_count,reason:"fixture"});
+      return data.items[0].status;
+    }
+    case "permit-direct": {
+      await api("/apps/"+appID,{name:"test-workflows",kind:"service",tenant:"trial",
+        grants:req.grants,expires_at:new Date(Date.now()+3600000).toISOString()},"PUT");
+      return true;
+    }
+    case "stop-controller": {
+      const closed = once(daemon, "close");
+      daemon.kill();
+      await closed;
+      return !(await tcp(8687));
+    }
+    case "start-controller": {
+      daemon = spawn("/lab/realmctl", ["--data", "/tmp/ctl", "serve"], {stdio:"ignore"});
+      await waitFor(() => tcp(8687),"control restarted");
+      return true;
+    }
+    case "destination": {
+      if(req.on){
+        endpoint=net.createServer(socket=>socket.on("error",()=>{}).pipe(socket));
+        endpoint.listen(18446,"0.0.0.0");
+        await once(endpoint,"listening");
+        receiver=dgram.createSocket("udp4");
+        receiver.on("message",(buf,remote)=>receiver.send(buf,remote.port,remote.address));
+        receiver.bind(18446,"0.0.0.0");
+        await once(receiver,"listening");
+      }else{
+        endpoint.close();
+        receiver.close();
+        endpoint=receiver=undefined;
+      }
+      return true;
+    }
+    case "path-echo": {
+      const data=randomUUID();
+      const received = await new Promise(resolve=>{
+        const s=net.connect(20001,req.host);
+        function done(value){s.destroy();resolve(value)}
+        s.on("error",()=>done(false));
+        s.setTimeout(2500,()=>done(false));
+        s.on("connect",()=>s.write(data));
+        s.on("close",()=>done(false));
+        let result="";
+        s.on("data",b=>{result+=b;if(result.length>=data.length)done(result===data);});
+      });
+      if(!received) return false;
+      return await new Promise(resolve=>{
+        const socket=dgram.createSocket("udp4");
+        const timer=setTimeout(()=>done(false),2600);
+        function done(pass){clearTimeout(timer);socket.close();resolve(pass);}
+        socket.on("error",()=>done(false));
+        socket.on("message",b=>done(b.toString()===data));
+        socket.send(data,20001,req.host);
+      });
+    }
     case "ssh-key": {
       const base = req.host ? "/tmp/host" : "/home/node/.ssh/id_ed25519";
       execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", base], { stdio: "ignore" });
@@ -258,9 +336,10 @@ async function call(req) {
       const headers = { Authorization: "Bearer " + (req.bad ? "invalid" : appKey) };
       if (req.body) headers["Content-Type"] = "application/json";
       if (req.tag) headers["If-Match"] = req.tag;
+      if (req.preview) headers["X-Preview-ID"] = req.preview;
       if (req.key) headers["Idempotency-Key"] = req.key;
       const res = await fetch("http://127.0.0.1:8687/api/v1" + req.path, {
-        method: req.body ? "PATCH" : "GET",
+        method: req.method || (req.body ? "PATCH" : "GET"),
         headers,
         redirect: "error",
         body: req.body ? JSON.stringify(req.body) : undefined,
@@ -290,13 +369,13 @@ async function call(req) {
         appKey,
         "hidden-test-marker",
         "127.0.0.1",
-        "remote_host",
+        ...(workflowClient?[]:["remote_host"]),
         "lab-operator",
         "firewall_error",
         '"session"',
         '"address"',
         '"controllers"',
-        '"target"',
+        ...(workflowClient?[]:['"target"']),
         '"allows"',
       ]) {
         check(!raw.includes(v), "forbidden field in app output");
@@ -326,4 +405,6 @@ for await (const line of createInterface({ input: process.stdin })) {
 }
 sshd?.kill();
 daemon.kill();
+endpoint?.close();
+receiver?.close();
 echo.close();

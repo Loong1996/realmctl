@@ -22,7 +22,7 @@ realmctl app grant 名称 --grants 授权列表.json
 realmctl app update 应用ID --grants 授权列表.json [--ttl 720h]
 realmctl app rotate 应用ID [--key-out 文件]
 realmctl app webhook 应用ID --url https://example.org/hook [--events server.offline,server.online] [--key-out 文件]
-realmctl app unhook | test | retry | disconnect | revoke 应用ID
+realmctl app unhook | test | retry | disconnect | pause | resume | revoke 应用ID
 realmctl app approve | deny 授权码`
 
 func splitValues(raw string) []string {
@@ -75,7 +75,11 @@ func (a *app) apps(args []string) error {
 		}
 		fmt.Println("接入地址", result.Origin+"/api/v1")
 		for _, row := range result.Items {
-			fmt.Printf("%s  %s  %s  %d 台  到期 %s\n", row.ID, row.Name, row.Kind, len(row.Grants), row.Expires.Local().Format("2006-01-02 15:04"))
+			state := ""
+			if row.Paused {
+				state = "  已暂停"
+			}
+			fmt.Printf("%s  %s  %s  %d 台  到期 %s%s\n", row.ID, row.Name, row.Kind, len(row.Grants), row.Expires.Local().Format("2006-01-02 15:04"), state)
 		}
 		if len(result.Items) == 0 {
 			fmt.Println("没有已授权应用。使用 realmctl app grant 创建。")
@@ -124,7 +128,7 @@ func (a *app) apps(args []string) error {
 	case "webhook":
 		fs.StringVar(&hook, "url", "", "")
 		fs.StringVar(&events, "events", "server.offline,server.online", "")
-	case "unhook", "revoke", "rotate", "test", "retry", "disconnect":
+	case "unhook", "revoke", "rotate", "test", "retry", "disconnect", "pause", "resume":
 	default:
 		return errors.New(appsUsage)
 	}

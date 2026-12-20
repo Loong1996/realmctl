@@ -1,6 +1,6 @@
 # 服务端 SDK
 
-从[接入指南](../docs/open-api.md)创建一份最小权限的服务应用密钥。两个客户端均使用系统证书库验证 HTTPS，只允许回环 HTTP 作为同机入口。`origin` 填源地址，例如 `https://api.example.org:9443`，不带 `/api/v1`。默认值为 `http://127.0.0.1:8687`。应用密钥只交给可信后端，浏览器通过自己的用户会话调用后端。
+从[接入指南](../docs/open-api.md)创建一份最小权限的服务应用密钥。Python 和 TypeScript 客户端均使用系统证书库验证 HTTPS，只允许回环 HTTP 作为同机入口。`origin` 填源地址，例如 `https://api.example.org:9443`，不带 `/api/v1`。默认值为 `http://127.0.0.1:8687`。应用密钥只交给可信后端，浏览器通过自己的用户会话调用后端。
 
 | 用途 | Python 3.9+ | TypeScript，Node.js 24+ |
 |---|---|---|
@@ -88,6 +88,48 @@ def next_action(secret, headers, raw, expected_app, expected_tenant, task_id):
 
 具体签名、事件、重试、回执与授权边界见[协议说明](../docs/integration-protocol.md)。
 
+PHP 8.2+ 和 Laravel 参见[线路、申请和检测](#线路申请和检测)及 [NodeInject 4.0 调用示例](../docs/xboard-integration.md#php-与-laravel-示例)。
+
 ## 更新类型
 
 `sdk/typescript/schema.d.ts` 由程序内嵌的 [OpenAPI](../internal/web/openapi.yaml) 生成。从 `sdk/typescript` 目录执行 `npm install --ignore-scripts`、`npm run generate` 和 `npm run check`。修改协议后请同步运行[真实响应校验](../internal/api/testdata/integrations/README.md)。
+
+## 线路、申请和检测
+
+从[接入样例](examples/README.md)获取混合授权、只读授权和双入口共用 IX 的 JSON。用真实设备 ID、业务地址和已批准的端口替换示例值，再进行预览。
+
+服务端 `capabilities.features` 包含 `paths` 后再启用以下调用。原有 `servers()`、`rules()` 保持完整列表行为。分页显式传 `limit` 和 `offset`。新的意图预览调用无需提前提供 ETag，客户端会在提交时使用对应预览的原始强 ETag。请将意图、计划、提交方式和键一起保存，重试不更换它们。
+
+| 目的 | Python | TypeScript |
+|---|---|---|
+| 分页发现 | `server_page`、`rule_page`、`server`、`permissions`、`ports`、`check_ports` | `serverPage`、`rulePage`、`server`、`permissions`、`ports`、`checkPorts` |
+| 线路 | `paths`、`path`、`preview_paths`、`submit_paths`、`update_path`、`delete_path` | `paths`、`path`、`previewPaths`、`submitPaths`、`updatePath`、`deletePath` |
+| 统一意图 | `preview_intent`、`submit_intent` | `previewIntent`、`submitIntent` |
+| 申请 | `preview_proposal`、`submit_proposal`、`proposals`、`proposal`、`cancel_proposal` | `previewProposal`、`submitProposal`、`proposals`、`proposal`、`cancelProposal` |
+| 检测 | `health`、`path_health`、`check_path`、`check_paths`、`test_points` | `health`、`pathHealth`、`checkPath`、`checkPaths`、`testPoints` |
+| 事件、配额、回执 | `events`、`usage`、`operation` | 同左。`"server_ids" in receipt` 区分异步任务和单机回执 |
+
+```python
+# 业务系统已保存并确认 intent 与独立的 key。preview 为 (plan, etag)。
+preview = client.preview_intent(intent)
+if preview[0]["requires_approval"]:
+    task = client.submit_proposal(intent, preview, key)
+elif preview[0]["can_execute"]:
+    task = client.submit_intent(intent, preview, key)
+else:
+    raise PermissionError("No permitted submission mode")
+status = client.operation(task["operation_id"])
+```
+
+```ts
+const preview = await api.previewIntent(intent);
+if (!preview.data.can_execute && !preview.data.requires_approval) throw Error("Permission denied");
+const task = preview.data.requires_approval
+  ? await api.submitProposal(intent, preview, key)
+  : await api.submitIntent(intent, preview, key);
+const status = await api.operation(task.operation_id);
+```
+
+所有调用都应捕获 `Problem`。Python 的 `retry_after` 和 TypeScript 的 `retryAfter` 提供服务器返回的退避秒数。没有自行重试写入或自动批准。Python 的 `path`、`proposal` 返回 `(data, etag)`，对应的 TypeScript 调用返回 `{ data, etag }`。查单状态未结束时使用带退避的短轮询。
+
+PHP 8.2+ 可使用 [Client.php](php/Client.php)、[PathService.php](php/PathService.php) 和可选的 [Laravel 服务提供者](php/LaravelServiceProvider.php)。完整示例见 [PHP 与 Laravel 调用](../docs/xboard-integration.md#php-与-laravel-示例)。PHP、Python、TypeScript 都有[隔离测试](../internal/api/testdata/integrations/README.md)，包含原始字节验签、申请取消、真实回读和共享规则处理。

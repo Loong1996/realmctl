@@ -1,0 +1,27 @@
+[
+  {
+    "server_group": "fronts",
+    "mode": "direct", "own_only": true, "max_rules": 500, "max_paths": 500,
+    "scopes": ["servers:read","business:read","ports:read","rules:read","targets:read","rules:create","rules:manage_own","paths:read","paths:write","proposals:read","proposals:submit","proposals:cancel","health:read","health:check","events:read"],
+    "policies": [{
+      "mode": "direct",
+      "listen_addresses": ["0.0.0.0"],
+      "listen_ports": [{"start":20000,"end":29999}],
+      "next_servers": ["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],
+      "target_ports": [{"start":30000,"end":30999}],
+      "protocols": ["tcp","udp"]
+    }]
+  },
+  {
+    "server_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "mode": "request", "own_only": true, "max_rules": 100, "max_paths": 500,
+    "scopes": ["servers:read","business:read","ports:read","rules:read","targets:read","rules:create","rules:manage_own","paths:read","paths:write","proposals:read","proposals:submit","proposals:cancel","health:read","health:check","events:read"],
+    "policies": [{
+      "mode": "request",
+      "listen_addresses": ["0.0.0.0"],
+      "listen_ports": [{"start":30000,"end":30999}],
+      "target_addresses": ["192.0.2.6"], "target_ports": [{"start":443}],
+      "protocols": ["tcp","udp"]
+    }]
+  }
+]

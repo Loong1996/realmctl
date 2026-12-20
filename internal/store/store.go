@@ -9,6 +9,8 @@ import (
 	"realmctl/internal/model"
 )
 
+var ErrUnwritable = fmt.Errorf("配置无法安全写入")
+
 type Store struct {
 	dir  string
 	path string
@@ -71,18 +73,18 @@ func (s *Store) Update(fn func(*model.State) error) error {
 	model.Normalize(&next)
 	added, expired, err := s.archive(&next)
 	if err != nil {
-		return fmt.Errorf("保存变更历史失败，未修改配置：%w", err)
+		return fmt.Errorf("%w，保存变更历史失败，未修改配置：%w", ErrUnwritable, err)
 	}
 	next.Change = model.Change{}
 	if err := s.persist(next); err != nil {
 		if added != "" {
 			_ = os.Remove(added)
 		}
-		return err
+		return fmt.Errorf("%w：%w", ErrUnwritable, err)
 	}
 	s.st = next
-	if expired != "" {
-		_ = os.Remove(expired)
+	for _, file := range expired {
+		_ = os.Remove(file)
 	}
 	return nil
 }

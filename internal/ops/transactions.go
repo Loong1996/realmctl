@@ -160,3 +160,19 @@ func ApplyRuleEdits(st model.State, b RuleEdits, version string) (model.State, [
 	}
 	return next, ids, count, nil
 }
+
+// NormalizeExternal uses the same normalization as actual edits without
+// assuming the remote server's panel port or source policy. The target
+// validates the complete batch again against its current configuration.
+func NormalizeExternal(v ExternalRule) (model.Rule, error) {
+	if v.TCP == nil || v.UDP == nil || v.Enabled == nil {
+		return model.Rule{}, ErrInvalidEdit
+	}
+	if _, err := BusinessHost(v.RemoteHost); err != nil {
+		return model.Rule{}, err
+	}
+	return normalizeRule(&model.State{}, RuleIn{Name: v.Name, ListenAddr: v.ListenAddr, ListenPort: v.ListenPort, RemoteHost: v.RemoteHost, RemotePort: v.RemotePort, TCP: v.TCP, UDP: v.UDP, Enabled: v.Enabled}, "")
+}
+func External(r model.Rule) *ExternalRule {
+	return &ExternalRule{Name: r.Name, ListenAddr: r.ListenAddr, ListenPort: r.ListenPort, RemoteHost: r.RemoteHost, RemotePort: r.RemotePort, TCP: &r.TCP, UDP: &r.UDP, Enabled: &r.Enabled}
+}

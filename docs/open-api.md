@@ -2,9 +2,11 @@
 
 运维平台、机器人和脚本可以直接管理 realmctl。**只需在管理端 A 上运行 `serve`**，不需要常开 realmctl 面板。客户端或浏览器通过自己的后端访问 A。A 沿用已有的直连、SSH 隧道或反向连接与 B 通信。
 
-[OpenAPI 3.1.1](../internal/web/openapi.yaml) · [Python 与 TypeScript SDK](../sdk/README.md) · [OAuth、Webhook 和出站连接器协议](integration-protocol.md) · [多机管理](fleet.md)
+[OpenAPI 3.1.1](../internal/web/openapi.yaml) · [Python、TypeScript 与 PHP 客户端](../sdk/README.md) · [OAuth、Webhook 和出站连接器协议](integration-protocol.md) · [多机管理](fleet.md)
 
 ![应用管理](images/apps-overview.webp)
+
+[多跳线路与审批操作](paths.md) · [完整双跳集成示例](xboard-integration.md) · [v0.4.0 升级与恢复](releases/v0.4.0-upgrade.md)
 
 ## 先选接入方式
 
@@ -70,7 +72,7 @@ node sdk/typescript/example.ts ./dashboard.key
   --write "$RULE_ID" --ttl 168h --key-out ./oncall.key
 ```
 
-`--rules` 限制看到的规则，`--write` 限制可修改的规则，多个 ID 用逗号隔开。省略范围表示全部可见或全部可操作，包含未来新增的规则。仅指定规则时不会授予新建权限。对只允许查看或启停的指定规则，授权还会关联规则内容。更换下一跳、监听端口、来源策略或其他关键定义后，需在应用详情中重新核对授权。
+`--rules` 限制看到的规则，`--write` 限制可修改的规则，多个 ID 用逗号隔开。省略范围表示全部可见或全部可操作，包含未来新增的规则。仅指定规则时不会授予新建权限。另授 `rules:create` 可在指定现有规则的同时创建符合条件的新规则。对只允许查看或启停的指定规则，授权还会关联规则内容。更换下一跳、监听端口、来源策略或其他关键定义后，需在应用详情中重新核对授权。
 
 不同节点可使用完全不同的权限。下例在 A 仅看状态，在 B 查看全部规则并只启停一条。将 ID 替换为实际值，在授权文件中删除用不到的字段。不要传空的规则数组。
 
@@ -89,6 +91,8 @@ node sdk/typescript/example.ts ./dashboard.key
 ./realmctl app grant oncall --grants ./grants.json --key-out ./bot.key
 ./realmctl app update "$APP_ID" --grants ./grants.json --ttl 720h
 ./realmctl app audit "$APP_ID"
+./realmctl app pause "$APP_ID"
+./realmctl app resume "$APP_ID"
 ./realmctl app rotate "$APP_ID" --key-out ./bot-next.key
 ./realmctl app revoke "$APP_ID"
 ```
@@ -105,8 +109,24 @@ node sdk/typescript/example.ts ./dashboard.key
 | `metrics:read` | 读取整机收发量和速率。另有规则读取权时包含获准的双侧计量和暂停状态 | 节点状态 |
 | `alerts:read` | 读取告警摘要。满足[完整规则授权](integration-protocol.md#流量和配额)时可结合计量权限读取配额 | 节点状态 |
 | `events:read` | 订阅实时快照或配置事件通知 | 节点状态 |
+| `rules:create`、`rules:update` | 在资源范围内分别授予创建或修改 | 规则与目标读取 |
+| `rules:delete` | 删除获准规则 | 读取规则 |
+| `rules:manage_own` | 启停、修改和删除本应用自建规则 | 规则与目标读取 |
+| `business:read`、`ports:read` | 分别允许业务资料与端口池查询 | 节点状态 |
+| `paths:read`、`paths:write` | 读取与编排线路 | 编排另需线路、规则、目标读取及每个动作的权限 |
+| `proposals:read`、`proposals:submit`、`proposals:cancel` | 查申请、提交和取消 | 提交、取消都需申请读取，提交还需相应操作权限 |
+| `health:read`、`health:check` | 查样本、触发已授权检测 | 线路读取，检测另需健康读取 |
+| `test-points:read` | 读取已允许应用访问的测试点 | 线路读取 |
 
-系统按节点分别核验应用授权、用户权限和被控端授予 A 的权限。`can_create`、`can_toggle`、`can_edit` 可用于控制按钮。最终判断发生在写入时。
+系统按节点分别核验应用授权、用户权限和被控端授予 A 的权限。`can_create`、`can_toggle`、`can_edit` 可用于控制按钮。服务器和规则的 `permissions.actions` 分别列出创建、更新、删除、启停的判断结果。`direct` 允许直接执行，`request` 需要审批，`deny` 表示拒绝。同时有直接和申请的范围显示 `mixed`，必须以具体预览为准。整条线路或整批规则预览会给出 `can_execute`、`can_submit` 和 `requires_approval`。修改目标和启停状态要同时满足两项授权。审批和实际写入前会再次核验。
+
+原来未设置模式的 `rules:write` 和指定规则的启停权限继续有效。新授权建议先登记业务资料，选择允许的下一跳与落地端点。对新模式仅勾选操作权限、又未登记业务资料或明确匹配目标时，服务端会拒绝该写入。不要为规避配置检查而放宽旧授权。
+
+### 应用范围与暂停
+
+`grant --grants` 和 `update --grants` 接受[按整行匹配的条件和分组示例](xboard-integration.md#三种模式与最小权限)。省略 `mode` 的旧授权沿用原权限，绝不会因升级自动得到新 scope。新的应用请显式选择 `read`、`request` 或 `direct`。旧的无限制 `rules:write` 权限很大，先核对现有应用，再启用第三方写入。仅限定已有 ID 时，另行授予 `rules:create` 可在获准条件下新建。
+
+暂停、修改授权及轮换会终止旧 OAuth 会话、清除旧待发事件并使原授权版本失效。怀疑泄露时先暂停，再核对队列和已生效配置，轮换后确认接入方安全再恢复。`app approve` 和 `app deny` 只处理 **OAuth 授权码**，变更申请由独立面板审批。
 
 ## 跨机接入
 

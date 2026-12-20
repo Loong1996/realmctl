@@ -229,7 +229,7 @@ func (c *Collector) reconcile(ctx context.Context, now time.Time, backend string
 	return nil
 }
 func (c *Collector) updateKernel(ctx context.Context, now time.Time, backend string, p plan) bool {
-	if c.loadErr {
+	if c.loadErr || c.failed.Load() {
 		return false
 	}
 	if len(p.slots) == 0 && len(c.data.Kernels) == 0 {

@@ -17,14 +17,16 @@ import (
 	"sync"
 	"time"
 
+	"realmctl/internal/ops"
 	"realmctl/internal/storage"
 	"realmctl/internal/store"
 )
 
 const (
-	Retention     = 24 * time.Hour
-	MaxOperations = 2048
-	MaxDeliveries = 1024
+	Retention        = 24 * time.Hour
+	MaxOperations    = 2048
+	MaxRegistryBytes = 32 << 20
+	MaxDeliveries    = 1024
 )
 
 var ErrUnavailable = errors.New("应用数据不可用，请核对数据目录、权限和 integrations.json")
@@ -65,6 +67,11 @@ type Receipt struct {
 	Created  time.Time `json:"created_at"`
 }
 type Operation struct {
+	Tenant      string         `json:",omitempty"`
+	RequestHash string         `json:",omitempty"`
+	ArchiveNote string         `json:",omitempty"`
+	Authority   string         `json:",omitempty"`
+	Edits       []ops.RuleEdit `json:",omitempty"`
 	Receipt
 	AppID     string
 	Principal string
@@ -90,6 +97,9 @@ type Token struct {
 	Used                                                             []string
 }
 type Event struct {
+	Tenant   string    `json:"tenant,omitempty"`
+	Resource string    `json:"resource_id,omitempty"`
+	Status   string    `json:"status,omitempty"`
 	ID       string    `json:"id"`
 	Type     string    `json:"type"`
 	Time     time.Time `json:"at"`
@@ -101,6 +111,11 @@ type Event struct {
 	Revision string    `json:"revision,omitempty"`
 }
 type Delivery struct {
+	Boundary   string   `json:",omitempty"`
+	Authority  string   `json:",omitempty"`
+	Servers    []string `json:",omitempty"`
+	Proposal   bool     `json:",omitempty"`
+	Path       bool     `json:",omitempty"`
 	Event      Event
 	Attempt    int
 	Next       time.Time
@@ -124,8 +139,8 @@ type State struct {
 	Observed       map[string]Observation
 }
 type Observation struct {
-	Online, Running bool
-	Alert, Revision string
+	Online, Running        bool
+	Alert, Revision, Quota string
 }
 type DB struct {
 	mu      sync.RWMutex
@@ -139,7 +154,16 @@ type DB struct {
 // publishes the new contents only after writing an atomic, private file.
 func Open(dir string) *DB {
 	db := &DB{dir: dir}
-	raw, err := os.ReadFile(filepath.Join(dir, "integrations.json"))
+	filename := filepath.Join(dir, "integrations.json")
+	info, err := os.Lstat(filename)
+	if err == nil && (!info.Mode().IsRegular() || info.Size() > MaxRegistryBytes*2) {
+		db.err = ErrUnavailable
+		return db
+	}
+	var raw []byte
+	if err == nil {
+		raw, err = os.ReadFile(filename)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		db.current = State{Version: 1}
 	} else if err != nil || json.Unmarshal(raw, &db.current) != nil || db.current.Version != 1 {
@@ -176,7 +200,7 @@ func (s *State) init() {
 }
 func (s *State) Prune(now time.Time) {
 	for k, v := range s.Operations {
-		if !v.Created.Add(Retention).After(now) {
+		if v.Status != "outcome_unknown" && v.Status != "pending" && !v.Created.Add(Retention).After(now) {
 			delete(s.Operations, k)
 		}
 	}
@@ -217,7 +241,14 @@ func (db *DB) Update(fn func(*State) error) error {
 	if err = fn(&next); err != nil {
 		return err
 	}
+	priorSize := len(raw)
 	raw, err = json.Marshal(next)
+	if len(raw) > MaxRegistryBytes && len(raw) > priorSize {
+		return ErrLimit
+	}
+	if free, ok := storage.Free(db.dir); ok && free < uint64(len(raw))+(1<<20) {
+		return ErrUnavailable
+	}
 	if err != nil {
 		return ErrUnavailable
 	}
@@ -249,7 +280,11 @@ func (db *DB) Record(row Audit) error {
 	defer db.auditMu.Unlock()
 	row.At = time.Now().UTC()
 	name := filepath.Join(db.dir, "app-audit.jsonl")
-	if info, e := os.Stat(name); e == nil && info.Size() >= storage.AuditRotation {
+	info, e := os.Lstat(name)
+	if e == nil && !info.Mode().IsRegular() {
+		return ErrUnavailable
+	}
+	if e == nil && info.Size() >= storage.AuditRotation {
 		if err := os.Rename(name, name+".1"); err != nil {
 			return err
 		}
@@ -272,7 +307,11 @@ func (db *DB) Audit(app string, limit int) ([]Audit, error) {
 	}
 	out := []Audit{}
 	for _, suffix := range []string{".1", ""} {
-		f, err := os.Open(filepath.Join(db.dir, "app-audit.jsonl"+suffix))
+		path := filepath.Join(db.dir, "app-audit.jsonl"+suffix)
+		if fi, e := os.Lstat(path); e == nil && !fi.Mode().IsRegular() {
+			return nil, ErrUnavailable
+		}
+		f, err := os.Open(path)
 		if os.IsNotExist(err) {
 			continue
 		}
@@ -302,4 +341,43 @@ func (db *DB) Audit(app string, limit int) ([]Audit, error) {
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
+}
+
+// Expired callbacks and legacy receipts must disappear even if the
+// application stops making writes. A quiet cycle performs no disk write.
+func (db *DB) Collect(now time.Time) error {
+	if db.err != nil {
+		return db.err
+	}
+	st := db.Read()
+	needed := false
+	for _, d := range st.Deliveries {
+		a, ok := st.Apps[d.Event.AppID]
+		if !ok || !a.Expires.After(now) || a.HookKeyID != d.Generation || !d.Event.Time.Add(Retention).After(now) {
+			needed = true
+			break
+		}
+	}
+	for _, v := range st.Operations {
+		if v.Status != "outcome_unknown" && v.Status != "pending" && !v.Created.Add(Retention).After(now) {
+			needed = true
+			break
+		}
+	}
+	for _, v := range st.Authorizations {
+		if !v.Expires.After(now) {
+			needed = true
+			break
+		}
+	}
+	for _, v := range st.Tokens {
+		if !v.RefreshExpires.After(now) {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return nil
+	}
+	return db.Update(func(next *State) error { next.Prune(now); return nil })
 }

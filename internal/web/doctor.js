@@ -7,10 +7,12 @@ function storageReport(disk) {
   if (!disk) return null;
   const entries = [
     ["运行日志", bytes(disk.log_bytes) + " / " + bytes(disk.log_limit)],
-    ["流量记录", bytes(disk.traffic_bytes)],
+    ["流量记录", bytes(disk.traffic_bytes) + (disk.traffic_limit ? " / " + bytes(disk.traffic_limit) : "")],
     ["配置历史 · " + disk.history_count + " 份", bytes(disk.history_bytes)],
     ["应用审计", bytes(disk.audit_bytes) + " / 约 " + bytes(2 * (disk.audit_rotation_bytes || 2097152))],
     ["配置与告警", bytes(disk.state_bytes)],
+    ...(disk.workflow_bytes === undefined ? [] : [["线路资料", bytes(disk.catalog_bytes)], ["申请与操作回执", bytes(disk.workflow_bytes)],
+      ["健康历史", bytes(disk.health_bytes)], ["暂存文件", bytes(disk.cache_bytes)]]),
   ];
   return h("section", { class: "group disk-report" },
     h("div", { class: "disk-title" }, h("h3", {}, "本机存储"), h("span", {}, "可用 ", bytes(disk.free_bytes))),
@@ -20,7 +22,7 @@ function storageReport(disk) {
     disk.legacy_conflict && h("p", { class: "caution" }, "同名 .legacy 归档已存在，相关日志暂停写入。请先将旧档移到安全位置。"),
     disk.incomplete && hint("部分文件状态不可读，统计可能不完整。"),
     hint("运行日志共用 64 MiB。标准输出和错误输出各保留 4 份，每份 8 MiB。"),
-    hint("流量记录保留最近 ", disk.traffic_days || 93, " 个记录日、", disk.traffic_months || 24, " 个记录月和累计值。容量随规则和目标数量变化，没有固定的 MiB 上限。"));
+    hint("流量记录保留最近 ", disk.traffic_days || 93, " 个记录日、", disk.traffic_months || 24, " 个记录月和累计值。", disk.traffic_oversize ? "原文件超过安全读取上限，请先备份核对。" : disk.traffic_limit ? "达到容量上限时优先保留配额周期和累计值。" : "此版本按记录周期保留。"));
 }
 
 export function openDoctor() {

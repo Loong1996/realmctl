@@ -1,3 +1,4 @@
+import { workPage, clearDrafts } from "./work.js";
 import { showApps } from "./integrations.js";
 import { authenticated, login, logout, request } from "./api.js";
 import { lens } from "./glass.js";
@@ -23,7 +24,7 @@ const devicePages = {
   "/log": ["事件记录", "log", "events", logView],
   "/settings": ["设置", "settings", "settings", settingsView],
 };
-const pages = { ...devicePages, ...fleetPages };
+const pages = { ...devicePages, ...fleetPages, "/work": ["线路与审批", "layers"] };
 function route() {
   const [path, query] = location.hash.slice(1).split("?");
   const params = new URLSearchParams(query);
@@ -48,6 +49,7 @@ let requestedPage = null;
 function showLogin(expired) {
   stopFeed(true);
   loading?.abort();
+  clearDrafts();
   active = null;
   pendingRule = null;
   clearFilters();
@@ -60,6 +62,9 @@ function showLogin(expired) {
     name: "password", type: "password", required: true, placeholder: "面板密码或个人访问码",
     "aria-label": "面板密码", autocomplete: "current-password", autocapitalize: "none", spellcheck: "false",
   });
+  const otp = h("input", { type: "text", name: "otp", inputmode: "numeric", placeholder: "6 位动态验证码",
+    "aria-label": "动态验证码", autocomplete: "one-time-code", maxlength: 6, pattern: "[0-9]{6}" });
+  const second = h("div", { class: "password login-factor", hidden: true }, icon("shield", 19), otp);
   const reveal = iconButton("显示密码", "eye", () => {
     const hidden = password.type === "password";
     password.type = hidden ? "text" : "password";
@@ -74,13 +79,20 @@ function showLogin(expired) {
     error.textContent = "";
     busy(submit, true);
     try {
-      await login(password.value.trim());
+      await login(password.value.trim(), otp.value || undefined);
       password.value = "";
       await load();
     } catch (e) {
       showError(error, e.message);
-      password.focus();
-      password.select();
+      if (e.otp) {
+        second.hidden = false;
+        otp.required = true;
+        otp.value = "";
+        otp.focus();
+      } else {
+        password.focus();
+        password.select();
+      }
     } finally {
       busy(submit, false);
     }
@@ -89,7 +101,7 @@ function showLogin(expired) {
     h("div", { class: "login-tools glass" }, themeSwitch()),
     h("form", { class: "login glass", onsubmit: signIn },
       logo(86), h("h1", {}, "realmctl"), h("p", { class: "login-title" }, "端口转发控制台"),
-      h("div", { class: "password" }, icon("lock", 19), password, reveal), error, submit,
+      h("div", { class: "password" }, icon("lock", 19), password, reveal), second, error, submit,
       h("p", { class: "login-note" }, "使用终端中的本次密码，", h("br"), "或管理员分配的个人访问码。"),
       !window.isSecureContext && location.protocol === "http:" &&
         h("p", { class: "connection-note" }, "此 HTTP 连接未加密，建议通过 SSH 隧道或 HTTPS 访问。"),
@@ -128,10 +140,12 @@ function sidebar() {
       h("div", { class: "appearance" }, themeSwitch(), iconButton("退出登录", "logout", signOut))));
   function update(ctx) {
     const { page, ov } = ctx;
-    if (globalMode !== ctx.global) {
-      globalMode = ctx.global;
+    const extra = ctx.global && !ctx.user?.legacy && (ctx.admin || ctx.user?.can_approve);
+    const mode = extra ? "control" : ctx.global;
+    if (globalMode !== mode) {
+      globalMode = mode;
       nav.replaceChildren();
-      links = build(ctx.global ? fleetPages : devicePages);
+      links = build(extra ? { ...fleetPages, "/work": pages["/work"] } : ctx.global ? fleetPages : devicePages);
     }
     version.textContent = buildVersion;
     admin.hidden = !ctx.admin;
@@ -230,6 +244,7 @@ async function discardChanges() {
 }
 
 async function refresh(ctx) {
+  if (ctx !== active) return;
   if (await discardChanges()) await load({ preserve: true });
 }
 
@@ -283,7 +298,7 @@ async function load({ preserve = false } = {}) {
   const apiPath = path => server ? "/api/peers/servers/" + encodeURIComponent(server) + path.slice(4) : path;
   const ctx = {
     page, server, main, signOut, apiPath, sidebar: last?.sidebar || sidebar(),
-    signal, global: Object.hasOwn(fleetPages, page), reload: () => active === ctx && load({ preserve: true }),
+    signal, global: page === "/work" || Object.hasOwn(fleetPages, page), reload: () => active === ctx && load({ preserve: true }),
     openRule: (id, rule) => { pendingRule = { server: id === "local" ? "" : id, rule }; ctx.go("/rules", id); },
     go: (where, id = server) => { if (!saving && active === ctx) location.hash = link(where, id === "local" ? "" : id); },
     link: path => link(path, server),
@@ -319,7 +334,16 @@ async function load({ preserve = false } = {}) {
       history.replaceState(null, "", link("/fleet", ""));
       return load();
     }
-    if (ctx.global) {
+    if (page === "/work") {
+      stopFeed();
+      if (!ctx.admin && !user.can_approve) throw new Error("当前账号无线路管理或审批权限。");
+      const peers = await request("/api/peers", "GET", undefined, signal);
+      if (signal.aborted || !authenticated()) return;
+      Object.assign(ctx, { data: peers, ov: {}, label: "线路与审批", health: ["neutral", "管理端"] });
+      main.classList.add("work-view");
+      workPage(ctx);
+      document.title = title + " · realmctl";
+    } else if (ctx.global) {
       const frame = await request("/api/fleet" + (preserve ? "?refresh=1" : ""), "GET", undefined, signal);
       if (signal.aborted || !authenticated()) return;
       const online = frame.servers.filter(n => n.online).length;
@@ -373,7 +397,7 @@ async function load({ preserve = false } = {}) {
           !ctx.local && button("退出登录", "logout", signOut, "secondary"))));
   }
   active = ctx;
-  if (!ctx.user?.legacy) startFeed(acceptFrame);
+  if (!ctx.user?.legacy && page !== "/work") startFeed(acceptFrame, ctx.global ? "" : ctx.server || "local");
   ctx.sidebar.update(ctx);
   if (last) last.main.replaceWith(main);
   else app.replaceChildren(h("div", { class: "window" }, ctx.sidebar.node, main));
@@ -430,12 +454,12 @@ load();
 // replacing the form or the list under the operator's pointer.
 function acceptFrame(frame) {
   const ctx = active;
-  if (!ctx || !isCurrent(ctx) || saving || ctx.main.inert || ctx.failed) return;
+  if (!ctx || ctx.page === "/work" || !isCurrent(ctx) || saving || ctx.main.inert || ctx.failed) return;
   if (!frame) {
     ctx.feedState?.(false);
     return;
   }
-  if (frame.session && (frame.session.role !== ctx.user.role || frame.session.name !== ctx.user.name ||
+  if (frame.session && (frame.session.role !== ctx.user.role || !!frame.session.can_approve !== !!ctx.user.can_approve || frame.session.name !== ctx.user.name ||
     JSON.stringify(frame.session.servers) !== JSON.stringify(ctx.user.servers))) {
     document.querySelectorAll("dialog[open]").forEach(dlg => dlg.close());
     load({ preserve: true });
@@ -518,5 +542,5 @@ async function checkSharedView() {
     if (ctx.main.scrollTop > 120) toast(message, "warning");
   }
 }
-document.addEventListener("visibilitychange", () => { if (authenticated()) { visibility(acceptFrame); checkSharedView(); } });
+document.addEventListener("visibilitychange", () => { if (authenticated() && active?.page !== "/work") { visibility(acceptFrame); checkSharedView(); } });
 setInterval(() => { if (active?.ov.shared) checkSharedView(); }, 20000);

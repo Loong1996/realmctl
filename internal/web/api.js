@@ -26,18 +26,22 @@ function setToken(value) {
 }
 
 export function logout(expired = false) {
+  if (token && !expired) fetch("/api/logout", { method: "POST", keepalive: true,
+    headers: { Authorization: "Bearer " + token }, redirect: "error" }).catch(() => {});
   setToken("");
   window.dispatchEvent(new CustomEvent("signed-out", { detail: { expired } }));
 }
 
-export async function login(password) {
-  await request("/api/login", "POST", { token: password });
+export async function login(password, otp) {
+  await request("/api/login", "POST", { token: password, otp });
   setToken(password);
 }
 
-export async function request(path, method = "GET", body, signal, revision) {
+export async function request(path, method = "GET", body, signal, revision, options = {}) {
   const session = token;
   const headers = {};
+  if (options.preview) headers["X-Preview-ID"] = options.preview;
+  if (options.key) headers["Idempotency-Key"] = options.key;
   if (revision) headers["If-Match"] = '"' + revision + '"';
   if (session && path !== "/api/login") headers.Authorization = "Bearer " + session;
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -51,12 +55,18 @@ export async function request(path, method = "GET", body, signal, revision) {
       method, headers, body: JSON.stringify(body), signal: controller.signal, cache: "no-store",
     });
     if (response.status === 401) {
+      if (path === "/api/login" && (await response.json().catch(() => null))?.otp_required) {
+        const challenge = new Error("请输入验证器中的 6 位动态验证码。");
+        challenge.otp = true;
+        throw challenge;
+      }
       if (session && session === token) logout(true);
       throw new Error("密码不正确，请核对面板密码或个人访问码。");
     }
+    if (options.file && response.ok) return response.blob();
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      const error = new Error(data?.error || "请求失败（HTTP " + response.status + "），请检查转发服务。");
+      const error = new Error(data?.error || data?.code || "请求失败（HTTP " + response.status + "），请检查转发服务。");
       error.status = response.status;
       throw error;
     }
@@ -78,12 +88,13 @@ export async function request(path, method = "GET", body, signal, revision) {
 
 // A streamed fetch keeps the bearer out of URLs and browser history. Each
 // stream is bounded by the server, then renewed while the panel is active.
-export async function subscribe(signal, receive) {
+export async function subscribe(signal, receive, server = "") {
+  const url = "/api/live" + (server ? "?server=" + encodeURIComponent(server) : "");
   const session = token;
   let retry = 900;
   while (!signal.aborted && session && session === token) {
     try {
-      const res = await fetch("/api/live", { headers: { Authorization: "Bearer " + session },
+      const res = await fetch(url, { headers: { Authorization: "Bearer " + session },
         cache: "no-store", signal });
       if (res.status === 401) { if (session === token) logout(true); return; }
       if (res.status === 404) return;

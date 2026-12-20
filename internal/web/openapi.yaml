@@ -1,8 +1,8 @@
 openapi: 3.1.1
 info:
   title: realmctl Open API
-  version: 1.1.0
-  description: 仅适用于已集成 Open API 的 realmctl。默认同机接入。远程部署请替换为专用 HTTPS 接口地址。无需开启面板。禁止将应用令牌放入 URL。写入前请获取强 ETag。
+  version: 1.2.0
+  description: 使用独立服务密钥或 OAuth 访问令牌。远程部署请使用专用 HTTPS 入口。面板、审批、SSH 和本机所有者凭据均不属于本接口。先查 capabilities 与实际资源权限，按完整预览决定提交或申请。
 servers:
 - url: http://127.0.0.1:8687
   description: 本机常驻接口。远程请替换为已配置的 HTTPS 源。
@@ -96,6 +96,9 @@ paths:
           $ref: '#/components/responses/Error502'
         '503':
           $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/Offset'
+      - $ref: '#/components/parameters/Limit'
   /api/v1/alerts:
     get:
       operationId: listAlerts
@@ -298,11 +301,19 @@ paths:
           $ref: '#/components/responses/Error502'
         '503':
           $ref: '#/components/responses/Error503'
+      parameters:
+      - $ref: '#/components/parameters/Offset'
+      - $ref: '#/components/parameters/Limit'
     post:
       operationId: createRule
       summary: 新增规则
       security:
       - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - targets:read
+        - rules:create
       - OAuth:
         - servers:read
         - rules:read
@@ -313,9 +324,7 @@ paths:
       - servers:read
       - rules:read
       - targets:read
-      - rules:toggle
-      - rules:write
-      description: 需具备该节点的全部规则写入权限。
+      description: 指定规则范围时需显式授予 rules:create。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
       parameters:
       - $ref: '#/components/parameters/Match'
       - $ref: '#/components/parameters/Key'
@@ -396,6 +405,8 @@ paths:
           $ref: '#/components/responses/Error502'
         '503':
           $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
   /api/v1/servers/{serverId}/rules/{ruleId}:
     parameters:
     - $ref: '#/components/parameters/ServerId'
@@ -459,15 +470,23 @@ paths:
         - servers:read
         - rules:read
         - targets:read
+        - rules:update
+      - OAuth:
+        - servers:read
+        - rules:read
+        - targets:read
+        - rules:manage_own
+      - OAuth:
+        - servers:read
+        - rules:read
+        - targets:read
         - rules:toggle
         - rules:write
       x-required-scopes:
       - servers:read
       - rules:read
       - targets:read
-      - rules:toggle
-      - rules:write
-      description: 保留来源策略及备注。
+      description: 保留来源策略及备注。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
       parameters:
       - $ref: '#/components/parameters/Match'
       - $ref: '#/components/parameters/Key'
@@ -548,6 +567,8 @@ paths:
           $ref: '#/components/responses/Error502'
         '503':
           $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
     patch:
       operationId: toggleRule
       summary: 启停单条规则
@@ -557,11 +578,15 @@ paths:
         - servers:read
         - rules:read
         - rules:toggle
+      - OAuth:
+        - servers:read
+        - rules:read
+        - targets:read
+        - rules:manage_own
       x-required-scopes:
       - servers:read
       - rules:read
-      - rules:toggle
-      description: 仅允许一项 enabled 布尔字段。
+      description: 仅允许一项 enabled 布尔字段。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
       parameters:
       - $ref: '#/components/parameters/Match'
       - $ref: '#/components/parameters/Key'
@@ -642,11 +667,22 @@ paths:
           $ref: '#/components/responses/Error502'
         '503':
           $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
     delete:
       operationId: deleteRule
       summary: 删除规则
       security:
       - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+        - rules:delete
+      - OAuth:
+        - servers:read
+        - rules:read
+        - targets:read
+        - rules:manage_own
       - OAuth:
         - servers:read
         - rules:read
@@ -656,10 +692,7 @@ paths:
       x-required-scopes:
       - servers:read
       - rules:read
-      - targets:read
-      - rules:toggle
-      - rules:write
-      description: 请勿携带请求体。
+      description: 请勿携带请求体。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
       parameters:
       - $ref: '#/components/parameters/Match'
       - $ref: '#/components/parameters/Key'
@@ -734,6 +767,8 @@ paths:
           $ref: '#/components/responses/Error502'
         '503':
           $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
   /api/v1/servers/{serverId}/changes/preview:
     parameters:
     - $ref: '#/components/parameters/ServerId'
@@ -745,12 +780,10 @@ paths:
       - OAuth:
         - servers:read
         - rules:read
-        - rules:toggle
       x-required-scopes:
       - servers:read
       - rules:read
-      - rules:toggle
-      description: 使用规则列表 ETag。创建、更新或删除还需 rules:write 和 targets:read。
+      description: 使用规则列表 ETag。创建、更新或删除还需 rules:write 和 targets:read。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
       parameters:
       - $ref: '#/components/parameters/Match'
       requestBody:
@@ -803,6 +836,8 @@ paths:
           $ref: '#/components/responses/Error502'
         '503':
           $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
   /api/v1/servers/{serverId}/changes:
     parameters:
     - $ref: '#/components/parameters/ServerId'
@@ -814,12 +849,10 @@ paths:
       - OAuth:
         - servers:read
         - rules:read
-        - rules:toggle
       x-required-scopes:
       - servers:read
       - rules:read
-      - rules:toggle
-      description: 复用预览时的列表 ETag 和请求体。各子动作逐个授权。创建、更新或删除还需 rules:write 和 targets:read。
+      description: 复用预览时的列表 ETag 和请求体。各子动作逐个授权。创建、更新或删除还需 rules:write 和 targets:read。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
       parameters:
       - $ref: '#/components/parameters/Match'
       - $ref: '#/components/parameters/Key'
@@ -901,6 +934,8 @@ paths:
           $ref: '#/components/responses/Error502'
         '503':
           $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
   /api/v1/operations/{operationId}:
     parameters:
     - $ref: '#/components/parameters/OperationId'
@@ -911,13 +946,9 @@ paths:
       - appKey: []
       - OAuth:
         - servers:read
-        - rules:read
-        - rules:toggle
       x-required-scopes:
       - servers:read
-      - rules:read
-      - rules:toggle
-      description: 需要原写入权限。保留 24 小时。结果未知时尝试向节点查单，不会重发变更。
+      description: 仅能读取当前授权范围的回执。旧规则操作返回 Receipt，申请和线路任务返回 Job。结果未知时先查单。在核对前不会重发写入。
       responses:
         '200':
           description: 操作成功。
@@ -935,7 +966,1493 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Receipt'
+                $ref: '#/components/schemas/Operation'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers/{serverId}:
+    parameters:
+    - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: getServer
+      summary: 读取单个授权设备
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+      x-required-scopes:
+      - servers:read
+      description: business:read 允许读取已登记的业务资料。
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerDetail'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers/{serverId}/permissions:
+    parameters:
+    - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: getServerPermissions
+      summary: 查询节点有效权限上限
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+      x-required-scopes:
+      - servers:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerPermissions'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/servers/{serverId}/ports:
+    parameters:
+    - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: getServerPorts
+      summary: 查看端口资源
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - ports:read
+      x-required-scopes:
+      - servers:read
+      - ports:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortPool'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+    post:
+      operationId: checkPorts
+      summary: 检查指定端口或推荐连续端口
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - ports:read
+      x-required-scopes:
+      - servers:read
+      - ports:read
+      description: 只检查当前快照与预留，不预留或配置端口。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PortQuery'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortChecks'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/changes/preview:
+    post:
+      operationId: previewIntent
+      summary: 预览跨服务器变更
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      description: 只读校验。每台设备须通过对应操作授权。requires_approval 为真时应提交申请，明确拒绝时须停止。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Intent'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanPreview'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/changes:
+    post:
+      operationId: submitIntent
+      summary: 提交跨服务器变更
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - rules:read
+      x-required-scopes:
+      - servers:read
+      - rules:read
+      description: 只执行全部获准直接管理的意图。必须原样保留强 ETag、preview_id、请求体和幂等键。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      - $ref: '#/components/parameters/Preview'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Intent'
+      responses:
+        '202':
+          description: 已受理。异步执行或审批结果请主动查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/paths/preview:
+    post:
+      operationId: previewPaths
+      summary: 预览多跳线路计划
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - paths:write
+        - rules:read
+        - targets:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - paths:write
+      - rules:read
+      - targets:read
+      description: 只读校验。每台设备须通过对应操作授权。requires_approval 为真时应提交申请，明确拒绝时须停止。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PathIntent'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanPreview'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/paths:
+    post:
+      operationId: submitPaths
+      summary: 提交多跳线路计划
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - paths:write
+        - rules:read
+        - targets:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - paths:write
+      - rules:read
+      - targets:read
+      description: 只执行全部获准直接管理的意图。必须原样保留强 ETag、preview_id、请求体和幂等键。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      - $ref: '#/components/parameters/Preview'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PathIntent'
+      responses:
+        '202':
+          description: 已受理。异步执行或审批结果请主动查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+    get:
+      operationId: listPaths
+      summary: 查看逻辑线路
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      parameters:
+      - $ref: '#/components/parameters/Offset'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Paths'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/proposals/preview:
+    post:
+      operationId: previewProposal
+      summary: 预览变更申请
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - proposals:read
+        - proposals:submit
+      x-required-scopes:
+      - servers:read
+      - proposals:read
+      - proposals:submit
+      description: 只读校验。每台设备须通过对应操作授权。requires_approval 为真时应提交申请，明确拒绝时须停止。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Intent'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanPreview'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/proposals:
+    post:
+      operationId: submitProposal
+      summary: 提交变更申请
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - proposals:read
+        - proposals:submit
+      x-required-scopes:
+      - servers:read
+      - proposals:read
+      - proposals:submit
+      description: 申请固定进入待审批状态。必须原样保留强 ETag、preview_id、请求体和幂等键。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      - $ref: '#/components/parameters/Preview'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Intent'
+      responses:
+        '202':
+          description: 已受理。异步执行或审批结果请主动查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+    get:
+      operationId: listProposals
+      summary: 分页查看当前应用的申请
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - proposals:read
+      x-required-scopes:
+      - servers:read
+      - proposals:read
+      parameters:
+      - $ref: '#/components/parameters/Offset'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposals'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/paths/health:
+    get:
+      operationId: listHealth
+      summary: 分页读取授权线路的最近样本
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - health:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - health:read
+      parameters:
+      - $ref: '#/components/parameters/Offset'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/paths/check:
+    post:
+      operationId: checkPaths
+      summary: 批量调度健康检测
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - health:read
+        - health:check
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - health:read
+      - health:check
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckBatch'
+      responses:
+        '202':
+          description: 已受理。异步执行或审批结果请主动查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Queued'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/paths/{pathId}:
+    parameters:
+    - $ref: '#/components/parameters/PathId'
+    get:
+      operationId: getPath
+      summary: 查看单条线路
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Path'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+    put:
+      operationId: updatePath
+      summary: 修改或迁移线路
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - paths:write
+        - rules:read
+        - targets:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - paths:write
+      - rules:read
+      - targets:read
+      description: 先预览只包含这一项 update 的 PathIntent。此处仅发送其中的 path 对象。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      - $ref: '#/components/parameters/Preview'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PathInput'
+      responses:
+        '202':
+          description: 已受理。异步执行或审批结果请主动查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+    delete:
+      operationId: deletePath
+      summary: 删除线路并清理无引用托管规则
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - paths:write
+        - rules:read
+        - targets:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - paths:write
+      - rules:read
+      - targets:read
+      description: 先预览只包含这一项 delete 的 PathIntent。删除请求不带请求体。仅解除绑定请通过统一意图提交 detach。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      - $ref: '#/components/parameters/Key'
+      - $ref: '#/components/parameters/Preview'
+      responses:
+        '202':
+          description: 已受理。异步执行或审批结果请主动查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+            Location:
+              required: true
+              schema:
+                type: string
+                pattern: ^/api/v1/operations/[a-f0-9]{32}$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/paths/{pathId}/health:
+    parameters:
+    - $ref: '#/components/parameters/PathId'
+    get:
+      operationId: getHealth
+      summary: 读取单线路最近样本
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - health:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - health:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/paths/{pathId}/check:
+    parameters:
+    - $ref: '#/components/parameters/PathId'
+    post:
+      operationId: checkPath
+      summary: 触发指定线路健康检测
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - health:read
+        - health:check
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - health:read
+      - health:check
+      description: 不接受任意 URL、地址或端口。仅检测管理员授权的目标。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: {}
+      responses:
+        '202':
+          description: 已受理。异步执行或审批结果请主动查询。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Queued'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/proposals/{proposalId}:
+    parameters:
+    - $ref: '#/components/parameters/ProposalId'
+    get:
+      operationId: getProposal
+      summary: 读取申请与审批状态
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - proposals:read
+      x-required-scopes:
+      - servers:read
+      - proposals:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/proposals/{proposalId}/cancel:
+    parameters:
+    - $ref: '#/components/parameters/ProposalId'
+    post:
+      operationId: cancelProposal
+      summary: 取消自己的待审批申请
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - proposals:read
+        - proposals:cancel
+      x-required-scopes:
+      - servers:read
+      - proposals:read
+      - proposals:cancel
+      description: 使用最新申请 ETag。相同取消请求重复调用返回已取消结果。
+      parameters:
+      - $ref: '#/components/parameters/Match'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: {}
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '412':
+          $ref: '#/components/responses/Error412'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '428':
+          $ref: '#/components/responses/Error428'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+        '507':
+          $ref: '#/components/responses/Error507'
+  /api/v1/test-points:
+    get:
+      operationId: listTestPoints
+      summary: 查看授权 HTTPS 测试点
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - paths:read
+        - test-points:read
+      x-required-scopes:
+      - servers:read
+      - paths:read
+      - test-points:read
+      parameters:
+      - $ref: '#/components/parameters/Offset'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestPoints'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/events:
+    get:
+      operationId: listEvents
+      summary: 读取近期事件
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+        - events:read
+      x-required-scopes:
+      - servers:read
+      - events:read
+      description: 最新优先，按事件 ID 去重。stream_id 变化、窗口缺失或事件乱序时重新同步资源状态。
+      parameters:
+      - $ref: '#/components/parameters/Offset'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Events'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '405':
+          $ref: '#/components/responses/Error405'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '502':
+          $ref: '#/components/responses/Error502'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /api/v1/usage:
+    get:
+      operationId: getUsage
+      summary: 查看当前应用配额和速率
+      security:
+      - appKey: []
+      - OAuth:
+        - servers:read
+      x-required-scopes:
+      - servers:read
+      responses:
+        '200':
+          description: 操作成功。
+          headers:
+            X-Request-ID:
+              required: true
+              schema:
+                $ref: '#/components/schemas/RequestId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usage'
         '400':
           $ref: '#/components/responses/Error400'
         '401':
@@ -1225,6 +2742,20 @@ components:
             events:read: 订阅快照及事件
             rules:toggle: 按授权启停
             rules:write: 按授权新增、修改和删除规则
+            rules:create: 按范围创建规则，可与指定规则 ID 授权并用
+            rules:update: 修改获准规则
+            rules:delete: 删除获准规则
+            rules:manage_own: 修改、启停和删除本应用创建的规则
+            paths:read: 查看已授权线路
+            paths:write: 编排获准线路，仍需各跳对应的规则权限
+            health:read: 查看线路健康
+            health:check: 触发已登记线路的检测
+            proposals:read: 读取当前授权申请
+            proposals:submit: 提交申请，不能自行审批
+            proposals:cancel: 取消本应用待审批申请
+            business:read: 读取业务资料与客户端地址
+            ports:read: 读取端口使用情况并检查冲突
+            test-points:read: 读取获准的 HTTPS 测试点
   parameters:
     ServerId:
       in: path
@@ -1270,6 +2801,41 @@ components:
         pattern: ^[a-f0-9]{64}$
       description: 预览返回的 preview_id。
       required: true
+    PathId:
+      in: path
+      name: pathId
+      required: true
+      schema:
+        $ref: '#/components/schemas/PathId'
+    ProposalId:
+      in: path
+      name: proposalId
+      required: true
+      schema:
+        $ref: '#/components/schemas/ProposalId'
+    Offset:
+      in: query
+      name: offset
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 10000000
+      description: 从 0 开始的偏移量。
+    Limit:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+      description: 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。
+    Since:
+      in: query
+      name: since
+      schema:
+        type: string
+        format: date-time
+      description: 仅包含此时间之后的记录。删除和漏报通过周期性全量同步核对。
   schemas:
     ServerId:
       type: string
@@ -1303,6 +2869,20 @@ components:
       - events:read
       - rules:toggle
       - rules:write
+      - rules:create
+      - rules:update
+      - rules:delete
+      - rules:manage_own
+      - paths:read
+      - paths:write
+      - health:read
+      - health:check
+      - proposals:read
+      - proposals:submit
+      - proposals:cancel
+      - business:read
+      - ports:read
+      - test-points:read
     Capabilities:
       type: object
       additionalProperties: false
@@ -1338,6 +2918,12 @@ components:
         max_batch_size:
           type: integer
           minimum: 1
+        api_revision:
+          type: string
+        features:
+          type: array
+          items:
+            type: string
     Server:
       type: object
       additionalProperties: false
@@ -1383,6 +2969,18 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Server'
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        has_more:
+          type: boolean
     Snapshot:
       type: object
       additionalProperties: false
@@ -1397,6 +2995,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Server'
+        stream_id:
+          type: string
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+          maxItems: 50
     Alert:
       type: object
       additionalProperties: false
@@ -1490,6 +3095,19 @@ components:
           type: string
         target:
           $ref: '#/components/schemas/Target'
+        owned:
+          type: boolean
+        permissions:
+          $ref: '#/components/schemas/Permissions'
+        path_count:
+          type: integer
+          minimum: 0
+        path_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathId'
+          maxItems: 25
+          description: 仅返回可见引用的前 25 项，完整集合可按线路分页重建。
       description: 配置状态与可用操作。仅授予 targets:read 才返回 listen_addr 和 target。
     Rules:
       type: object
@@ -1503,6 +3121,18 @@ components:
           items:
             $ref: '#/components/schemas/Rule'
         can_create:
+          type: boolean
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        has_more:
           type: boolean
     RuleInput:
       type: object
@@ -1652,6 +3282,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Diff'
+        requires_approval:
+          type: boolean
     TrafficFlow:
       type: object
       additionalProperties: false
@@ -1706,15 +3338,25 @@ components:
       properties:
         scope:
           type: string
-          enum: [server, target, port]
+          enum:
+          - server
+          - target
+          - port
         ref:
           type: string
         side:
           type: string
-          enum: [host, client, upstream, combined]
+          enum:
+          - host
+          - client
+          - upstream
+          - combined
         direction:
           type: string
-          enum: [both, rx, tx]
+          enum:
+          - both
+          - rx
+          - tx
         bytes:
           type: integer
           minimum: 1
@@ -1732,7 +3374,9 @@ components:
           maximum: 100
         action:
           type: string
-          enum: [warn, pause]
+          enum:
+          - warn
+          - pause
         period_start:
           type: string
           format: date
@@ -1741,7 +3385,10 @@ components:
           format: date-time
         status:
           type: string
-          enum: [ok, warning, exceeded]
+          enum:
+          - ok
+          - warning
+          - exceeded
         paused:
           type: boolean
         incomplete:
@@ -1873,6 +3520,7 @@ components:
           - pending
           - outcome_unknown
           - rejected
+          - archived
       description: applied 表示保存和同步未报告错误。unchanged 未触发同步。saved_with_errors 已保存但同步报错。结果未知时先查单并回读配置。
     Problem:
       type: object
@@ -1900,6 +3548,30 @@ components:
           $ref: '#/components/schemas/RequestId'
         operation_id:
           $ref: '#/components/schemas/OperationId'
+        usage:
+          type: object
+          additionalProperties: false
+          required:
+          - app_pending
+          - pending_per_app
+          - created_last_hour
+          - new_per_hour
+          - hint
+          properties:
+            app_pending:
+              type: integer
+              minimum: 0
+            pending_per_app:
+              type: integer
+              minimum: 0
+            created_last_hour:
+              type: integer
+              minimum: 0
+            new_per_hour:
+              type: integer
+              minimum: 0
+            hint:
+              type: string
       description: RFC 9457。使用 code 判断，不识别的错误回退到 HTTP 状态。
     OAuthError:
       type: object
@@ -2069,6 +3741,30 @@ components:
           - alert.raised
           - alert.resolved
           - test
+          - path.created
+          - path.changed
+          - path.deleted
+          - path.down
+          - path.up
+          - path.degraded
+          - path.drift
+          - path.paused
+          - proposal.submitted
+          - proposal.approved
+          - proposal.rejected
+          - proposal.cancelled
+          - proposal.expired
+          - execution.success
+          - execution.failed
+          - execution.partial
+          - execution.conflict
+          - execution.outcome_unknown
+          - execution.rolled_back
+          - execution.rollback_failed
+          - grant.expiring
+          - capacity.warning
+          - quota.warning
+          - quota.paused
         at:
           type: string
           format: date-time
@@ -2085,7 +3781,12 @@ components:
           type: string
         revision:
           type: string
-          pattern: ^[a-f0-9]{64}$
+        tenant:
+          type: string
+        resource_id:
+          type: string
+        status:
+          type: string
     ConnectorReply:
       type: object
       additionalProperties: false
@@ -2159,6 +3860,30 @@ components:
           - preview
           - commit
           - operation
+          - server
+          - ports
+          - ports.check
+          - permissions
+          - usage
+          - paths
+          - paths.health
+          - paths.check
+          - paths.preview
+          - paths.commit
+          - path
+          - path.update
+          - path.delete
+          - path.health
+          - path.check
+          - changes.preview
+          - changes.commit
+          - proposals
+          - proposals.preview
+          - proposals.submit
+          - proposal
+          - proposal.cancel
+          - events
+          - test-points
         server_id:
           $ref: '#/components/schemas/ServerId'
         rule_id:
@@ -2177,7 +3902,1316 @@ components:
         expires_at:
           type: string
           format: date-time
+        path_id:
+          $ref: '#/components/schemas/PathId'
+        proposal_id:
+          $ref: '#/components/schemas/ProposalId'
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        since:
+          type: string
+          format: date-time
       description: 有效期不超过 120 秒。id 作为写入幂等键。动作所需条件与 v1 路由一致。
+    PathId:
+      type: string
+      pattern: ^[a-f0-9]{32}$
+      description: 逻辑线路的不透明稳定 ID。
+    ProposalId:
+      type: string
+      pattern: ^[a-f0-9]{32}$
+      description: 申请 ID 与该申请的异步操作 ID 一致。
+    Revision:
+      type: string
+      pattern: ^[a-f0-9]{64}$
+    PortRange:
+      type: object
+      additionalProperties: false
+      required:
+      - start
+      properties:
+        start:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        end:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        step:
+          type: integer
+          minimum: 1
+          maximum: 65535
+      description: 闭区间。没有 end 表示单个端口，默认步长为 1。
+    Mapping:
+      type: object
+      additionalProperties: false
+      required:
+      - listen_port
+      - client_port
+      properties:
+        listen_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        client_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+    BusinessAddress:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - kind
+      - host
+      properties:
+        id:
+          $ref: '#/components/schemas/RuleId'
+        kind:
+          type: string
+          enum:
+          - public
+          - private
+          - client
+        host:
+          type: string
+          maxLength: 253
+        mappings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mapping'
+          maxItems: 256
+    BusinessProfile:
+      type: object
+      additionalProperties: false
+      required:
+      - allow_apps
+      properties:
+        allow_apps:
+          type: boolean
+        probe_entry:
+          type: boolean
+        probe_targets:
+          type: boolean
+        roles:
+          type: array
+          items:
+            type: string
+        tags:
+          type: array
+          items:
+            type: string
+        region:
+          type: string
+        country:
+          type: string
+        city:
+          type: string
+        isp:
+          type: string
+        facility:
+          type: string
+        group:
+          type: string
+        network:
+          type: string
+        addresses:
+          type: array
+          items:
+            $ref: '#/components/schemas/BusinessAddress'
+        listen_addresses:
+          type: array
+          items:
+            type: string
+        protocols:
+          type: array
+          items:
+            type: string
+            enum:
+            - tcp
+            - udp
+        ports:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortRange'
+        reserved:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortRange'
+        excluded:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortRange'
+        next_servers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServerId'
+      description: 按授权省略内网地址、监听范围或端口池。不会返回管理凭证或落地允许清单。
+    ActionMode:
+      type: string
+      enum: [direct, request, mixed, deny]
+      description: mixed 表示不同端口或目标分别适用直接执行和申请，具体输入以预览为准。
+    ActionModes:
+      type: object
+      additionalProperties: false
+      required: [create, update, delete, toggle]
+      properties:
+        create:
+          $ref: '#/components/schemas/ActionMode'
+        update:
+          $ref: '#/components/schemas/ActionMode'
+        delete:
+          $ref: '#/components/schemas/ActionMode'
+        toggle:
+          $ref: '#/components/schemas/ActionMode'
+    Permissions:
+      type: object
+      additionalProperties: false
+      required:
+      - can_read
+      - can_update
+      - can_delete
+      - can_preview
+      - can_submit
+      - requires_approval
+      properties:
+        actions:
+          $ref: '#/components/schemas/ActionModes'
+        can_read:
+          type: boolean
+        can_create:
+          type: boolean
+        can_update:
+          type: boolean
+        can_delete:
+          type: boolean
+        can_toggle:
+          type: boolean
+        can_preview:
+          type: boolean
+        can_submit:
+          type: boolean
+        requires_approval:
+          type: boolean
+          description: 当前范围含需审批操作。整份变更是否需要审批由预览的同名字段决定。
+        denied_reason:
+          type: string
+      description: 直接执行能力按现有资源判断。混合条件由完整预览裁决，拒绝不能自动转为申请。
+    ServerPermissions:
+      type: object
+      additionalProperties: false
+      required:
+      - can_read
+      - can_create
+      - can_update
+      - can_delete
+      - can_toggle
+      - can_preview
+      - can_submit
+      - requires_approval
+      - server_id
+      - scopes
+      - mode
+      - own_only
+      - max_rules
+      - max_paths
+      properties:
+        actions:
+          $ref: '#/components/schemas/ActionModes'
+        can_read:
+          type: boolean
+        can_create:
+          type: boolean
+        can_update:
+          type: boolean
+        can_delete:
+          type: boolean
+        can_toggle:
+          type: boolean
+        can_preview:
+          type: boolean
+        can_submit:
+          type: boolean
+        requires_approval:
+          type: boolean
+          description: 当前范围含需审批操作。整份变更是否需要审批由预览的同名字段决定。
+        denied_reason:
+          type: string
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        scopes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scope'
+        mode:
+          type: string
+          enum:
+          - read
+          - request
+          - direct
+        own_only:
+          type: boolean
+        max_rules:
+          type: integer
+          minimum: 0
+        max_paths:
+          type: integer
+          minimum: 0
+    ServerDetail:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - online
+      - realm_running
+      - permissions
+      properties:
+        id:
+          $ref: '#/components/schemas/ServerId'
+        name:
+          type: string
+        online:
+          type: boolean
+        realm_running:
+          type: boolean
+        permissions:
+          $ref: '#/components/schemas/Permissions'
+        business:
+          $ref: '#/components/schemas/BusinessProfile'
+    PortPool:
+      type: object
+      additionalProperties: false
+      required:
+      - server_id
+      - used
+      - pools
+      - reserved
+      - excluded
+      properties:
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        used:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 65535
+        pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortRange'
+        reserved:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortRange'
+        excluded:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortRange'
+      description: used 仅列出可见规则。提交前仍须通过完整冲突检查。
+    PortQuery:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - listen_addr
+        - ports
+        properties:
+          listen_addr:
+            type: string
+          tcp:
+            type: boolean
+          udp:
+            type: boolean
+          ports:
+            type: array
+            items:
+              type: integer
+              minimum: 1
+              maximum: 65535
+            minItems: 1
+            maxItems: 128
+        anyOf:
+        - required:
+          - tcp
+          properties:
+            tcp:
+              const: true
+        - required:
+          - udp
+          properties:
+            udp:
+              const: true
+      - type: object
+        additionalProperties: false
+        required:
+        - listen_addr
+        - count
+        properties:
+          listen_addr:
+            type: string
+          tcp:
+            type: boolean
+          udp:
+            type: boolean
+          start:
+            type: integer
+            minimum: 0
+            maximum: 65535
+          step:
+            type: integer
+            minimum: 1
+            maximum: 65535
+          count:
+            type: integer
+            minimum: 1
+            maximum: 128
+        anyOf:
+        - required:
+          - tcp
+          properties:
+            tcp:
+              const: true
+        - required:
+          - udp
+          properties:
+            udp:
+              const: true
+    PortCheck:
+      type: object
+      additionalProperties: false
+      required:
+      - port
+      - available
+      properties:
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        available:
+          type: boolean
+        reason:
+          type: string
+    PortChecks:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - reserved
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortCheck'
+          minItems: 1
+          maxItems: 128
+        reserved:
+          type: boolean
+          enum:
+          - false
+    PathHopInput:
+      type: object
+      additionalProperties: false
+      required:
+      - server_id
+      - listen_addr
+      properties:
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        listen_addr:
+          type: string
+        listen_port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: 0 表示从端口池选择。
+        address_id:
+          $ref: '#/components/schemas/RuleId'
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        start:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        step:
+          type: integer
+          minimum: 1
+          maximum: 65535
+      description: 从入口到最后一个中转排列。start 和 step 只用于自动分配。
+    PathInput:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - enabled
+      - hops
+      - target_host
+      - target_port
+      properties:
+        name:
+          type: string
+          maxLength: 80
+        group:
+          type: string
+          maxLength: 64
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        external_id:
+          type: string
+          maxLength: 128
+        client_address_id:
+          $ref: '#/components/schemas/RuleId'
+        tcp:
+          type: boolean
+        udp:
+          type: boolean
+        enabled:
+          type: boolean
+        hops:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathHopInput'
+          minItems: 1
+          maxItems: 8
+        target_host:
+          type: string
+          maxLength: 253
+        target_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+      description: 至少一种协议。最终目标必须已登记。更新提交完整对象，external_id 一经创建不能修改。
+      anyOf:
+      - required:
+        - tcp
+        properties:
+          tcp:
+            const: true
+      - required:
+        - udp
+        properties:
+          udp:
+            const: true
+    PathEdit:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - action
+        - path
+        properties:
+          action:
+            type: string
+            enum:
+            - create
+          path:
+            $ref: '#/components/schemas/PathInput'
+      - type: object
+        additionalProperties: false
+        required:
+        - action
+        - id
+        - path
+        properties:
+          action:
+            type: string
+            enum:
+            - update
+          id:
+            $ref: '#/components/schemas/PathId'
+          path:
+            $ref: '#/components/schemas/PathInput'
+      - type: object
+        additionalProperties: false
+        required:
+        - action
+        - id
+        properties:
+          action:
+            type: string
+            enum:
+            - delete
+            - detach
+          id:
+            $ref: '#/components/schemas/PathId'
+    PathIntent:
+      type: object
+      additionalProperties: false
+      required:
+      - paths
+      properties:
+        paths:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathEdit'
+          minItems: 1
+          maxItems: 50
+    RuleGroup:
+      type: object
+      additionalProperties: false
+      required:
+      - server_id
+      - changes
+      properties:
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleEdit'
+          minItems: 1
+          maxItems: 128
+    RuleIntent:
+      type: object
+      additionalProperties: false
+      required:
+      - rules
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleGroup'
+          minItems: 1
+          maxItems: 32
+    Intent:
+      oneOf:
+      - $ref: '#/components/schemas/PathIntent'
+      - $ref: '#/components/schemas/RuleIntent'
+    PathHop:
+      type: object
+      additionalProperties: false
+      required:
+      - server_id
+      properties:
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        planned:
+          type: boolean
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        listen_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        listen_addr:
+          type: string
+        remote_host:
+          type: string
+          maxLength: 253
+        remote_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        address_id:
+          $ref: '#/components/schemas/RuleId'
+    Path:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - group
+      - priority
+      - entry_server_id
+      - tcp
+      - udp
+      - enabled
+      - status
+      - hops
+      properties:
+        id:
+          $ref: '#/components/schemas/PathId'
+        name:
+          type: string
+          maxLength: 80
+        group:
+          type: string
+          maxLength: 64
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        external_id:
+          type: string
+          maxLength: 128
+        client_address_id:
+          $ref: '#/components/schemas/RuleId'
+        tcp:
+          type: boolean
+        udp:
+          type: boolean
+        enabled:
+          type: boolean
+        app_id:
+          type: string
+        tenant:
+          type: string
+        client_host:
+          type: string
+          maxLength: 253
+        client_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        entry_server_id:
+          $ref: '#/components/schemas/ServerId'
+        hops:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathHop'
+          minItems: 1
+          maxItems: 8
+        status:
+          type: string
+          enum:
+          - enabled
+          - disabled
+        revision:
+          $ref: '#/components/schemas/Revision'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        permissions:
+          $ref: '#/components/schemas/Permissions'
+      description: 客户端、真实地址及规则标识按权限投影。计划中的新线路尚无版本和创建时间。
+    Paths:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - offset
+      - limit
+      - total
+      - has_more
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Path'
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        has_more:
+          type: boolean
+    BindingChange:
+      type: object
+      additionalProperties: false
+      required:
+      - action
+      properties:
+        action:
+          type: string
+          enum:
+          - create
+          - update
+          - delete
+          - detach
+        before:
+          $ref: '#/components/schemas/Path'
+        after:
+          $ref: '#/components/schemas/Path'
+    RuleImage:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - listen_port
+      - tcp
+      - udp
+      - enabled
+      properties:
+        name:
+          type: string
+        listen_addr:
+          type: string
+        listen_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        remote_host:
+          type: string
+          maxLength: 253
+        remote_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        tcp:
+          type: boolean
+        udp:
+          type: boolean
+        enabled:
+          type: boolean
+    RuleDelta:
+      type: object
+      additionalProperties: false
+      required:
+      - action
+      properties:
+        action:
+          type: string
+          enum:
+          - create
+          - update
+          - delete
+          - enable
+          - disable
+        id:
+          type: string
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        before:
+          $ref: '#/components/schemas/RuleImage'
+        after:
+          $ref: '#/components/schemas/RuleImage'
+    PlanStep:
+      type: object
+      additionalProperties: false
+      required:
+      - server_id
+      - status
+      - operation_id
+      - code
+      - changes
+      properties:
+        server_id:
+          $ref: '#/components/schemas/ServerId'
+        status:
+          type: string
+        operation_id:
+          type: string
+        code:
+          type: string
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleDelta'
+          maxItems: 128
+      description: 按下发顺序展示设备级回执和前后状态。预览阶段尚无操作 ID。
+    PlanPreview:
+      type: object
+      additionalProperties: false
+      required:
+      - preview_id
+      - can_execute
+      - can_submit
+      - server_ids
+      - path_ids
+      - actions
+      - path_count
+      - requires_approval
+      - reused
+      - affected_paths
+      - steps
+      - bindings
+      properties:
+        preview_id:
+          $ref: '#/components/schemas/Revision'
+        can_execute:
+          type: boolean
+        can_submit:
+          type: boolean
+          description: 所有涉及的服务器均允许提交申请。
+        server_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServerId'
+        path_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathId'
+        actions:
+          type: integer
+          minimum: 0
+        path_count:
+          type: integer
+          minimum: 0
+        requires_approval:
+          type: boolean
+        reused:
+          type: integer
+          minimum: 0
+        affected_paths:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathId'
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanStep'
+        bindings:
+          type: array
+          items:
+            $ref: '#/components/schemas/BindingChange'
+      description: 对完整意图做只读校验。提交使用 preview_id 和当前响应的强 ETag。
+    JobStatus:
+      type: string
+      enum:
+      - pending
+      - approved
+      - executing
+      - rolling_back
+      - success
+      - failed
+      - partial
+      - rejected
+      - cancelled
+      - expired
+      - conflict
+      - outcome_unknown
+      - rolled_back
+      - rollback_failed
+      - archived
+    Job:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - operation_id
+      - status
+      - revision
+      - created_at
+      - updated_at
+      - expires_at
+      - server_ids
+      - path_ids
+      - actions
+      - path_count
+      - requires_approval
+      properties:
+        id:
+          $ref: '#/components/schemas/OperationId'
+        operation_id:
+          $ref: '#/components/schemas/OperationId'
+        status:
+          $ref: '#/components/schemas/JobStatus'
+        revision:
+          $ref: '#/components/schemas/Revision'
+        code:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+        reserved_until:
+          type: string
+          format: date-time
+        review_note:
+          type: string
+        duplicate:
+          type: boolean
+        server_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServerId'
+        path_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathId'
+        actions:
+          type: integer
+          minimum: 0
+        path_count:
+          type: integer
+          minimum: 0
+        requires_approval:
+          type: boolean
+        reused:
+          type: integer
+          minimum: 0
+        affected_paths:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathId'
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanStep'
+        bindings:
+          type: array
+          items:
+            $ref: '#/components/schemas/BindingChange'
+      description: 异步申请或直接任务。详情和未精简的回执中包含步骤。partial、outcome_unknown、rollback_failed 须在管理端核对。
+    Proposals:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - offset
+      - limit
+      - total
+      - has_more
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Job'
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        has_more:
+          type: boolean
+    Operation:
+      oneOf:
+      - $ref: '#/components/schemas/Receipt'
+      - $ref: '#/components/schemas/Job'
+    HealthState:
+      type: string
+      enum:
+      - up
+      - down
+      - degraded
+      - unknown
+      - drift
+      - unverified
+      - paused
+    HopHealth:
+      type: object
+      additionalProperties: false
+      required:
+      - hop
+      - code
+      - latency_ms
+      properties:
+        hop:
+          type: integer
+          minimum: 1
+        code:
+          type: string
+        listen:
+          type: string
+        target:
+          type: string
+        latency_ms:
+          type: integer
+          minimum: 0
+    Health:
+      type: object
+      additionalProperties: false
+      required:
+      - sample_id
+      - path_id
+      - revision
+      - status
+      - tcp
+      - udp
+      - checked_at
+      - valid_until
+      - latency_ms
+      - consecutive_successes
+      - consecutive_failures
+      - code
+      properties:
+        sample_id:
+          type: string
+        path_id:
+          $ref: '#/components/schemas/PathId'
+        revision:
+          $ref: '#/components/schemas/Revision'
+        status:
+          $ref: '#/components/schemas/HealthState'
+        tcp:
+          type: string
+        udp:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+        valid_until:
+          type: string
+          format: date-time
+        latency_ms:
+          type: integer
+          minimum: 0
+        consecutive_successes:
+          type: integer
+          minimum: 0
+        consecutive_failures:
+          type: integer
+          minimum: 0
+        last_success:
+          type: string
+          format: date-time
+        code:
+          type: string
+        failed_hop:
+          type: integer
+          minimum: 1
+        entry_tcp:
+          type: string
+        end_to_end:
+          type: string
+        hops:
+          type: array
+          items:
+            $ref: '#/components/schemas/HopHealth'
+          maxItems: 8
+      description: 空 sample_id 表示从未采样。以 status 和 valid_until 判断有效性。管理连接暂不可用不等于转发失败。
+    HealthPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - offset
+      - limit
+      - total
+      - has_more
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Health'
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        has_more:
+          type: boolean
+    CheckBatch:
+      type: object
+      additionalProperties: false
+      required:
+      - path_ids
+      properties:
+        path_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathId'
+          minItems: 1
+          maxItems: 50
+    Queued:
+      type: object
+      additionalProperties: false
+      required:
+      - queued
+      - path_ids
+      properties:
+        queued:
+          type: boolean
+        path_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/PathId'
+          minItems: 1
+          maxItems: 50
+    TestPoint:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - path_id
+      - name
+      - url
+      - allow_apps
+      - public
+      - max_bytes
+      - path_status
+      properties:
+        id:
+          $ref: '#/components/schemas/OperationId'
+        path_id:
+          $ref: '#/components/schemas/PathId'
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+          pattern: ^https://
+        region:
+          type: string
+        isp:
+          type: string
+        allow_apps:
+          type: boolean
+        public:
+          type: boolean
+        probe:
+          type: boolean
+        max_bytes:
+          type: integer
+          minimum: 1
+          maximum: 1048576
+        path_status:
+          $ref: '#/components/schemas/HealthState'
+      description: 仅 public=true 的测试地址可提供给最终用户。不能转发应用令牌或线路详情。
+    TestPoints:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - offset
+      - limit
+      - total
+      - has_more
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TestPoint'
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        has_more:
+          type: boolean
+    Events:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - offset
+      - limit
+      - total
+      - has_more
+      - stream_id
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        has_more:
+          type: boolean
+        stream_id:
+          type: string
+    Activity:
+      type: object
+      additionalProperties: false
+      required:
+      - calls
+      - limited
+      - denied
+      properties:
+        calls:
+          type: integer
+          minimum: 0
+        limited:
+          type: integer
+          minimum: 0
+        denied:
+          type: integer
+          minimum: 0
+    Usage:
+      type: object
+      additionalProperties: false
+      required:
+      - pending
+      - pending_bytes
+      - pending_limit
+      - reservation_limit
+      - reservations
+      - created_last_hour
+      - new_per_hour
+      - submissions_per_minute
+      - burst
+      - concurrency
+      - protected_keys
+      - max_actions
+      - max_paths
+      - max_servers
+      - body_bytes
+      - activity
+      properties:
+        pending:
+          type: integer
+          minimum: 0
+        pending_bytes:
+          type: integer
+          minimum: 0
+        pending_limit:
+          type: integer
+          minimum: 0
+        reservation_limit:
+          type: integer
+          minimum: 0
+        reservations:
+          type: integer
+          minimum: 0
+        created_last_hour:
+          type: integer
+          minimum: 0
+        new_per_hour:
+          type: integer
+          minimum: 0
+        submissions_per_minute:
+          type: integer
+          minimum: 0
+        burst:
+          type: integer
+          minimum: 0
+        concurrency:
+          type: integer
+          minimum: 0
+        protected_keys:
+          type: integer
+          minimum: 0
+        max_actions:
+          type: integer
+          minimum: 0
+        max_paths:
+          type: integer
+          minimum: 0
+        max_servers:
+          type: integer
+          minimum: 0
+        body_bytes:
+          type: integer
+          minimum: 0
+        activity:
+          $ref: '#/components/schemas/Activity'
   responses:
     Error400:
       description: 请求格式、动作、预览或条件头无效。
@@ -2391,6 +5425,23 @@ components:
             $ref: '#/components/schemas/Problem'
     Error503:
       description: 节点不可达、授权不可核验或持久化服务异常。
+      headers:
+        X-Request-ID:
+          required: true
+          schema:
+            $ref: '#/components/schemas/RequestId'
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+            - no-store
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error507:
+      description: 资源或持久化空间不足。先恢复存储能力，再查回执，禁止盲目重交。
       headers:
         X-Request-ID:
           required: true

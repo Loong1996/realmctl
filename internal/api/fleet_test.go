@@ -108,3 +108,35 @@ func TestAlertChangesAndRetention(t *testing.T) {
 		t.Fatal("alert disclosed outside scope")
 	}
 }
+
+func TestSingleDeviceFeedSkipsOtherServers(t *testing.T) {
+	a, b := newNode(t), newNode(t)
+	b.start()
+	id := strings.TrimPrefix(a.pair(b.issue("manage"), "B"), "/api/peers/servers/")
+	a.send("POST", "/api/rules", sampleEdit(22088), "", 200)
+	a.send("GET", "/api/live?server=", nil, "", 400)
+	account, _ := reviewer(t, a, "other", id)
+	account.get("/api/live?server=local", 403)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	ts := httptest.NewServer(a.handler)
+	defer ts.Close()
+	req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/api/live?server=local", nil)
+	req.Header.Set("Authorization", "Bearer "+a.token)
+	result, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(result.Body).ReadString('\n')
+	cancel()
+	result.Body.Close()
+	var f frame
+	if err != nil || json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &f) != nil || len(f.Servers) != 1 || f.Servers[0].ID != "local" || f.Servers[0].Revision == "" || len(f.Servers[0].Rules) != 0 || strings.Contains(line, "192.0.2.6") {
+		t.Fatal("single-device response contained other data", err)
+	}
+	a.api.fleetCache.mu.Lock()
+	defer a.api.fleetCache.mu.Unlock()
+	if len(a.api.fleetCache.entries) != 0 {
+		t.Fatal("unrelated peer was sampled")
+	}
+}

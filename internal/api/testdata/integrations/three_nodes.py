@@ -8,6 +8,7 @@ import selectors
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 if not __debug__:
@@ -37,7 +38,14 @@ parser.add_argument(
 parser.add_argument(
     "--ssh-image", help="Run SSH tunnel test with the local Dockerfile.ssh image."
 )
+parser.add_argument(
+    "--paths",
+    action="store_true",
+    help="Six isolated nodes and real TCP/UDP path management.",
+)
 args = parser.parse_args()
+if args.paths and (args.ssh_image or args.reverse):
+    parser.error("Use --paths independently.")
 if args.ssh_image and (
     args.reverse
     or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*:[a-z0-9._-]+", args.ssh_image)
@@ -93,7 +101,7 @@ def boot(directory):
         shutil.copyfile(src, directory / dest)
         (directory / dest).chmod(0o755)
     run("docker", "network", "create", "--internal", test_id)
-    for node in "ABC":
+    for node in "ABCDEF" if args.paths else "ABC":
         clients[node] = subprocess.Popen(
             [
                 "docker",
@@ -183,7 +191,11 @@ def api(path, status=200, **data):
     if status >= 400:
         assert result["body"]["request_id"] == result["rid"]
     traces.append(
-        {"method": "patch" if "body" in data else "get", "path": path, **result}
+        {
+            "method": data.get("method", "PATCH" if "body" in data else "GET").lower(),
+            "path": path,
+            **result,
+        }
     )
     return result
 
@@ -353,9 +365,195 @@ def test():
     print(f"PASS {len(passed)} groups / {len(traces)} app responses", flush=True)
 
 
+def test_paths():
+    for k in "ABCDEF":
+        ask(k, "init")
+    ips = {
+        k: run("docker", "exec", name(k), "hostname", "-i").split()[0] for k in "BCDEF"
+    }
+    ids = {k: link("A", k) for k in "BCDE"}
+    assert ask("F", "destination", on=True)
+    scopes = [
+        "servers:read",
+        "business:read",
+        "ports:read",
+        "rules:read",
+        "targets:read",
+        "rules:create",
+        "rules:manage_own",
+        "paths:read",
+        "paths:write",
+        "proposals:read",
+        "proposals:submit",
+        "proposals:cancel",
+        "health:read",
+        "health:check",
+        "events:read",
+    ]
+    grants = []
+    profiles = {}
+    for k, server in ids.items():
+        row = {
+            "allow_apps": True,
+            "probe_entry": k in "BC",
+            "probe_targets": True,
+            "addresses": [
+                {
+                    "id": "main",
+                    "kind": "client" if k in "BC" else "private",
+                    "host": ips[k],
+                }
+            ],
+            "ports": [
+                {
+                    "start": 20000 if k in "BC" else 30000,
+                    "end": 20999 if k in "BC" else 30999,
+                }
+            ],
+            "listen_addresses": ["0.0.0.0"],
+            "protocols": ["tcp", "udp"],
+        }
+        if k in "BC":
+            row["next_servers"] = [ids["D"]]
+        if k in "DE":
+            row["targets"] = [{"host": ips["F"], "ports": [{"start": 18446}]}]
+        if k == "D":
+            row["next_servers"] = [ids["E"]]
+        profiles[server] = row
+        grants.append(
+            {
+                "server_id": server,
+                "mode": "request" if k == "D" else "direct",
+                "scopes": scopes,
+                "own_only": True,
+            }
+        )
+    assert ask("A", "prepare-paths", profiles=profiles, grants=grants)
+    ok("isolated manager A, front B + C, relay D + E, TCP and UDP endpoint F")
+
+    def hop(k, port):
+        return {"server_id": ids[k], "listen_addr": "0.0.0.0", "listen_port": port}
+
+    def spec(k, extra=False):
+        hops = [hop(k, 20001), hop("D", 30001)]
+        if extra:
+            hops.append(hop("E", 30002))
+        return {
+            "name": "route-" + k,
+            "external_id": "lab-" + k,
+            "group": "lab",
+            "enabled": True,
+            "tcp": True,
+            "udp": True,
+            "hops": hops,
+            "target_host": ips["F"],
+            "target_port": 18446,
+        }
+
+    def preview(intent):
+        return api("/paths/preview", method="POST", body=intent)
+
+    def submit(intent, plan, path="/paths", status=202):
+        return api(
+            path,
+            status,
+            method="POST",
+            body=intent,
+            key=secrets.token_hex(16),
+            tag=plan["tag"],
+            preview=plan["body"]["preview_id"],
+        )["body"]
+
+    def finish(job):
+        for _ in range(80):
+            state = api("/operations/" + job["id"])["body"]
+            if state["status"] not in ("approved", "executing"):
+                assert state["status"] == "success", (
+                    state["status"],
+                    state.get("code"),
+                )
+                return state
+            time.sleep(0.15)
+        raise TimeoutError("work queue")
+
+    def works(k):
+        return ask("F", "path-echo", host=ips[k])
+
+    def healthy(pid, expected):
+        prior = api("/paths/" + pid + "/health")["body"]
+        for _ in range(6):
+            if prior["status"] == expected:
+                assert prior["udp"] == "unverified"
+                return prior
+            time.sleep(3.3)
+            api("/paths/" + pid + "/check", 202, method="POST")
+            for _ in range(24):
+                time.sleep(0.2)
+                next_row = api("/paths/" + pid + "/health")["body"]
+                if next_row["sample_id"] != prior["sample_id"]:
+                    break
+            prior = next_row
+        raise AssertionError((expected, prior))
+
+    intent = {"paths": [{"action": "create", "path": spec(k)} for k in "BC"]}
+    plan = preview(intent)
+    assert plan["body"]["requires_approval"] and plan["body"]["actions"] == 3
+    submit(intent, plan, status=403)
+    pending = submit(intent, plan, "/proposals")
+    assert pending["status"] == "pending"
+    assert not works("B") and not works("C")
+    assert ask("A", "approve", id=pending["id"]) == "approved"
+    result = finish(pending)
+    assert result["steps"][0]["server_id"] == ids["D"]
+    b, c = result["path_ids"]
+    assert works("B") and works("C")
+    first = api("/paths/" + b)["body"]
+    second = api("/paths/" + c)["body"]
+    assert first["hops"][1]["rule_id"] == second["hops"][1]["rule_id"]
+    assert healthy(c, "up")["entry_tcp"] == "ok"
+    ok(
+        "mixed authorization held all writes; two 20001 listeners sharing IX 30001 passed TCP + UDP"
+    )
+    assert ask("A", "stop-controller")
+    assert works("B") and works("C")
+    assert ask("A", "start-controller")
+    assert finish(pending)["id"] == pending["id"]
+    ok("both paths served while controller offline; original receipt survived restart")
+    for g in grants:
+        g["mode"] = "direct"
+    assert ask("A", "permit-direct", grants=grants)
+    remove = {"paths": [{"action": "delete", "id": b}]}
+    deletion = preview(remove)
+    assert deletion["body"]["actions"] == 1
+    finish(submit(remove, deletion))
+    assert not works("B") and works("C")
+    ok("deletion preserved shared relay and live second path")
+    migrate = {"paths": [{"action": "update", "id": c, "path": spec("C", True)}]}
+    switched = finish(submit(migrate, preview(migrate)))
+    assert [s["server_id"] for s in switched["steps"]] == [ids["E"], ids["D"]]
+    assert works("C")
+    assert len(healthy(c, "up")["hops"]) == 3
+    ok(
+        "migrated to three real forwarding hops, downstream E then D, stable path ID and TCP + UDP"
+    )
+    assert ask("F", "destination", on=False)
+    down = healthy(c, "down")
+    assert down["failed_hop"] == 3 and down["consecutive_failures"] >= 3
+    assert ask("F", "destination", on=True)
+    assert healthy(c, "up")["consecutive_successes"] >= 2 and works("C")
+    ok("consecutive failures isolated to third hop and recovery observed")
+    remaining = {"paths": [{"action": "delete", "id": c}]}
+    finish(submit(remaining, preview(remaining)))
+    assert not works("C") and not api("/paths")["body"]["items"]
+    ok("last-reference cleanup removed the managed rules")
+    if args.trace:
+        args.trace.write_text(json.dumps(traces, ensure_ascii=False), encoding="utf-8")
+    print(f"PASS {len(passed)} groups / {len(traces)} app responses", flush=True)
+
+
 with tempfile.TemporaryDirectory(prefix="realmctl-three-") as temp:
     try:
         boot(Path(temp))
-        test()
+        test_paths() if args.paths else test()
     finally:
         teardown()

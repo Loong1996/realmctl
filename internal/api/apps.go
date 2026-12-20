@@ -82,7 +82,12 @@ func appBody(r *http.Request, dest any, limit int64) int {
 	return 0
 }
 func (s *Server) mountApps(mux *http.ServeMux) {
-	for _, path := range []string{"GET /api/apps", "POST /api/apps", "PUT /api/apps/{id}", "DELETE /api/apps/{id}", "POST /api/apps/{id}/rotate", "GET /api/apps/audit", "PUT /api/apps/{id}/webhook", "DELETE /api/apps/{id}/webhook", "POST /api/apps/{id}/test", "POST /api/apps/{id}/disconnect", "POST /api/apps/{id}/retry"} {
+	for _, path := range []string{
+		"GET /api/apps", "POST /api/apps", "PUT /api/apps/{id}", "DELETE /api/apps/{id}",
+		"POST /api/apps/{id}/rotate", "POST /api/apps/{id}/pause", "POST /api/apps/{id}/resume",
+		"GET /api/apps/audit", "PUT /api/apps/{id}/webhook", "DELETE /api/apps/{id}/webhook",
+		"POST /api/apps/{id}/test", "POST /api/apps/{id}/disconnect", "POST /api/apps/{id}/retry",
+	} {
 		mux.HandleFunc(path, s.auth(s.manageApps))
 	}
 }
@@ -121,6 +126,9 @@ func binding(r model.Rule, editable bool) string {
 	return ops.RuleRevision(r)
 }
 func bound(a integration.Entry, g integration.Grant, r model.Rule) bool {
+	if g.Owned[r.ID] {
+		return true
+	}
 	expected := a.Bindings[g.Server+"/"+r.ID]
 	if expected == "" {
 		return len(g.Rules) == 0 && !slices.Contains(g.Write, r.ID)
@@ -128,7 +136,7 @@ func bound(a integration.Entry, g integration.Grant, r model.Rule) bool {
 	// Binding is decided at registration, regardless of OAuth downscoping.
 	for _, original := range a.Grants {
 		if original.Server == g.Server {
-			return expected == binding(r, original.Allows(r.ID, "rules:write"))
+			return expected == binding(r, original.Editable(r.ID))
 		}
 	}
 	return false
@@ -153,7 +161,7 @@ func (s *Server) pinRules(ctx context.Context, entry *integration.Entry) error {
 				if !ok {
 					return errors.New("授权的规则不存在")
 				}
-				entry.Bindings[g.Server+"/"+id] = binding(r, g.Allows(id, "rules:write"))
+				entry.Bindings[g.Server+"/"+id] = binding(r, g.Editable(id))
 			}
 		}
 	}
@@ -168,7 +176,7 @@ type applicationView struct {
 	Connector   *connectorState `json:"connector,omitempty"`
 }
 
-var hookTypes = []string{"server.online", "server.offline", "server.status", "rules.changed", "alert.raised", "alert.resolved"}
+var hookTypes = append([]string{"server.online", "server.offline", "server.status", "rules.changed", "alert.raised", "alert.resolved"}, workEvents...)
 
 func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 	if operator(r).ID != "owner" {
@@ -234,6 +242,10 @@ func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/webhook"):
 		action = "webhook"
+	case strings.HasSuffix(r.URL.Path, "/pause"):
+		action = "pause"
+	case strings.HasSuffix(r.URL.Path, "/resume"):
+		action = "resume"
 	case strings.HasSuffix(r.URL.Path, "/rotate"):
 		action = "rotate"
 	case strings.HasSuffix(r.URL.Path, "/test"):
@@ -250,6 +262,10 @@ func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 		var input integration.Registration
 		if code := appBody(r, &input, 256<<10); code != 0 {
 			writeErr(w, code, "应用配置格式无效")
+			return
+		}
+		if err := s.expandGroups(&input); err != nil {
+			writeErr(w, 400, err.Error())
 			return
 		}
 		if err := input.Validate(s.Engine.Store.Snapshot(), now); err != nil {
@@ -274,6 +290,10 @@ func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 			key = a.Rotate()
 		}
 	}
+	if action == "pause" || action == "resume" {
+		a.Paused = action == "pause"
+		a.Generation = integration.Random(16)
+	}
 	if action == "rotate" {
 		key = a.Rotate()
 	}
@@ -293,12 +313,13 @@ func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 400, "请指定可公开访问的 HTTPS 地址和订阅事件")
 				return
 			}
-			if !slices.Contains(a.Scopes(), "events:read") {
+			scopes := a.Scopes()
+			if !slices.Contains(scopes, "events:read") {
 				writeErr(w, 400, "需要 events:read 权限")
 				return
 			}
 			for i, v := range in.Events {
-				if !slices.Contains(hookTypes, v) || slices.Contains(in.Events[:i], v) || strings.HasPrefix(v, "rules.") && !slices.Contains(a.Scopes(), "rules:read") || strings.HasPrefix(v, "alert.") && !slices.Contains(a.Scopes(), "alerts:read") {
+				if !slices.Contains(hookTypes, v) || !slices.Contains(scopes, eventScope(v)) || slices.Contains(in.Events[:i], v) {
 					writeErr(w, 400, "事件无效、重复或未获授权")
 					return
 				}
@@ -332,7 +353,7 @@ func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			} else {
-				if len(st.Deliveries) >= integration.MaxDeliveries {
+				if !roomForDelivery(st, id) {
 					return integration.ErrLimit
 				}
 				st.Deliveries = append(st.Deliveries, integration.Delivery{Event: integration.Event{ID: integration.Random(16), Type: "test", Time: now, AppID: id}, Next: now, Generation: a.HookKeyID})
@@ -349,12 +370,12 @@ func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 			st.ClearAuthorization(id)
 			st.ClearEvents(id)
 			for k, op := range st.Operations {
-				if op.AppID == id {
+				if op.AppID == id && op.Status != "outcome_unknown" && op.Status != "pending" {
 					delete(st.Operations, k)
 				}
 			}
 			return nil
-		case "update", "rotate":
+		case "update", "rotate", "pause", "resume":
 			st.ClearAuthorization(id)
 			st.ClearEvents(id)
 		case "webhook":

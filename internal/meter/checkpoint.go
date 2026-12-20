@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"realmctl/internal/model"
-	"realmctl/internal/store"
+	"realmctl/internal/storage"
 )
 
 // The compact checkpoint holds the cumulative changes since one specific
@@ -27,7 +27,7 @@ type recent struct {
 const recentFile = "traffic.recent.json"
 
 func (c *Collector) recoverRecent() error {
-	buf, err := os.ReadFile(filepath.Join(c.dir, recentFile))
+	buf, err := readTraffic(filepath.Join(c.dir, recentFile), storage.TrafficDeltaBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -63,20 +63,25 @@ func (c *Collector) recoverRecent() error {
 	return nil
 }
 
-func (c *Collector) persist() error {
+func (c *Collector) persist() error { return c.persistAt(c.data.Updated) }
+func (c *Collector) persistAt(at time.Time) (err error) {
+	defer func() { c.failed.Store(err != nil) }()
 	if c.loadErr {
 		return errors.New("保留无法读取的原流量记录")
 	}
 	next := c.data
 	next.Generation = model.NewToken()
-	raw, err := json.Marshal(next)
+	if at.IsZero() {
+		at = time.Now()
+	}
+	next, raw, err := fitSnapshot(next, at, storage.TrafficSnapshotBytes)
 	if err != nil {
 		return err
 	}
-	if err = store.WritePrivate(filepath.Join(c.dir, "traffic.json"), raw); err != nil {
+	if err = saveTraffic(c.dir, "traffic.json", raw, storage.TrafficSnapshotBytes); err != nil {
 		return err
 	}
-	c.data.Generation = next.Generation
+	c.data = next
 	c.pending = map[string]Bytes{}
 	c.reconfigured = false
 	_ = os.Remove(filepath.Join(c.dir, recentFile))
@@ -106,7 +111,14 @@ func (c *Collector) checkpoint(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	return store.WritePrivate(filepath.Join(c.dir, recentFile), raw)
+	if len(raw) > storage.TrafficDeltaBytes {
+		if err := c.persist(); err != nil {
+			return err
+		}
+		c.baseTime = now
+		return nil
+	}
+	return saveTraffic(c.dir, recentFile, raw, storage.TrafficDeltaBytes)
 }
 
 // Lifetime counters follow configured rules (even disabled ones) and quota

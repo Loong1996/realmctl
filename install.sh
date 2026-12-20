@@ -1,7 +1,7 @@
 #!/bin/sh
 # Linux installer for Loong1996/realmctl. It never starts or restarts a service.
-# Optional REALMCTL_CHECK_ONLY=1, REALMCTL_VERSION=vX.Y.Z, REALMCTL_HOME, REALMCTL_MIRROR,
-# REALMCTL_SHA256 (with a pinned version), REALMCTL_INSTALL_DEPS=1,
+# Optional REALMCTL_CHECK_ONLY=1, REALMCTL_VERSION=vX.Y.Z, REALMCTL_HOME, REALMCTL_DATA,
+# REALMCTL_MIRROR, REALMCTL_SHA256 (with a pinned version), REALMCTL_INSTALL_DEPS=1,
 # REALMCTL_INSTALL_REALM=auto|always|never, REALMCTL_COMPLETION=0.
 set -eu
 umask 077
@@ -182,7 +182,40 @@ need_realm=0
 if [ "$engine" = always ] || { [ "$engine" = auto ] && [ ! -x "$dest/realm" ]; }; then
   need_realm=1
 fi
+# New metering limits apply when the daemon loads its data. Inspect only
+# metadata, never run an old binary or rewrite a live checkpoint here.
+data_dir=${REALMCTL_DATA:-$dest/data}
+case "$data_dir" in /*) ;; *) data_dir="$PWD/$data_dir" ;; esac
+check_traffic() {
+  checkpoint="$data_dir/$1"
+  if [ -L "$checkpoint" ] || { [ -e "$checkpoint" ] && [ ! -f "$checkpoint" ]; }; then
+    say "注意：$1 不是普通文件，请先核对计量数据。"
+    return
+  fi
+  [ -f "$checkpoint" ] || return 0
+  size=$(stat -c %s "$checkpoint" 2>/dev/null || stat -f %z "$checkpoint" 2>/dev/null || :)
+  case "$size" in
+    ''|*[!0-9]*) say "注意：无法核对 $1 的大小，请手动检查。" ;;
+    0) say "注意：$1 为空，请核对计量数据和备份。" ;;
+    *)
+      if [ "$size" -gt "$(($2 * 1024 * 1024))" ]; then
+        say "注意：$1 超过 $2 MiB。新版会保留原文件并限制计量写入。请先备份，重启服务前核对流量与配额。"
+      fi ;;
+  esac
+}
 say "目标版本 $version · $asset · 目录 $dest"
+case "$version" in
+  v0.4.*)
+    if [ -d "$data_dir" ]; then
+      say "核对数据目录 $data_dir"
+      if [ -f "$dest/realmctl" ] && [ "$same" = 0 ]; then
+        say '升级前请备份原程序及完整数据目录。'
+        if [ -z "${REALMCTL_DATA:-}" ]; then say '服务另设数据目录时，请用 REALMCTL_DATA 指定对应路径。'; fi
+      fi
+      check_traffic traffic.json 112
+      check_traffic traffic.recent.json 16
+    fi ;;
+esac
 if [ "$check_only" = 1 ]; then
   if [ "$same" = 1 ]; then
     say 'realmctl 已匹配目标构建，无需替换。'
@@ -228,7 +261,7 @@ if [ "$version" != latest ] && [ "$installed" != "$version" ]; then
 fi
 
 if [ "$deps" = 1 ]; then
-  "$program" --data "${REALMCTL_DATA:-$dest/data}" doctor --install </dev/null
+  "$program" --data "$data_dir" doctor --install </dev/null
 fi
 if [ "$need_realm" = 1 ]; then
   say '正在准备校验过的配套 Realm…'
@@ -256,8 +289,14 @@ if [ "$completion" = 1 ] && ! "$dest/realmctl" completion install; then
 fi
 say '首次使用可在安装目录执行 sudo ./realmctl doctor，然后运行 sudo ./realmctl serve。'
 say '开机自启可使用 sudo ./realmctl service install。已有服务请在合适时间重启以加载新版。'
-if [ "$installed" = v0.3.0 ]; then
-  say '新版服务启动后，使用 sudo ./realmctl reload 查看更新方式，使用 sudo ./realmctl storage 查看存储占用。'
-  say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。'
-fi
+case "$installed" in
+  v0.3.*|v0.4.*)
+    say '新版服务启动后，使用 sudo ./realmctl reload 查看更新方式，使用 sudo ./realmctl storage 查看存储占用。'
+    say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。' ;;
+esac
+case "$installed" in
+  v0.4.*)
+    say '打开「全局总览 → 线路与审批」登记业务地址、端口池和下一跳。第三方授权在「应用接入」中设置。'
+    say '无公网 IX 可用 sudo ./realmctl ssh jump 目标机 前置机 设置跳板。两台主机都需先加入本机 SSH 清单。' ;;
+esac
 say '本机面板使用 sudo ./realmctl panel --listen 127.0.0.1:8686，远程访问建议通过 SSH 隧道。'

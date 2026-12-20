@@ -4,6 +4,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -55,6 +56,35 @@ def route(request):
     raise LookupError(request["path"])
 
 
+def request_shape(op, trace):
+    # Only the local SDK fixture exports sanitized input. Deliberately
+    # rejected test bodies need not satisfy the successful-input contract.
+    if not str(trace["status"]).startswith("2") or "query" not in trace:
+        return
+    params = [resolve(item) for item in op.get("parameters", [])]
+    query = {p["name"]: p for p in params if p["in"] == "query"}
+    for name, values in parse_qs(
+        trace["query"], keep_blank_values=True, strict_parsing=True
+    ).items():
+        assert name in query and len(values) == 1, (op["operationId"], name)
+        schema = query[name]["schema"]
+        check(int(values[0]) if schema.get("type") == "integer" else values[0], schema)
+    for p in params:
+        if p["in"] != "header" or not p.get("required"):
+            continue
+        if p["name"] == "Idempotency-Key":
+            assert trace["key_valid"]
+            continue
+        header = {"If-Match": "if_match", "X-Preview-ID": "preview"}[p["name"]]
+        check(trace[header], p["schema"])
+    if "input" in trace:
+        check(
+            trace["input"], op["requestBody"]["content"]["application/json"]["schema"]
+        )
+    else:
+        assert not op.get("requestBody", {}).get("required"), op["operationId"]
+
+
 seen = set()
 successful = set()
 streams = 0
@@ -65,6 +95,7 @@ for filename in sys.argv[1:]:
     for r in case:
         operation = route(r)
         opid = operation["operationId"]
+        request_shape(operation, r)
         code = str(r["status"])
         assert code in operation["responses"], (opid, code)
         response = resolve(operation["responses"][code])

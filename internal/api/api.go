@@ -23,9 +23,16 @@ import (
 	"realmctl/internal/render"
 	"realmctl/internal/version"
 	"realmctl/internal/web"
+	"realmctl/internal/workflow"
 )
 
 type Server struct {
+	feed        eventWindow
+	routeHealth *healthRuntime
+	workSignal  chan struct{}
+	writes      writeLimiter
+	flows       *workflow.DB
+	flowWrite   workLocks
 	invalidApps access.Failures
 	metrics     *meter.Collector
 	alarms      *alarmBook
@@ -41,7 +48,13 @@ type Server struct {
 }
 
 func New(eng *engine.Engine) *Server {
-	s := &Server{Engine: eng, apps: integration.Open(eng.DataDir), portal: newAppRuntime(), metrics: meter.New(eng.DataDir), alarms: newBook(eng.DataDir), checks: make(chan struct{}, 2)}
+	s := &Server{
+		Engine: eng, apps: integration.Open(eng.DataDir), portal: newAppRuntime(),
+		metrics: meter.New(eng.DataDir), alarms: newBook(eng.DataDir), checks: make(chan struct{}, 2),
+		feed: eventWindow{epoch: integration.Random(12)}, workSignal: make(chan struct{}, 1),
+		flows: workflow.Open(eng.DataDir),
+	}
+	s.routeHealth = newHealth(s.flows)
 	eng.Traffic = s.metrics
 	eng.Traffic.Lookup = eng.Lookup
 	// The TLS listener has a separate mux. It cannot serve the UI, change
@@ -62,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/doctor/job", s.auth(s.doctor))
 	mux.HandleFunc("POST /api/doctor/install", s.auth(s.doctor))
 	s.mountApps(mux)
+	s.mountWorkflows(mux)
 	s.mountAuthorization(mux)
 	mux.HandleFunc("GET /api/fleet", s.auth(s.fleet))
 	mux.HandleFunc("GET /api/live", s.auth(s.live))

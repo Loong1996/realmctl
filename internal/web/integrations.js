@@ -1,3 +1,4 @@
+import { scopes, workEvents, maySubscribe, policyEditor, describeGrant } from "./grant-policy.js";
 import { request } from "./api.js";
 import { h, button, iconButton, confirmAction, copyText, empty, formatTime, segment, toast } from "./ui.js";
 import { icon } from "./icons.js";
@@ -5,17 +6,19 @@ import { call, check, checked, field, hint, line, pick, selection, workSheet } f
 
 const kinds = { service: "服务密钥", oauth: "OAuth 2.0", connector: "出站连接器" };
 const glyph = { service: "code", oauth: "shield", connector: "route" };
-const labels = {
+const labels = { ...scopes,
   "servers:read": "节点状态", "rules:read": "查看规则", "rules:toggle": "启停规则",
   "rules:write": "增删改规则", "targets:read": "查看目标地址",
   "metrics:read": "流量", "alerts:read": "告警", "events:read": "实时状态",
 };
-const events = {
+const events = { ...workEvents,
   "server.online": "上线", "server.offline": "离线", "server.status": "进程变化",
   "rules.changed": "规则变化", "alert.raised": "发生告警", "alert.resolved": "告警恢复",
 };
 const permissions = [["status", "仅节点状态"], ["read", "只读规则"], ["toggle", "启停规则"], ["write", "编辑规则"]];
 const roleOf = g => permissions.filter(([key]) => key === "status" || g.scopes.includes("rules:" + key)).at(-1);
+const roleSummary = g => g.scopes.includes("rules:write") ? "编辑规则"
+  : g.scopes.some(k => ["rules:create","rules:update","rules:delete","rules:manage_own","paths:write"].includes(k)) ? "按操作授权" : roleOf(g)[1];
 const expires = row => Date.parse(row.expires_at) <= Date.now();
 const input = (label, value, other = {}) => h("input", { type: "text", "aria-label": label, value, autocomplete: "off", spellcheck: "false", ...other });
 const copy = value => button("复制", "copy", e => copyText(value, e.currentTarget), "secondary");
@@ -48,7 +51,9 @@ function grantEditor(directory, source, signal) {
     const note = hint();
     const selected = new Set(g.rule_ids || []), editable = new Set(g.write_ids || []);
     let rules, pending;
-    const canWrite = () => ["toggle", "write"].includes(level.value);
+    const advanced = policyEditor(g, name, directory, level, target, render);
+    const canToggle = () => ["toggle", "write"].includes(level.value);
+    const canWrite = () => canToggle() || advanced.controlsExisting();
     function drawRules() {
       ruleList.replaceChildren();
       if (ruleList.hidden) return;
@@ -87,7 +92,7 @@ function grantEditor(directory, source, signal) {
       writeField.hidden = !canWrite();
       target.hidden = !hasRules;
       const box = target.querySelector("input");
-      box.disabled = level.value === "write";
+      box.disabled = level.value === "write" || advanced.needsTargets();
       if (box.disabled) box.checked = true;
       ruleList.hidden = !hasRules || (visible.value === "all" && (!canWrite() || writable.value === "all"));
       note.textContent = level.value === "write" ? ruleList.hidden
@@ -100,13 +105,13 @@ function grantEditor(directory, source, signal) {
     const box = h("div", { class: "grant-box group" },
       h("div", { class: "grant-head" }, icon("server", 19), h("strong", {}, name),
         iconButton("移除授权 " + name, "close", () => { rows.delete(id); box.remove(); refresh(); })),
-      field("规则权限", level), choices, h("div", { class: "grant-fields" }, viewField, writeField), ruleList, note);
+      h("div", { class: "grant-fields" }, advanced.select, field("规则权限", level)), choices, h("div", { class: "grant-fields" }, viewField, writeField), ruleList, note, advanced.section);
     for (const item of [level, visible, writable]) item.onchange = render;
     rows.set(id, () => {
       const hasRules = level.value !== "status";
       const scopes = ["servers:read", ...checked(choices).filter(k => hasRules || k !== "targets:read")];
       if (hasRules) scopes.push("rules:read");
-      if (canWrite()) scopes.push("rules:toggle");
+      if (canToggle()) scopes.push("rules:toggle");
       if (level.value === "write") scopes.push("rules:write");
       const grant = { server_id: id, scopes };
       if (!ruleList.hidden) {
@@ -121,7 +126,7 @@ function grantEditor(directory, source, signal) {
           if (!grant.write_ids.length) throw new Error("请为 " + name + " 选择可操作规则。");
         }
       }
-      return grant;
+      return advanced.apply(grant);
     });
     list.append(box); refresh(); render();
   }
@@ -182,10 +187,10 @@ export function showApps(ctx) {
     return panel;
   }
   const summary = grants => h("ul", { class: "group integration-grants" }, grants.map(g => h("li", {},
-    h("strong", {}, nodeName(g.server_id)), h("span", {}, roleOf(g)[1]),
-    hint(g.rule_ids ? "可见 " + g.rule_ids.length + " 条" : g.scopes.includes("rules:read") ? "全部规则" : "节点状态",
+    h("strong", {}, nodeName(g.server_id)), h("span", {}, roleSummary(g)),
+    hint(g.rule_ids ? "可见 " + g.rule_ids.length + " 条" : g.scopes.includes("rules:read") ? g.own_only ? "自建规则" : g.policies || g.path_ids ? "按范围可见" : "全部规则" : "节点状态",
       g.write_ids ? " · 可操作 " + g.write_ids.length + " 条" : "",
-      ...g.scopes.filter(k => !k.startsWith("rules:") && k !== "servers:read").map(k => " · " + labels[k])), ruleDetails(g))));
+      ...g.scopes.filter(k => !["rules:read","rules:toggle","rules:write","servers:read"].includes(k)).map(k => " · " + labels[k])), describeGrant(g,nodeName), ruleDetails(g))));
   function downloadSpec(event) {
     event.preventDefault();
     const link = event.currentTarget;
@@ -215,10 +220,10 @@ export function showApps(ctx) {
       h("a", { href: "openapi.yaml", download: "realmctl-v1.yaml", onclick: downloadSpec, class: "btn secondary" }, icon("download", 17), "OpenAPI"));
     const rows = apps.items.map(app => {
       const live = app.kind === "connector" && app.connector?.connected;
-      const status = expires(app) ? "已过期" : app.webhook_failed ? "投递失败" :
+      const status = app.paused ? "已暂停" : expires(app) ? "已过期" : app.webhook_failed ? "投递失败" :
         app.kind === "connector" ? live ? "已连接" : "等待连接" : app.kind === "oauth" ? app.oauth_sessions + " 个会话" : "有效";
       return h("button", { type: "button", class: "integration-row", onclick: () => detail(app) },
-        title(app), h("div", { class: "app-state" }, h("span", { class: expires(app) || app.webhook_failed ? "warn" : (app.kind === "connector" && !live || app.kind === "oauth" && !app.oauth_sessions) ? "waiting" : "" }, status),
+        title(app), h("div", { class: "app-state" }, h("span", { class: app.paused || expires(app) || app.webhook_failed ? "warn" : (app.kind === "connector" && !live || app.kind === "oauth" && !app.oauth_sessions) ? "waiting" : "" }, status),
           hint(app.grants.length + " 台服务器")), icon("next", 16));
     });
     page("应用接入", navigation("apps"), intro,
@@ -278,8 +283,8 @@ export function showApps(ctx) {
       }
       if (kind.value === "connector") payload.connector_url = receiver.value.trim();
       const message = summary(payload.grants);
-      if (payload.grants.some(g => g.scopes.includes("rules:write")) &&
-        !await confirmAction("授予规则编辑权限？", h("div", {}, "此权限包含删除规则和修改目标地址。请核对授权范围。", message), "确认授权", false)) return;
+      if (payload.grants.some(g => g.scopes.some(s => ["rules:write","rules:create","rules:update","rules:delete","rules:manage_own","paths:write","health:check"].includes(s))) &&
+        !await confirmAction("授予规则编辑权限？", h("div", {}, "请核对可操作范围、审批要求和应用权限。", message), "确认授权", false)) return;
       const result = await request(app ? root(app) : "/api/apps", app ? "PUT" : "POST", payload);
       if (result.key) showKey(result.app, result.key);
       else { await home(); toast("应用权限已更新"); }
@@ -309,6 +314,12 @@ export function showApps(ctx) {
             await request(root(app) + "/webhook", "DELETE"); await home();
           }, "link remove"))),
       line(secondary("编辑权限", () => edit(app), "edit"),
+        change(app.paused ? "恢复应用" : "暂停应用", "lock", async () => {
+          if (!await confirmAction(app.paused ? "恢复应用？" : "暂停应用？",
+            app.paused ? "有效服务密钥可继续使用。恢复前请确认应用仍然可信。" : "此应用的请求和令牌将停止生效，已配置的转发保持运行。",
+            app.paused ? "恢复" : "暂停", !app.paused)) return;
+          await post(app.paused ? "resume" : "pause", app.paused ? "已恢复" : "已暂停");
+        }, "secondary"),
         change("轮换密钥", "sync", async () => {
           if (!await confirmAction("轮换密钥？", "原密钥和已签发的 OAuth 令牌立即失效。请及时更新接入服务。", "轮换密钥")) return;
           const result = await request(root(app) + "/rotate", "POST");
@@ -319,15 +330,13 @@ export function showApps(ctx) {
         }, "secondary"),
         secondary("查看审计", () => run(() => audit(app.id)), "log")));
     actions(back(), change("撤销应用", "trash", async () => {
-      if (!await confirmAction("撤销应用？", "将删除「" + app.name + "」的授权、待发事件和操作回执。已保存的转发规则保持不变。", "撤销应用")) return;
+      if (!await confirmAction("撤销应用？", "将删除「" + app.name + "」的授权和待发事件。未核对的回执和已保存的规则会保留。", "撤销应用")) return;
       await request(root(app), "DELETE"); await home(); toast("应用已撤销");
     }, "danger"));
   }
   function hook(app) {
     const endpoint = input("Webhook 地址", app.webhook_url, { type: "url", placeholder: "https://example.org/events" });
-    const options = Object.entries(events).filter(([k]) => app.grants.some(g => g.scopes.includes("events:read")
-      && (!k.startsWith("rules.") || g.scopes.includes("rules:read"))
-      && (!k.startsWith("alert.") || g.scopes.includes("alerts:read"))));
+    const options = Object.entries(events).filter(([k]) => app.grants.some(g => maySubscribe(g, k)));
     const subscriptions = selection("订阅事件", options.map(([k, name]) => check(name, k, app.webhook_events?.includes(k))));
     page("订阅 Webhook", title(app), field("Webhook 地址", endpoint, "请使用公网 HTTPS 地址，不含查询参数和密钥。"),
       options.length ? subscriptions : hint("请先为应用开启「实时状态」权限。"),

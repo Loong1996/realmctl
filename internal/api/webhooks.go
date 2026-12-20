@@ -14,13 +14,14 @@ import (
 
 	"realmctl/internal/integration"
 	"realmctl/internal/model"
+	"realmctl/internal/workflow"
 )
 
 // MonitorIntegrations is owned by serve, so closing the Web UI cannot stop
 // callbacks. No network activity is scheduled unless the owner registers it.
 func (s *Server) MonitorIntegrations(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, fn := range []func(context.Context){s.observeLoop, s.deliveryLoop, s.connectorLoop} {
+	for _, fn := range []func(context.Context){s.observeLoop, s.deliveryLoop, s.connectorLoop, s.workLoop, s.healthLoop, s.maintenance} {
 		wg.Add(1)
 		go func(fn func(context.Context)) { defer wg.Done(); fn(ctx) }(fn)
 	}
@@ -41,14 +42,21 @@ func (s *Server) observeLoop(ctx context.Context) {
 }
 func (s *Server) observeHooks(ctx context.Context) {
 	state := s.apps.Read()
+	if s.apps.Err() != nil || s.flows.Err() != nil || len(state.Apps) == 0 {
+		return
+	}
+	catalog := s.flows.Read()
+	users := s.Engine.Store.Snapshot()
+	watched := map[string]bool{}
 	ids := map[string]bool{}
 	now := time.Now().UTC()
 	for _, a := range state.Apps {
-		if a.Hook == "" || !a.Expires.After(now) {
+		if a.Paused || !a.Expires.After(now) || !s.feed.watching(a, now) || !a.SubjectValid(users) {
 			continue
 		}
+		watched[a.ID] = true
 		for _, g := range a.Grants {
-			if g.Has("events:read") {
+			if g.Has("events:read") && catalog.Enabled(g) {
 				ids[g.Server] = true
 			}
 		}
@@ -71,18 +79,20 @@ func (s *Server) observeHooks(ctx context.Context) {
 	}
 	var changes []observed
 	for _, a := range state.Apps {
-		if a.Hook == "" || !a.Expires.After(now) {
+		if !watched[a.ID] {
 			continue
 		}
 		p := integration.Principal{Entry: a, Scopes: a.Scopes()}
 		for _, n := range f.Servers {
 			g, ok := p.Grant(n.ID)
-			if !ok || !g.Has("events:read") {
+			if !ok || !g.Has("events:read") || !s.flows.Read().Enabled(g) {
 				continue
 			}
+			g = scoped(s.flows.Read(), p, g, n.NodeSummary)
 			obs := integration.Observation{Online: n.Online, Running: n.Online && n.RealmRunning}
 			if g.Has("alerts:read") {
 				obs.Alert = alertKind(n, g, p)
+				obs.Quota = quotaSignal(n, g, p)
 			}
 			key := a.ID + "/" + n.ID
 			old, exists := state.Observed[key]
@@ -110,7 +120,7 @@ func (s *Server) observeHooks(ctx context.Context) {
 			o := c.info
 			events := []integration.Event{}
 			queue := func(kind string) {
-				if !slices.Contains(app.HookEvents, kind) {
+				if !slices.Contains(app.HookEvents, kind) && !s.feed.watching(app, now) {
 					return
 				}
 				e := integration.Event{ID: integration.Random(16), Type: kind, Time: now, AppID: app.ID, Server: c.server}
@@ -139,6 +149,9 @@ func (s *Server) observeHooks(ctx context.Context) {
 			if exists && o.Online && old.Revision != "" && old.Revision != o.Revision {
 				queue("rules.changed")
 			}
+			if old.Quota != o.Quota && o.Quota != "" {
+				queue("quota." + o.Quota)
+			}
 			if old.Alert != o.Alert {
 				if o.Alert == "" {
 					queue("alert.resolved")
@@ -146,11 +159,26 @@ func (s *Server) observeHooks(ctx context.Context) {
 					queue("alert.raised")
 				}
 			}
-			if len(st.Deliveries)+len(events) > integration.MaxDeliveries {
-				continue
-			}
 			for _, event := range events {
-				st.Deliveries = append(st.Deliveries, integration.Delivery{Event: event, Generation: app.HookKeyID, Next: now})
+				event.Tenant, event.Resource = app.Tenant, c.server
+				event.Revision = workflow.Hash(o)
+				if event.Type == "rules.changed" {
+					event.Revision = o.Revision
+				}
+				if event.Type == "quota.paused" || event.Type == "quota.warning" {
+					event.Status = o.Quota
+					event.Alert = ""
+				} else if event.Alert != "" {
+					event.Status = event.Alert
+				} else if !o.Online {
+					event.Status = "offline"
+				} else {
+					event.Status = "online"
+				}
+				d := integration.Delivery{Event: event, Generation: app.HookKeyID, Next: now, Authority: app.Generation}
+				if allowedEvent(catalog, integration.Principal{Entry: app, Scopes: app.Scopes()}, d) && s.feed.remember(d) && app.Hook != "" && slices.Contains(app.HookEvents, event.Type) && roomForDelivery(st, app.ID) {
+					st.Deliveries = append(st.Deliveries, d)
+				}
 			}
 			st.Observed[key] = o
 		}
@@ -214,7 +242,7 @@ func (s *Server) deliver(parent context.Context, d integration.Delivery) {
 	invalidated := s.portal.signal(event.AppID)
 	st := s.apps.Read()
 	a, ok := st.Apps[event.AppID]
-	if !ok || !a.Expires.After(time.Now()) || a.HookKeyID != d.Generation || a.Hook == "" || d.Failed || !event.Time.Add(integration.Retention).After(time.Now()) {
+	if !ok || a.Paused || !a.Expires.After(time.Now()) || a.HookKeyID != d.Generation || a.Hook == "" || d.Failed || !event.Time.Add(integration.Retention).After(time.Now()) {
 		return
 	}
 	// A change to app permissions clears queued events, even if it keeps the
@@ -226,14 +254,8 @@ func (s *Server) deliver(parent context.Context, d integration.Delivery) {
 	if !current {
 		return
 	}
-	if event.Type != "test" {
-		p := integration.Principal{Entry: a, Scopes: a.Scopes()}
-		grant, ok := p.Grant(event.Server)
-		if !ok || !grant.Has("events:read") || !slices.Contains(a.HookEvents, event.Type) ||
-			event.Type == "rules.changed" && !grant.Has("rules:read") ||
-			(event.Type == "alert.raised" || event.Type == "alert.resolved") && !grant.Has("alerts:read") {
-			return
-		}
+	if event.Type != "test" && (!slices.Contains(a.HookEvents, event.Type) || !allowedEvent(s.flows.Read(), integration.Principal{Entry: a, Scopes: a.Scopes()}, d)) {
+		return
 	}
 	data, _ := json.Marshal(event)
 	ctx, cancel := context.WithDeadline(parent, minTime(time.Now().Add(10*time.Second), a.Expires))

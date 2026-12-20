@@ -1,0 +1,28 @@
+{
+  "paths":[
+    {
+      "action":"create",
+      "path":{
+        "name":"广州 A → 香港","external_id":"hk01-gz-a","group":"hk01","priority":10,
+        "client_address_id":"main","tcp":true,"udp":true,"enabled":true,
+        "hops":[
+          {"server_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","listen_addr":"0.0.0.0","listen_port":20001},
+          {"server_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","address_id":"inside","listen_addr":"0.0.0.0","listen_port":30001}
+        ],
+        "target_host":"192.0.2.6","target_port":443
+      }
+    },
+    {
+      "action":"create",
+      "path":{
+        "name":"广州 B → 香港","external_id":"hk01-gz-b","group":"hk01","priority":20,
+        "client_address_id":"main","tcp":true,"udp":true,"enabled":true,
+        "hops":[
+          {"server_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","listen_addr":"0.0.0.0","listen_port":20001},
+          {"server_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","address_id":"inside","listen_addr":"0.0.0.0","listen_port":30001}
+        ],
+        "target_host":"192.0.2.6","target_port":443
+      }
+    }
+  ]
+}

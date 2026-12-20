@@ -686,3 +686,27 @@ func PeerAddress(raw string) (string, error) {
 	}
 	return net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
+
+// BusinessHost shares the rule editor's canonicalization. Wildcards are
+// valid for binds only and cannot designate an upstream.
+func BusinessHost(raw string) (string, error) {
+	v, err := cleanHost(raw)
+	if err == nil {
+		if ip := net.ParseIP(v); ip != nil && (ip.IsUnspecified() || ip.IsMulticast()) {
+			return "", fmt.Errorf("目标地址不能是通配地址或多播地址")
+		}
+	}
+	return v, err
+}
+
+func SystemPorts(st model.State) []int {
+	out := []int{22, controlPort()}
+	peer, _ := portOf(st.Settings.PeerListen)
+	panel, _ := portOf(st.Settings.APIListen)
+	for _, p := range []int{peer, panel, st.IntegrationPort} {
+		if p > 0 {
+			out = append(out, p)
+		}
+	}
+	return out
+}

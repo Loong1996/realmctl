@@ -11,6 +11,7 @@ import (
 	"realmctl/internal/integration"
 	"realmctl/internal/model"
 	"realmctl/internal/ops"
+	"realmctl/internal/workflow"
 )
 
 var requestKey = regexp.MustCompile(`^[A-Za-z0-9._-]{16,100}$`)
@@ -19,7 +20,7 @@ var strongTag = regexp.MustCompile(`^"[0-9a-f]{64}"$`)
 func (v *externalRequest) validator(g integration.Grant, n NodeSummary, id string) string {
 	// Bind a validator to the representation, principal, resource and target
 	// transaction. The peer still checks the actual config version under lock.
-	data, _ := json.Marshal([]any{v.app.ID, v.app.Generation, g, n.Role, n.SupportsTransactions, n.Revision, id})
+	data, _ := json.Marshal([]any{v.app.ID, v.app.Generation, g, n.Role, n.SupportsTransactions, n.Revision, id, v.server.flows.Read().Profiles[g.Server]})
 	return `"` + integration.Digest(string(data)) + `"`
 }
 func (v *externalRequest) rules(g integration.Grant, parts []string) {
@@ -38,7 +39,7 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		v.fail(403, "scope_denied")
 		return
 	}
-	if id != "" && !g.Sees(id) {
+	if id != "" && !g.Sees(id) && !g.Has("rules:create") && !g.Has("rules:manage_own") {
 		v.fail(404, "not_found")
 		return
 	}
@@ -48,12 +49,30 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		if !ok {
 			return
 		}
+		c := v.server.flows.Read()
+		g = scoped(c, v.app, g, node)
 		rows := []map[string]any{}
 		for _, row := range node.Rules {
 			if id != "" && row.ID != id || !g.Sees(row.ID) || !bound(v.app.Entry, g, row) {
 				continue
 			}
-			rows = append(rows, projectRule(v.app, g, node, row))
+			item := projectRule(v.app, g, node, row)
+			rights := ability(c, v.app, g, node, &row)
+			item["can_toggle"] = rights["can_toggle"]
+			item["can_edit"] = rights["can_update"]
+			item["permissions"] = rights
+			item["owned"] = g.Owned[row.ID]
+			if g.Has("paths:read") {
+				refs := []string{}
+				for _, pid := range c.References(g.Server, row.ID) {
+					if pathsAuthorized(v.app, c, c.Paths[pid], "paths:read") {
+						refs = append(refs, pid)
+					}
+				}
+				item["path_count"] = len(refs)
+				item["path_ids"] = refs[:min(25, len(refs))]
+			}
+			rows = append(rows, item)
 		}
 		if id != "" && len(rows) == 0 {
 			v.fail(404, "not_found")
@@ -63,7 +82,13 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		if id != "" {
 			v.send(200, rows[0])
 		} else {
-			v.send(200, map[string]any{"items": rows, "can_create": node.Role == "manage" && node.SupportsTransactions && g.Allows("", "rules:write")})
+			out := map[string]any{"items": rows}
+			if r.URL.RawQuery != "" {
+				p, _ := v.page()
+				out = pageOf(rows, p)
+			}
+			out["can_create"] = ability(c, v.app, g, node, nil)["can_create"]
+			v.send(200, out)
 		}
 		return
 	}
@@ -79,7 +104,7 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		v.method("GET, PUT, PATCH, DELETE")
 		return
 	}
-	if !g.Has("rules:toggle") || !batch && r.Method != "PATCH" && !g.Allows(id, "rules:write") || r.Method == "PATCH" && !g.Allows(id, "rules:toggle") {
+	if !g.CanChange() || g.Mode == integration.ReadOnly || len(g.Paths) > 0 {
 		v.fail(403, "scope_denied")
 		return
 	}
@@ -132,7 +157,8 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		v.fail(code, "invalid_body")
 		return
 	}
-	if !edits.Valid() {
+	edits, normalized := canonicalBatch(edits)
+	if !normalized {
 		v.fail(400, "invalid_changes")
 		return
 	}
@@ -144,7 +170,7 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 			need = "rules:write"
 			scope = need
 		}
-		if !g.Allows(e.ID, need) {
+		if !g.CanAct(e.Action, true) {
 			v.fail(403, "scope_denied")
 			return
 		}
@@ -156,6 +182,18 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 	if !preview && (!requestKey.MatchString(key) || len(r.Header.Values("Idempotency-Key")) != 1) {
 		v.fail(400, "invalid_idempotency_key")
 		return
+	}
+	if !preview {
+		release, acquired := v.server.flowWrite.acquire(r.Context(), g.Server, "key:"+integration.Digest(v.app.ID+"\x00"+key))
+		if !acquired {
+			v.fail(503, "write_interrupted")
+			return
+		}
+		defer release()
+		if !v.valid() {
+			v.fail(401, "invalid_token")
+			return
+		}
 	}
 	node, peer, ok := v.node(g)
 	if !ok {
@@ -169,12 +207,13 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		v.fail(409, "upgrade_required")
 		return
 	}
+	g = scoped(v.server.flows.Read(), v.app, g, node)
 	before := map[string]model.Rule{}
 	for _, row := range node.Rules {
 		before[row.ID] = row
 	}
 	for _, rid := range ruleIDs {
-		if row, found := before[rid]; found && !bound(v.app.Entry, g, row) {
+		if row, found := before[rid]; found && (!g.Sees(rid) || !bound(v.app.Entry, g, row)) {
 			v.fail(403, "grant_changed")
 			return
 		}
@@ -188,8 +227,16 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		v.fail(400, "preview_required")
 		return
 	}
-	op := integration.Operation{AppID: v.app.ID, Principal: v.app.Subject, Scope: scope, KeyHash: integration.Digest(v.app.ID + "\x00" + key), Signature: signature, Response: 202,
-		Receipt: integration.Receipt{ID: integration.Random(16), Created: time.Now().UTC(), Server: g.Server, Action: "batch", RuleIDs: ruleIDs, Status: "pending", RuleID: id}}
+	op := integration.Operation{
+		Tenant: v.app.Tenant, AppID: v.app.ID, Principal: v.app.Subject, Scope: scope,
+		Authority: grantHash(v.app, g), RequestHash: integration.Digest(node.Revision + string(raw)),
+		KeyHash: integration.Digest(v.app.ID + "\x00" + key), Signature: signature,
+		Edits: edits.Changes, Response: 202,
+		Receipt: integration.Receipt{
+			ID: integration.Random(16), Created: time.Now().UTC(), Server: g.Server,
+			Action: "batch", RuleIDs: ruleIDs, Status: "pending", RuleID: id,
+		},
+	}
 	if !batch {
 		op.Action = edits.Changes[0].Action
 		if r.Method == "PATCH" {
@@ -198,21 +245,69 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		}
 	}
 	if !preview {
+		if _, hit, err := v.server.flows.Replay(v.app.ID, op.KeyHash, signature, time.Now().UTC()); hit || err != nil {
+			if err == nil {
+				err = workflow.ErrReuse
+			}
+			v.flowError(err)
+			return
+		}
 		existing, found := findOperation(v.server.apps.Read(), op)
 		if found {
 			v.replay(existing, op)
 			return
 		}
 	}
+	for _, rid := range ruleIDs {
+		if _, found := before[rid]; !found {
+			// A concurrent delete invalidates a previously visible resource.
+			if tag != v.validator(g, node, id) {
+				v.fail(412, "stale_revision")
+				return
+			}
+			v.fail(404, "not_found")
+			return
+		}
+	}
+	catalog := v.server.flows.Read()
+	decision := batchDecision(catalog, v.app, g, node, edits, false)
+	if !decision.Allowed() {
+		v.fail(403, decision.Reason)
+		return
+	}
+	if decision.Mode == integration.Request && !preview {
+		v.fail(403, "approval_required")
+		return
+	}
+	// Do not use the validator as an oracle for a visible but non-writable
+	// rule. A denied operation remains a denial even with another rule's ETag.
 	if tag != v.validator(g, node, id) {
 		v.fail(412, "stale_revision")
 		return
 	}
-	for _, rid := range ruleIDs {
-		if _, found := before[rid]; !found {
-			v.fail(404, "not_found")
+	if !preview && g.Limited() {
+		done, ok := v.admitWrite(len(edits.Changes))
+		if !ok {
 			return
 		}
+		defer done()
+	}
+	held := v.server.flows.Held(g.Server, "", time.Now())
+	for _, e := range edits.Changes {
+		if e.Rule != nil && held[e.Rule.ListenPort] {
+			v.fail(409, "port_held")
+			return
+		}
+	}
+	var claim *workflow.CatalogReservation
+	if !preview {
+		var err error
+		claim, err = v.server.flows.Reserve(workflow.Plan{Steps: []workflow.Step{{Server: g.Server, Batch: edits}}})
+		if err != nil {
+			v.flowError(err)
+			return
+		}
+		defer claim.Release()
 	}
 	if !preview {
 		var prev integration.Operation
@@ -224,7 +319,7 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 				prev = old
 				return integration.ErrSkip
 			}
-			if len(st.Operations) >= integration.MaxOperations {
+			if !roomForOperation(st, op) {
 				return integration.ErrLimit
 			}
 			st.Operations[op.ID] = op
@@ -285,11 +380,14 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 			}
 			items = append(items, diff)
 		}
-		v.send(200, map[string]any{"preview_id": previewID, "changed": result.Count, "items": items})
+		v.send(200, map[string]any{"preview_id": previewID, "changed": result.Count, "items": items, "requires_approval": decision.Mode == integration.Request})
 		return
 	}
 	if status == 200 {
 		v.applyResult(&op, result, node, g)
+		if result.Status != "outcome_unknown" && v.server.recordDirect(r.Context(), v.app, g.Server, edits, result, claim) != nil {
+			op.Response, op.Problem, op.Status = 502, "outcome_unknown", "outcome_unknown"
+		}
 	} else {
 		op.Response, op.Problem, op.Status = statusFor(status), publicError(status, false), "rejected"
 		if op.Response == 502 {
@@ -301,7 +399,7 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 
 func statusFor(status int) int {
 	switch status {
-	case 400, 403, 404, 412, 429:
+	case 400, 403, 404, 412, 429, 507:
 		return status
 	}
 	return 502
@@ -318,6 +416,8 @@ func publicError(status int, preview bool) string {
 		return "stale_revision"
 	case 429:
 		return "operation_limit"
+	case 507:
+		return "insufficient_storage"
 	}
 	if preview {
 		return "preview_unavailable"
@@ -344,7 +444,7 @@ func validTargetResult(row model.RuleReceipt, id string, b ops.RuleEdits, previe
 }
 func findOperation(state integration.State, op integration.Operation) (integration.Operation, bool) {
 	for _, old := range state.Operations {
-		if old.AppID == op.AppID && old.Principal == op.Principal && old.KeyHash == op.KeyHash && old.Created.Add(integration.Retention).After(time.Now()) {
+		if old.AppID == op.AppID && old.Principal == op.Principal && old.KeyHash == op.KeyHash && (old.Created.Add(integration.Retention).After(time.Now()) || old.Status == "outcome_unknown" || old.Status == "pending") {
 			return old, true
 		}
 	}
@@ -373,6 +473,9 @@ func (v *externalRequest) saveAndRespond(op integration.Operation, lookup bool) 
 		if !ok || current.AppID != op.AppID {
 			return integration.ErrGrant
 		}
+		if op.Status != "outcome_unknown" {
+			op.Edits = nil
+		}
 		st.Operations[op.ID] = op
 		return nil
 	})
@@ -388,6 +491,10 @@ func (v *externalRequest) saveAndRespond(op integration.Operation, lookup bool) 
 	v.respondOperation(op, lookup)
 }
 func (v *externalRequest) replay(old, op integration.Operation) {
+	if old.Authority != "" && old.Authority != op.Authority {
+		v.fail(403, "grant_changed")
+		return
+	}
 	if old.Signature != op.Signature || old.Server != op.Server {
 		v.fail(409, "key_reused")
 		return
@@ -410,17 +517,21 @@ func (v *externalRequest) respondOperation(op integration.Operation, lookup bool
 }
 func (v *externalRequest) operation(id string) {
 	op, ok := v.server.apps.Read().Operations[id]
-	if !integration.ObjectID.MatchString(id) || !ok || op.AppID != v.app.ID || op.Principal != v.app.Subject || time.Since(op.Created) >= integration.Retention {
+	if !ok && integration.ObjectID.MatchString(id) {
+		v.myJob(id, true)
+		return
+	}
+	if !integration.ObjectID.MatchString(id) || !ok || op.AppID != v.app.ID || op.Principal != v.app.Subject || time.Since(op.Created) >= integration.Retention && op.Status != "outcome_unknown" && op.Status != "pending" {
 		v.fail(404, "not_found")
 		return
 	}
 	g, ok := v.app.Grant(op.Server)
-	if !ok || !g.Has(op.Scope) {
+	if !ok || !v.server.flows.Read().Enabled(g) || op.Authority != "" && op.Authority != grantHash(v.app, g) || op.Authority == "" && !g.Has(op.Scope) {
 		v.fail(403, "scope_denied")
 		return
 	}
 	for _, rid := range op.RuleIDs {
-		if !g.Allows(rid, op.Scope) {
+		if op.Authority == "" && !g.Allows(rid, op.Scope) {
 			v.fail(403, "scope_denied")
 			return
 		}
@@ -435,6 +546,20 @@ func (v *externalRequest) operation(id string) {
 		return
 	}
 	if op.Status == "outcome_unknown" {
+		release, acquired := v.server.flowWrite.acquire(v.r.Context(), op.Server)
+		if !acquired {
+			v.fail(503, "write_interrupted")
+			return
+		}
+		defer release()
+		if saved, ok := v.server.apps.Read().Operations[id]; !ok || saved.Status != op.Status {
+			if !ok {
+				v.fail(404, "not_found")
+			} else {
+				v.respondOperation(saved, true)
+			}
+			return
+		}
 		var result model.RuleReceipt
 		if g.Server == "local" {
 			result, _ = receiptOf(v.server.Engine.Store.Snapshot(), id, "local")
@@ -446,10 +571,20 @@ func (v *externalRequest) operation(id string) {
 				}
 			}
 		}
-		if result.ID == id && configTag.MatchString(result.Revision) && (result.Status == "applied" || result.Status == "saved_with_errors" || result.Status == "unchanged") {
+		if validDirectReceipt(op, result) {
 			for _, rid := range result.Rules {
-				if !integration.RuleID.MatchString(rid) || !g.Allows(rid, op.Scope) {
+				if !integration.RuleID.MatchString(rid) || op.Authority == "" && !g.Allows(rid, op.Scope) {
 					v.fail(403, "scope_denied")
+					return
+				}
+			}
+			if len(op.Edits) > 0 && result.Revision != n.Revision {
+				v.respondOperation(op, true)
+				return
+			}
+			if len(op.Edits) > 0 {
+				if err := v.server.recordDirect(v.r.Context(), v.app, g.Server, ops.RuleEdits{Changes: op.Edits}, result, nil); err != nil {
+					v.respondOperation(op, true)
 					return
 				}
 			}

@@ -10,12 +10,57 @@
 | --- | --- | --- |
 | A 可以登录 B 的 SSH，B 没有安装 realmctl | SSH 批量安装并配对 | B 的 SSH 端口 |
 | B 已运行新版 realmctl，A 能登录 B 的 SSH | SSH 隧道加配对码 | B 的 SSH 端口 |
+| A 只能通过已授权的前置访问内网 IX | [SSH 跳板](#通过前置机管理内网-ix) | 前置机的 SSH，前置能访问 IX 的 SSH |
 | A 有到 B 管理地址的路由 | [直连配对](servers.md#第一次配对) | B 的 mTLS 接口 |
 | 只有 B 能主动访问 A | [反向配对](#被控端主动连接) | A 的 mTLS 接口 |
 
 三种管理方式都检查双向证书和逐台授权。A 和 C 可分别获得 B 的只读或管理权限。需要 A、B 相互管理时，分别建立两个方向的授权。每次操作只作用于选中的服务器。A 故障时，B 上已运行的转发可以独立继续，依赖 A 转发流量的业务仍会受影响。
 
 **管理连接和业务转发相互独立。** 开启 SSH 管理不会创建任何业务端口。要让业务走 A → B → NAS，仍需分别配置两跳转发及各自允许的来源。
+
+## 通过前置机管理内网 IX
+
+中央管理端只需能登录前置机。前置机只需能访问 IX 的 SSH 端口。IX 自己的 realmctl 服务器管理监听可以限定在 `127.0.0.1:8688`。SSH 与实际业务转发独立，业务监听仍需允许前置机访问，落地机按实际来源放行。没有公网或不能访问 GitHub 的 IX 可以使用管理端预备的离线包。
+
+在运行中央 `serve` 的同一系统账号下配置 OpenSSH，例如以下 `~/.ssh/config`。先通过可信渠道核验两端主机密钥并写入该账号的 `known_hosts`。给每台设备使用独立别名、身份、端口与密钥。示例域名、地址和路径都要替换。
+
+```sshconfig
+Host edge-a
+    HostName edge-a.example.org
+    User bridge
+    Port 2222
+    IdentityFile ~/.ssh/edge-a-key
+    IdentitiesOnly yes
+    StrictHostKeyChecking yes
+    BatchMode yes
+
+Host ix-a
+    HostName 10.22.0.10
+    User ops
+    Port 6022
+    IdentityFile ~/.ssh/ix-a-key
+    IdentitiesOnly yes
+    StrictHostKeyChecking yes
+    BatchMode yes
+```
+
+在前置机的 sshd 上可针对跳板账号限制 `AllowTcpForwarding local`、`PermitOpen 10.22.0.10:6022`，IX 上允许该管理账号向 `127.0.0.1:8688` 转发。只承担跳板的前置机不需要安装额外的代理服务，也不必允许远程执行 shell。IX 的安装、管理程序升级仍需 root 或可执行对应管理操作的非交互 sudo。可参考 [OpenSSH PermitOpen](https://man.openbsd.org/sshd_config#PermitOpen) 和 [ProxyJump 的逐机配置说明](https://man.openbsd.org/ssh_config#ProxyJump)。
+
+```sh
+# 在管理端执行。先按下文准备对应架构的离线文件并启动 v0.4.0 或更新版本的服务。
+sudo ./realmctl ssh allow edge-a ix-a
+sudo ./realmctl ssh jump ix-a edge-a
+sudo ./realmctl ssh jump
+sudo ./realmctl ssh check ix-a
+sudo ./realmctl ssh install --manage --meter ix-a
+sudo ./realmctl ssh upgrade --dry-run ix-a
+```
+
+也可以在「SSH 批量安装 → 管理跳板」选择目标和前置机。两者都必须在本机清单里，只有本机所有者能修改。目标可以写成 `ops@ix-a:6022`，跳板可以写成 `bridge@edge-a:2222`，必须和清单中授权的字符串完全一致。多个 IX 可各自绑定不同前置。面板维护一层跳板，不接受链式关系、任意转发地址、密钥或 SSH 参数。
+
+配置保存在管理端 `data/ssh_jumps.json`。自动生成的 `ssh_jump_v1.conf` 为目标和跳板共同启用严格身份检查和非交互认证，再读取现有的用户与系统配置。不要手改生成文件。OpenSSH 的目标参数通常不自动传给跳板。配置文件里应分别指定两端的用户、端口和密钥。已有原生 `ProxyJump` 也可继续使用，此时显示「沿用 OpenSSH 配置」。使用清单关系时由 realmctl 选择明确的 `-J` 跳板，并阻止额外嵌套。
+
+清除显式关系用 `sudo ./realmctl ssh direct ix-a`，之后沿用系统 OpenSSH 配置。如果本机配置另有 ProxyJump，可能仍经跳板。移除前置机授权会阻止依赖该前置机的显式关系，不能自动降级为直连。切换后请重做检查和升级预览。请勿选择仅作跳板的服务器作为批量安装目标。隔离复现步骤见[真实 SSH 与 systemd 验证](../internal/sshlink/testdata/jump/README.md)。
 
 ## 通过 SSH 批量安装
 
@@ -159,6 +204,8 @@ sudo ./realmctl peer receive
 要终止 B 发起的连接，在 B 撤销 A 的授权。A 可在自己的服务器列表移除 B。关闭 B 的入站监听不会取消它主动连接的授权。
 
 ## 全局视图
+
+单机页面仅订阅当前服务器的状态和流量，切换设备后关闭原订阅。在全局页面才汇总当前账号可见的全部节点。线路与审批页按需读取管理端保存的资料，打开列表不会依次连接每台 SSH 服务器。预览、审批前复核、执行和健康检测仍会访问相关节点。
 
 ![跨机转发拓扑](images/fleet-topology.webp)
 

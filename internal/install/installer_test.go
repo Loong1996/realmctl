@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"realmctl/internal/paths"
+	"realmctl/internal/storage"
 )
 
 // No network or service actions. The release is an isolated executable
@@ -69,7 +70,7 @@ case "$url" in
    if [ "$NO_SUMS" = yes ];then exit 1;fi
    cp "$HOME/sums" "$out";;
  https://mirror.example/*) printf bad >"$out";;
- https://github.com/Loong1996/realmctl/releases/download/v0.3.0/realmctl-linux-arm64)
+ https://github.com/Loong1996/realmctl/releases/download/v0.3.0/realmctl-linux-arm64|https://github.com/Loong1996/realmctl/releases/download/v0.4.0/realmctl-linux-arm64)
    if [ "$BAD" = yes ];then printf bad >"$out";else cp "$HOME/verified" "$out";fi;;
  *) exit 2;;
 esac
@@ -196,6 +197,65 @@ exec /bin/mv "$@"
 	run(true, "REALMCTL_SHA256="+sum, "REALMCTL_VERSION=v0.3.0", "NO_SUMS=yes")
 	if read("test install/realmctl") != fixture || read("test install/realm") != "custom" || read("test install/data/state.json") != "keep" {
 		t.Fatal("upgrade changed data or custom engine")
+	}
+	// Exercise the upgrade from the previous tag. The preview cannot run
+	// either binary, touch metering history or create the new workflow store.
+	next := strings.Replace(fixture, "v0.3.0", "v0.4.0", 1)
+	write("verified", next)
+	write("sums", fmt.Sprintf("# realmctl v0.4.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(next))))
+	data := filepath.Join(tmp, "external data")
+	if err := os.Mkdir(data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	custom := "REALMCTL_DATA=" + data
+	write("executions", "")
+	for _, file := range []struct {
+		name  string
+		limit int64
+	}{
+		{"traffic.json", storage.TrafficSnapshotBytes},
+		{"traffic.recent.json", storage.TrafficDeltaBytes},
+	} {
+		name := filepath.Join(data, file.name)
+		write(filepath.Join("external data", file.name), "first bytes")
+		if err := os.Truncate(name, file.limit); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(true, "REALMCTL_CHECK_ONLY=1", custom); strings.Contains(got, "超过") {
+			t.Fatal(got)
+		}
+		if err := os.Truncate(name, file.limit+1); err != nil {
+			t.Fatal(err)
+		}
+		got := run(true, "REALMCTL_CHECK_ONLY=1", custom)
+		if !strings.Contains(got, "v0.4.0") || !strings.Contains(got, file.name+" 超过") || !strings.Contains(got, "备份") || read("executions") != "" {
+			t.Fatal("missing read-only upgrade warning", got)
+		}
+		if got = run(true, "REALMCTL_CHECK_ONLY=1"); strings.Contains(got, file.name+" 超过") {
+			t.Fatal("wrong data directory", got)
+		}
+		if info, err := os.Stat(name); err != nil || info.Size() != file.limit+1 {
+			t.Fatal("preview changed metering history", err)
+		}
+		if err := os.Truncate(name, 11); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := run(true, "REALMCTL_VERSION=0.4.0", custom)
+	if !strings.Contains(got, "线路与审批") || !strings.Contains(got, "v0.4.0") {
+		t.Fatal("release upgrade guidance missing", got)
+	}
+	if read("test install/realmctl") != next || read("test install/realm") != "custom" || read("test install/data/state.json") != "keep" {
+		t.Fatal("upgrade changed data or custom engine")
+	}
+	if read("external data/traffic.json") != "first bytes" || read("external data/traffic.recent.json") != "first bytes" {
+		t.Fatal("changed metering files")
+	}
+	if _, err := os.Stat(filepath.Join(data, "workflows")); !os.IsNotExist(err) {
+		t.Fatal("installer initialized a service data directory", err)
+	}
+	if got := run(true); !strings.Contains(got, "未替换程序") {
+		t.Fatal(got)
 	}
 	if err := os.Symlink(dest, filepath.Join(tmp, "link")); err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"realmctl/internal/install"
+	"realmctl/internal/integration"
 	"realmctl/internal/model"
 	"realmctl/internal/peers"
 	"realmctl/internal/sshlink"
@@ -64,12 +65,13 @@ func copyRollout(job *SSHJob) *SSHJob {
 	return &copyJob
 }
 func (s *Server) sshInventory(w http.ResponseWriter, r *http.Request) {
-	hosts, err := sshlink.Inventory(s.Engine.DataDir)
+	routes, err := sshlink.Routes(s.Engine.DataDir)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"hosts": hosts, "job": s.deployments.snapshot(), "supports_updates": true})
+	w.Header().Set("ETag", `"`+routes.Revision+`"`)
+	writeJSON(w, 200, map[string]any{"hosts": routes.Hosts, "jumps": routes.Jumps, "revision": routes.Revision, "job": s.deployments.snapshot(), "supports_updates": true})
 }
 
 func (s *Server) installStatus(w http.ResponseWriter, r *http.Request) {
@@ -202,4 +204,54 @@ func (s *Server) runInstall(job *SSHJob, manage, metering, deps bool, group stri
 	q.Lock()
 	job.Done = true
 	q.Unlock()
+}
+
+// Only an owner may choose between existing inventory entries. Updating the
+// route invalidates any staged upgrade that was inspected via the old path.
+func (s *Server) setJump(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Target   string `json:"target"`
+		Via      string `json:"via"`
+		Revision string `json:"revision"`
+		Confirm  bool   `json:"confirm"`
+	}
+	if operator(r).ID != "owner" {
+		writeErr(w, 403, "仅本机所有者可以设置 SSH 跳板")
+		return
+	}
+	if appBody(r, &req, 4096) != 0 || !req.Confirm || req.Target == "" || req.Revision == "" {
+		writeErr(w, 400, "请核对并确认目标、跳板与清单版本")
+		return
+	}
+	q := &s.deployments
+	q.Lock()
+	if q.last != nil && !q.last.Done {
+		q.Unlock()
+		writeErr(w, 409, "已有安装或升级任务进行中，暂时不能切换跳板")
+		return
+	}
+	err := sshlink.SetJump(s.Engine.DataDir, req.Target, req.Via, req.Revision)
+	if err == nil {
+		q.approval = nil
+		if q.last != nil && q.last.Preview {
+			q.last.CanApply = false
+		}
+	}
+	q.Unlock()
+	if err != nil {
+		code := 400
+		if errors.Is(err, sshlink.ErrChanged) {
+			code = 412
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	s.Peers.ResetSSHPools()
+	for _, p := range s.Engine.Store.Snapshot().Servers {
+		if p.SSH == req.Target {
+			s.fleetCache.invalidate(p.ID)
+		}
+	}
+	_ = s.apps.Record(integration.Audit{Subject: "owner", Action: "ssh.jump", Code: 200})
+	s.sshInventory(w, r)
 }

@@ -1,3 +1,4 @@
+import { jumpSettings } from "./ssh-jumps.js";
 import { request } from "./api.js";
 import { h, button, iconButton, copyText, confirmAction, empty, toast } from "./ui.js";
 import { icon } from "./icons.js";
@@ -26,7 +27,7 @@ export function showTeam(ctx) {
       const access = user.role === "admin" ? "全部服务器" : (user.servers || []).map(id =>
         directory.find(n => n.id === id)?.name || "已移除的服务器").join("、");
       return h("li", { class: "actor-row" }, icon("team"),
-        h("div", {}, h("strong", {}, user.name, own && "（当前）"), hint(roles[user.role] + " · " + access)),
+        h("div", {}, h("strong", {}, user.name, own && "（当前）"), hint(roles[user.role] + (user.can_approve ? " · 可审批" : "") + " · " + access)),
         !own && iconButton("编辑账号 " + user.name, "edit", () => edit(user)),
         !own && iconButton("撤销账号 " + user.name, "trash", e => {
           const control = e.currentTarget;
@@ -52,9 +53,11 @@ export function showTeam(ctx) {
     name.required = true;
     const role = pick("账号权限", [["read", "只读"], ["operate", "启停转发与同步"], ["manage", "管理规则和来源"], ["admin", "管理员"]], user?.role || "read");
     const scope = selection("可用服务器", directory.map(n => check(n.name, n.id, user?.servers?.includes(n.id))));
+    const approve = check("允许审批所选服务器的变更申请", "review", user?.can_approve);
     const note = hint();
     const reflect = () => {
       scope.hidden = role.value === "admin";
+      approve.hidden = role.value !== "manage";
       note.textContent = ({
         admin: "管理所有服务器、授权和账号。SSH 部署、系统安装、执行程序路径与控制令牌仅限本机所有者。",
         read: "可查看状态和配置，无法修改。",
@@ -69,7 +72,7 @@ export function showTeam(ctx) {
       if (role.value === "admin" && user?.role !== "admin" &&
         !await confirmAction("授予管理员权限？", "此账号可以管理其他账号、系统设置和服务器授权。", "授予权限")) return;
       const result = await request("/api/users" + (user ? "/" + user.id : ""), user ? "PUT" : "POST",
-        { name: name.value.trim(), role: role.value, servers: checked(scope) });
+        { name: name.value.trim(), role: role.value, servers: checked(scope), can_approve: role.value === "manage" && approve.firstChild.checked });
       if (result.key) showKey(result); else await list();
     }, save, true), "primary");
     const rotate = user && button("重置访问码", "sync", () => run(async () => {
@@ -77,7 +80,7 @@ export function showTeam(ctx) {
         showKey(await request("/api/users/" + user.id + "/rotate", "POST", {}));
       }
     }, rotate, true), "link");
-    body.replaceChildren(field("账号名称", name), field("权限", role), note, scope);
+    body.replaceChildren(field("账号名称", name), field("权限", role), note, scope, approve);
     actions(rotate || "", button("返回", null, () => run(list), "secondary"), save);
     name.focus();
   }
@@ -123,7 +126,8 @@ export function openDeploy(ctx, onDone) {
   function load() {
     return run(async () => {
       w.loading();
-      const { hosts, job } = await request("/api/ssh", "GET", undefined, signal);
+      const inventory = await request("/api/ssh", "GET", undefined, signal);
+      const { hosts, job } = inventory;
       const add = h("details", { class: "work-help", open: !hosts.length },
         h("summary", {}, "如何授权 SSH 主机"),
         hint("在管理端使用运行 serve 的系统用户，先核对目标 SSH 主机密钥并配置密钥登录，再一次加入清单。可直接使用 SSH 别名。"),
@@ -141,7 +145,7 @@ export function openDeploy(ctx, onDone) {
       runInstall = button("安装并配对", "terminal", () => run(() => start(true), null, true), "primary");
       actions(...(hosts.length ? [inspect, runInstall] : [button("刷新清单", "reload", load, "primary")]));
       const parts = [hint("仅需目标 SSH 端口。目标机需 Linux、systemd、root 或免交互 sudo。管理服务只监听回环地址，连接时验证双向证书。"),
-        add, line(h("h3", {}, "已授权主机 · " + hosts.length), hosts.length && all || ""), selected,
+        add, jumpSettings(inventory, load), line(h("h3", {}, "已授权主机 · " + hosts.length), hosts.length && all || ""), selected,
         h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, deps, hint("补齐依赖需要目标机能访问系统软件源。仅检查环境不会安装软件。"), hint("关闭窗口不影响任务。重开可查看最近一次结果。"), report];
       body.replaceChildren(...(hosts.length ? parts : [parts[0], add, hint("清单为空。授权后点「刷新清单」。")]));
       if (job && !job.action) update(job);

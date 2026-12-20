@@ -63,7 +63,7 @@ func RunWithOptions(dataDir, listen string, opts Options) error {
 	}
 	srv := &http.Server{
 		Addr:              listen,
-		Handler:           handler(password, proxy),
+		Handler:           handlerWithFactors(password, proxy, newFactors(dataDir)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -117,7 +117,7 @@ func RunWithOptions(dataDir, listen string, opts Options) error {
 	return nil
 }
 
-func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
+func handlerWithFactors(password string, proxy *httputil.ReverseProxy, f *factors) http.Handler {
 	var attempts access.Failures
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setFrame(w.Header())
@@ -139,9 +139,11 @@ func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
 				w = &loginResponse{ResponseWriter: w, request: r, failures: &attempts}
 			}
 			got, form := access.Token(r)
+			code := ""
 			if login && form {
 				var body struct {
 					Token string `json:"token"`
+					OTP   string `json:"otp"`
 				}
 				raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
 				_ = r.Body.Close()
@@ -149,10 +151,18 @@ func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
 				r.ContentLength = 0
 				if err == nil && json.Unmarshal(raw, &body) == nil {
 					got = strings.TrimSpace(body.Token)
+					code = strings.TrimSpace(body.OTP)
 				}
 			}
 			if strings.HasPrefix(got, "rctl_") && proxy != nil {
+				if !f.allow(w, r, got, code, true, login) {
+					return
+				}
 				// The local API checks revocation and scope on every request.
+				if r.URL.Path == "/api/logout" {
+					writeJSON(w, 200, map[string]bool{"ok": true})
+					return
+				}
 				r = r.WithContext(context.WithValue(r.Context(), personalKey{}, got))
 				proxy.ServeHTTP(w, r)
 				return
@@ -161,7 +171,10 @@ func handler(password string, proxy *httputil.ReverseProxy) http.Handler {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "登录凭据无效"})
 				return
 			}
-			if login {
+			if !f.allow(w, r, got, code, false, login) {
+				return
+			}
+			if login || r.URL.Path == "/api/logout" {
 				writeJSON(w, 200, map[string]string{"ok": "true"})
 				return
 			}

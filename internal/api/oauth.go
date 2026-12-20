@@ -105,7 +105,7 @@ func (s *Server) serveIntegration(w http.ResponseWriter, r *http.Request) {
 	case "POST /oauth/device_authorization", "POST /oauth/token", "POST /oauth/revoke":
 		id, secret, ok := r.BasicAuth()
 		app, exists := s.apps.Read().Apps[id]
-		if !ok || len(r.Header.Values("Authorization")) != 1 || !exists || app.Kind != "oauth" || !app.Expires.After(time.Now()) ||
+		if !ok || len(r.Header.Values("Authorization")) != 1 || !exists || app.Paused || app.Kind != "oauth" || !app.Expires.After(time.Now()) ||
 			!integration.Equal(app.Hash, integration.Digest(secret)) || !app.SubjectValid(s.Engine.Store.Snapshot()) ||
 			form.Has("client_id") && form.Get("client_id") != id || form.Has("client_secret") {
 			w.Header().Set("WWW-Authenticate", `Basic realm="realmctl-oauth"`)
@@ -188,7 +188,7 @@ func (s *Server) startAuthorization(w http.ResponseWriter, f url.Values, device 
 	now := time.Now().UTC()
 	a, ok := s.apps.Read().Apps[f.Get("client_id")]
 	st := s.Engine.Store.Snapshot()
-	if !ok || a.Kind != "oauth" || !now.Before(a.Expires) || !a.SubjectValid(st) {
+	if !ok || a.Paused || a.Kind != "oauth" || !now.Before(a.Expires) || !a.SubjectValid(st) {
 		writeErr(w, 400, "invalid_client")
 		return
 	}

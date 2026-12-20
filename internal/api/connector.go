@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"sync"
 	"time"
 
@@ -24,6 +26,11 @@ type connectorPoll struct {
 	Reply   *integration.RelayReply `json:"reply,omitempty"`
 }
 type connectorRequest struct {
+	Path      string          `json:"path_id,omitempty"`
+	Proposal  string          `json:"proposal_id,omitempty"`
+	Offset    int             `json:"offset,omitempty"`
+	Limit     int             `json:"limit,omitempty"`
+	Since     string          `json:"since,omitempty"`
 	ID        string          `json:"id"`
 	Action    string          `json:"action"`
 	Server    string          `json:"server_id,omitempty"`
@@ -37,8 +44,47 @@ type connectorRequest struct {
 
 func (q connectorRequest) route() (string, string, bool) {
 	switch q.Action {
-	case "capabilities", "servers", "alerts":
+	case "capabilities", "servers", "alerts", "usage", "paths", "proposals", "events", "test-points":
 		return "GET", "/" + q.Action, true
+	case "paths.health":
+		return "GET", "/paths/health", true
+	case "paths.check":
+		return "POST", "/paths/check", true
+	case "paths.preview":
+		return "POST", "/paths/preview", true
+	case "paths.commit":
+		return "POST", "/paths", true
+	case "changes.preview":
+		return "POST", "/changes/preview", true
+	case "changes.commit":
+		return "POST", "/changes", true
+	case "proposals.preview":
+		return "POST", "/proposals/preview", true
+	case "proposals.submit":
+		return "POST", "/proposals", true
+	case "proposal", "proposal.cancel":
+		if integration.ObjectID.MatchString(q.Proposal) {
+			if q.Action == "proposal" {
+				return "GET", "/proposals/" + q.Proposal, true
+			}
+			return "POST", "/proposals/" + q.Proposal + "/cancel", true
+		}
+	case "path", "path.health", "path.check", "path.update", "path.delete":
+		if integration.ObjectID.MatchString(q.Path) {
+			base := "/paths/" + q.Path
+			switch q.Action {
+			case "path":
+				return "GET", base, true
+			case "path.update":
+				return "PUT", base, true
+			case "path.delete":
+				return "DELETE", base, true
+			case "path.health":
+				return "GET", base + "/health", true
+			case "path.check":
+				return "POST", base + "/check", true
+			}
+		}
 	case "operation":
 		if integration.ObjectID.MatchString(q.Operation) {
 			return "GET", "/operations/" + q.Operation, true
@@ -49,7 +95,11 @@ func (q connectorRequest) route() (string, string, bool) {
 	}
 	base := "/servers/" + q.Server
 	switch q.Action {
-	case "metrics", "rules":
+	case "server":
+		return "GET", base, true
+	case "ports.check":
+		return "POST", base + "/ports", true
+	case "metrics", "rules", "ports", "permissions":
 		return "GET", base + "/" + q.Action, true
 	case "create":
 		return "POST", base + "/rules", true
@@ -85,12 +135,25 @@ func (b *replyBuffer) Header() http.Header { return b.headers }
 func (b *replyBuffer) WriteHeader(n int)   { b.status = n }
 func (s *Server) connectorValid(app integration.Entry) bool {
 	current, ok := s.apps.Read().Apps[app.ID]
-	return ok && current.Kind == "connector" && current.Generation == app.Generation && time.Now().Before(current.Expires)
+	return ok && !current.Paused && current.Kind == "connector" && current.Generation == app.Generation && time.Now().Before(current.Expires)
 }
 func (s *Server) runConnectorRequest(ctx context.Context, app integration.Entry, q connectorRequest) *integration.RelayReply {
 	method, path, ok := q.route()
 	if !ok || !q.Expires.After(time.Now()) || q.Expires.After(time.Now().Add(2*time.Minute)) || !requestKey.MatchString(q.ID) || method == "GET" && len(q.Body) > 0 {
 		return &integration.RelayReply{ID: q.ID, Status: 400, Body: json.RawMessage(`{"code":"invalid_connector_request"}`)}
+	}
+	params := url.Values{}
+	if q.Limit != 0 {
+		params.Set("limit", strconv.Itoa(q.Limit))
+	}
+	if q.Offset != 0 {
+		params.Set("offset", strconv.Itoa(q.Offset))
+	}
+	if q.Since != "" {
+		params.Set("since", q.Since)
+	}
+	if len(params) > 0 {
+		path += "?" + params.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, v1Root+path, bytes.NewReader(q.Body))
 	if err != nil {
@@ -170,14 +233,14 @@ func (s *Server) connectorLoop(ctx context.Context) {
 		state := s.apps.Read()
 		for id, w := range workers {
 			a, ok := state.Apps[id]
-			if !ok || w.gen != a.Generation || !time.Now().Before(a.Expires) {
+			if !ok || a.Paused || w.gen != a.Generation || !time.Now().Before(a.Expires) {
 				w.cancel()
 				delete(workers, id)
 				s.portal.invalidate(id)
 			}
 		}
 		for _, app := range state.Apps {
-			if app.Kind != "connector" || !time.Now().Before(app.Expires) {
+			if app.Paused || app.Kind != "connector" || !time.Now().Before(app.Expires) {
 				continue
 			}
 			if _, ok := workers[app.ID]; ok {

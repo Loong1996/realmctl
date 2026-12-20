@@ -158,8 +158,8 @@ func (m *Manager) serveOperation(w http.ResponseWriter, r *http.Request, id stri
 
 // A pool is scoped to one certificate, destination and SSH route. No
 // request can reuse a connection from another authenticated server.
-func (m *Manager) transport(identity *tls.Certificate, peer model.LinkedServer) (*http.Transport, error) {
-	key := fingerprint(peer.Certificate) + "|" + peer.Address + "|" + peer.SSH
+func (m *Manager) transport(identity *tls.Certificate, peer model.LinkedServer, via string) (*http.Transport, error) {
+	key := fingerprint(peer.Certificate) + "|" + peer.Address + "|" + peer.SSH + "|" + via
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if tr := m.transports[key]; tr != nil {
@@ -174,6 +174,9 @@ func (m *Manager) transport(identity *tls.Certificate, peer model.LinkedServer) 
 		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}
 	if peer.SSH != "" {
 		tr.TLSHandshakeTimeout = 11 * time.Second
+		if via != "" {
+			tr.TLSHandshakeTimeout = 20 * time.Second
+		}
 		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return sshlink.Dial(ctx, m.store.Dir(), peer.SSH, peer.Address)
 		}
@@ -202,12 +205,13 @@ func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, pat
 	if peer.ID == fingerprint(identity.Certificate[0]) {
 		return 0, nil, errors.New("不能连接自身。不同服务器需要独立的数据目录和身份。")
 	}
+	var via string
 	if peer.SSH != "" {
-		if err := sshlink.Allowed(m.store.Dir(), peer.SSH); err != nil {
+		if via, err = sshlink.Route(m.store.Dir(), peer.SSH); err != nil {
 			return 0, nil, err
 		}
 	}
-	transport, err := m.transport(identity, peer)
+	transport, err := m.transport(identity, peer, via)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -291,4 +295,17 @@ func (m *Manager) Forward(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
+}
+
+// ResetSSHPools stops reuse after a local change of route without interrupting
+// an in-flight call. New calls re-evaluate the inventory and route first.
+func (m *Manager) ResetSSHPools() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, tr := range m.transports {
+		if parts := strings.Split(key, "|"); len(parts) == 4 && parts[2] != "" {
+			tr.CloseIdleConnections()
+			delete(m.transports, key)
+		}
+	}
 }

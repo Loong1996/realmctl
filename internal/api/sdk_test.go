@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"realmctl/internal/integration"
+	"realmctl/internal/workflow"
 )
 
 // Optional end-to-end test using the distributed SDK sources. No real
@@ -45,6 +48,12 @@ func TestSDKs(t *testing.T) {
 			h.ServeHTTP(w, r)
 			return
 		}
+		input, readErr := io.ReadAll(io.LimitReader(r.Body, 257<<10))
+		if readErr != nil {
+			t.Error("reading SDK fixture request")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(input))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		for k, v := range rec.Header() {
@@ -54,9 +63,14 @@ func TestSDKs(t *testing.T) {
 		_, _ = w.Write(rec.Body.Bytes())
 		mu.Lock()
 		defer mu.Unlock()
-		traces = append(traces, map[string]any{"path": strings.TrimPrefix(r.URL.Path, v1Root), "method": strings.ToLower(r.Method), "status": rec.Code,
+		trace := map[string]any{"path": strings.TrimPrefix(r.URL.Path, v1Root), "method": strings.ToLower(r.Method), "status": rec.Code,
 			"mime": strings.Split(rec.Header().Get("Content-Type"), ";")[0], "body": json.RawMessage(rec.Body.Bytes()), "tag": rec.Header().Get("ETag"),
-			"location": rec.Header().Get("Location"), "rid": rec.Header().Get("X-Request-ID"), "cache": rec.Header().Get("Cache-Control")})
+			"location": rec.Header().Get("Location"), "rid": rec.Header().Get("X-Request-ID"), "cache": rec.Header().Get("Cache-Control"),
+			"query": r.URL.RawQuery, "if_match": r.Header.Get("If-Match"), "preview": r.Header.Get("X-Preview-ID"), "key_valid": requestKey.MatchString(r.Header.Get("Idempotency-Key"))}
+		if len(input) > 0 && json.Valid(input) {
+			trace["input"] = json.RawMessage(input)
+		}
+		traces = append(traces, trace)
 	})
 	ts.StartTLS()
 	defer ts.Close()
@@ -82,12 +96,18 @@ func TestSDKs(t *testing.T) {
 	fixture := map[string]string{"secret": hookKey, "raw": base64.StdEncoding.EncodeToString(body), "id": event.ID, "timestamp": signed.Header.Get("X-Realmctl-Timestamp"),
 		"signature": signed.Header.Get("X-Realmctl-Signature"), "reply": integration.Signature(hookKey, "reply."+event.ID+".", []byte(`{"id":"0123456789abcdef","action":"servers","expires_at":"2026-12-19T12:01:00Z"}`))}
 	encoded, _ := json.Marshal(fixture)
-	for _, command := range [][]string{
+	commands := [][]string{
 		{"python3", "testdata/integrations/sdk.py"},
 		{"node", "testdata/integrations/sdk.mts"},
 		{"python3", "../../sdk/python/example.py", "--key-file", keyfile, "--ca-file", ca, "--origin", origin, "--snapshot"},
 		{"node", "../../sdk/typescript/example.ts", keyfile, origin},
-	} {
+	}
+	if previous := os.Getenv("REALMCTL_TEST_PREVIOUS_SOURCE"); previous != "" {
+		for _, command := range commands[:2] {
+			commands = append(commands, []string{command[0], filepath.Join(previous, "internal/api", command[1])})
+		}
+	}
+	for _, command := range commands {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 		cmd.Env = append(os.Environ(), "RSDK_SIGNATURE="+string(encoded), "NODE_EXTRA_CA_CERTS="+ca, "PYTHONDONTWRITEBYTECODE=1", "RSDK_CA="+ca, "RSDK_ORIGIN="+origin, "RSDK_CONTROL="+ctl.URL, "RSDK_OWNER="+n.token,
@@ -103,6 +123,7 @@ func TestSDKs(t *testing.T) {
 		}
 		t.Log(command[1], "passed")
 	}
+	runWorkflowClients(t, n, ca, origin, string(encoded))
 	if path := os.Getenv("REALMCTL_TEST_TRACE"); path != "" {
 		mu.Lock()
 		defer mu.Unlock()
@@ -110,5 +131,45 @@ func TestSDKs(t *testing.T) {
 		if err != nil || os.WriteFile(path, raw, 0600) != nil {
 			t.Fatal("could not save projected trace")
 		}
+	}
+}
+
+// Exercise the public API against a second, real mTLS test peer. The
+// workflow scripts get neither a panel credential nor the private listener.
+func runWorkflowClients(t *testing.T, n *node, ca, origin, signature string) {
+	t.Helper()
+	ix := newNode(t)
+	ix.start()
+	id := strings.TrimPrefix(n.pair(ix.issue("manage"), "relay"), "/api/peers/servers/")
+	edge := inventory("edge.example.org")
+	edge.Next = []string{id}
+	appProfile(t, n, "local", edge)
+	relay := inventory("ix.example.org")
+	relay.Ports = []integration.Range{{Start: 30000, End: 31000}}
+	appProfile(t, n, id, relay)
+	s := n.api
+	l := s.flows.Limits()
+	l.Burst = 25
+	if err := s.flows.SetLimits(l, workflow.Hash(s.flows.Limits())); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); s.MonitorIntegrations(ctx) }()
+	defer func() { cancel(); <-done }()
+	commands := [][]string{{"python3", "testdata/integrations/work.py"}, {"node", "testdata/integrations/work.mts"}}
+	if os.Getenv("REALMCTL_TEST_PHP") == "1" {
+		commands = append(commands, []string{"php", "testdata/integrations/work.php"})
+	}
+	for _, command := range commands {
+		app := newClient(n, scopedGrant("local"), scopedGrant(id))
+		cmd := exec.CommandContext(ctx, command[0], command[1])
+		cmd.Env = append(os.Environ(), "RSDK_CA="+ca, "RSDK_RELAY="+id, "NODE_EXTRA_CA_CERTS="+ca, "RSDK_ORIGIN="+origin, "RSDK_KEY="+app.key, "RSDK_SIGNATURE="+signature, "PYTHONDONTWRITEBYTECODE=1")
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			message := strings.ReplaceAll(string(output), app.key, "REDACTED")
+			t.Fatalf("%s: %v\n%s", command[1], err, message)
+		}
+		t.Log(command[1], "passed")
 	}
 }

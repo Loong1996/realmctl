@@ -116,7 +116,7 @@ export interface paths {
         put?: never;
         /**
          * 新增规则
-         * @description 需具备该节点的全部规则写入权限。
+         * @description 指定规则范围时需显式授予 rules:create。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
          */
         post: operations["createRule"];
         delete?: never;
@@ -144,20 +144,20 @@ export interface paths {
         get: operations["getRule"];
         /**
          * 更新规则
-         * @description 保留来源策略及备注。
+         * @description 保留来源策略及备注。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
          */
         put: operations["updateRule"];
         post?: never;
         /**
          * 删除规则
-         * @description 请勿携带请求体。
+         * @description 请勿携带请求体。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
          */
         delete: operations["deleteRule"];
         options?: never;
         head?: never;
         /**
          * 启停单条规则
-         * @description 仅允许一项 enabled 布尔字段。
+         * @description 仅允许一项 enabled 布尔字段。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
          */
         patch: operations["toggleRule"];
         trace?: never;
@@ -176,7 +176,7 @@ export interface paths {
         put?: never;
         /**
          * 预览批量更改
-         * @description 使用规则列表 ETag。创建、更新或删除还需 rules:write 和 targets:read。
+         * @description 使用规则列表 ETag。创建、更新或删除还需 rules:write 和 targets:read。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
          */
         post: operations["previewChanges"];
         delete?: never;
@@ -199,7 +199,7 @@ export interface paths {
         put?: never;
         /**
          * 提交批量更改
-         * @description 复用预览时的列表 ETag 和请求体。各子动作逐个授权。创建、更新或删除还需 rules:write 和 targets:read。
+         * @description 复用预览时的列表 ETag 和请求体。各子动作逐个授权。创建、更新或删除还需 rules:write 和 targets:read。细分授权按动作判断。需要审批时请转到统一意图预览与申请。
          */
         post: operations["commitChanges"];
         delete?: never;
@@ -220,9 +220,395 @@ export interface paths {
         };
         /**
          * 查询操作回执
-         * @description 需要原写入权限。保留 24 小时。结果未知时尝试向节点查单，不会重发变更。
+         * @description 仅能读取当前授权范围的回执。旧规则操作返回 Receipt，申请和线路任务返回 Job。结果未知时先查单。在核对前不会重发写入。
          */
         get: operations["getOperation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{serverId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 直接授权的节点。 */
+                serverId: components["parameters"]["ServerId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读取单个授权设备
+         * @description business:read 允许读取已登记的业务资料。
+         */
+        get: operations["getServer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{serverId}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 直接授权的节点。 */
+                serverId: components["parameters"]["ServerId"];
+            };
+            cookie?: never;
+        };
+        /** 查询节点有效权限上限 */
+        get: operations["getServerPermissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{serverId}/ports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 直接授权的节点。 */
+                serverId: components["parameters"]["ServerId"];
+            };
+            cookie?: never;
+        };
+        /** 查看端口资源 */
+        get: operations["getServerPorts"];
+        put?: never;
+        /**
+         * 检查指定端口或推荐连续端口
+         * @description 只检查当前快照与预留，不预留或配置端口。
+         */
+        post: operations["checkPorts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/changes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 预览跨服务器变更
+         * @description 只读校验。每台设备须通过对应操作授权。requires_approval 为真时应提交申请，明确拒绝时须停止。
+         */
+        post: operations["previewIntent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交跨服务器变更
+         * @description 只执行全部获准直接管理的意图。必须原样保留强 ETag、preview_id、请求体和幂等键。
+         */
+        post: operations["submitIntent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paths/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 预览多跳线路计划
+         * @description 只读校验。每台设备须通过对应操作授权。requires_approval 为真时应提交申请，明确拒绝时须停止。
+         */
+        post: operations["previewPaths"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看逻辑线路 */
+        get: operations["listPaths"];
+        put?: never;
+        /**
+         * 提交多跳线路计划
+         * @description 只执行全部获准直接管理的意图。必须原样保留强 ETag、preview_id、请求体和幂等键。
+         */
+        post: operations["submitPaths"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proposals/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 预览变更申请
+         * @description 只读校验。每台设备须通过对应操作授权。requires_approval 为真时应提交申请，明确拒绝时须停止。
+         */
+        post: operations["previewProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查看当前应用的申请 */
+        get: operations["listProposals"];
+        put?: never;
+        /**
+         * 提交变更申请
+         * @description 申请固定进入待审批状态。必须原样保留强 ETag、preview_id、请求体和幂等键。
+         */
+        post: operations["submitProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paths/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取授权线路的最近样本 */
+        get: operations["listHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paths/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量调度健康检测 */
+        post: operations["checkPaths"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paths/{pathId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pathId: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        /** 查看单条线路 */
+        get: operations["getPath"];
+        /**
+         * 修改或迁移线路
+         * @description 先预览只包含这一项 update 的 PathIntent。此处仅发送其中的 path 对象。
+         */
+        put: operations["updatePath"];
+        post?: never;
+        /**
+         * 删除线路并清理无引用托管规则
+         * @description 先预览只包含这一项 delete 的 PathIntent。删除请求不带请求体。仅解除绑定请通过统一意图提交 detach。
+         */
+        delete: operations["deletePath"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paths/{pathId}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pathId: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        /** 读取单线路最近样本 */
+        get: operations["getHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paths/{pathId}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pathId: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 触发指定线路健康检测
+         * @description 不接受任意 URL、地址或端口。仅检测管理员授权的目标。
+         */
+        post: operations["checkPath"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proposals/{proposalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        /** 读取申请与审批状态 */
+        get: operations["getProposal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proposals/{proposalId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消自己的待审批申请
+         * @description 使用最新申请 ETag。相同取消请求重复调用返回已取消结果。
+         */
+        post: operations["cancelProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/test-points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看授权 HTTPS 测试点 */
+        get: operations["listTestPoints"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取近期事件
+         * @description 最新优先，按事件 ID 去重。stream_id 变化、窗口缺失或事件乱序时重新同步资源状态。
+         */
+        get: operations["listEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看当前应用配额和速率 */
+        get: operations["getUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -385,7 +771,7 @@ export interface components {
         /** @description 完整强校验值，含双引号。绑定当前节点配置、应用权限与资源。 */
         ETag: string;
         /** @enum {string} */
-        Scope: "servers:read" | "rules:read" | "targets:read" | "metrics:read" | "alerts:read" | "events:read" | "rules:toggle" | "rules:write";
+        Scope: "servers:read" | "rules:read" | "targets:read" | "metrics:read" | "alerts:read" | "events:read" | "rules:toggle" | "rules:write" | "rules:create" | "rules:update" | "rules:delete" | "rules:manage_own" | "paths:read" | "paths:write" | "health:read" | "health:check" | "proposals:read" | "proposals:submit" | "proposals:cancel" | "business:read" | "ports:read" | "test-points:read";
         Capabilities: {
             app_id: string;
             /** @enum {string} */
@@ -396,6 +782,8 @@ export interface components {
             scopes: components["schemas"]["Scope"][];
             receipt_ttl_seconds: number;
             max_batch_size: number;
+            api_revision?: string;
+            features?: string[];
         };
         /** @description 离线时省略进程和权限。rules_revision 用于判断可见规则是否有变化，不可当成 If-Match。 */
         Server: {
@@ -411,11 +799,17 @@ export interface components {
         };
         Servers: {
             items: components["schemas"]["Server"][];
+            offset?: number;
+            limit?: number;
+            total?: number;
+            has_more?: boolean;
         };
         Snapshot: {
             /** Format: date-time */
             at: string;
             items: components["schemas"]["Server"][];
+            stream_id?: string;
+            events?: components["schemas"]["Event"][];
         };
         Alert: {
             server_id: components["schemas"]["ServerId"];
@@ -445,10 +839,19 @@ export interface components {
             can_edit: boolean;
             listen_addr?: string;
             target?: components["schemas"]["Target"];
+            owned?: boolean;
+            permissions?: components["schemas"]["Permissions"];
+            path_count?: number;
+            /** @description 仅返回可见引用的前 25 项，完整集合可按线路分页重建。 */
+            path_ids?: components["schemas"]["PathId"][];
         };
         Rules: {
             items: components["schemas"]["Rule"][];
             can_create: boolean;
+            offset?: number;
+            limit?: number;
+            total?: number;
+            has_more?: boolean;
         };
         /**
          * @description TCP、UDP 至少启用一种。新增沿用默认来源策略，更新保留原来源策略及备注。
@@ -506,6 +909,7 @@ export interface components {
             preview_id: string;
             changed: number;
             items: components["schemas"]["Diff"][];
+            requires_approval?: boolean;
         };
         /** @description 累计接收和发送以字节计。available 为 false 时只可能带有历史累计值。 */
         TrafficFlow: {
@@ -587,7 +991,7 @@ export interface components {
             created_at: string;
             revision?: string;
             /** @enum {string} */
-            status: "applied" | "unchanged" | "saved_with_errors" | "pending" | "outcome_unknown" | "rejected";
+            status: "applied" | "unchanged" | "saved_with_errors" | "pending" | "outcome_unknown" | "rejected" | "archived";
         };
         /** @description RFC 9457。使用 code 判断，不识别的错误回退到 HTTP 状态。 */
         Problem: {
@@ -598,6 +1002,13 @@ export interface components {
             code: string;
             request_id: components["schemas"]["RequestId"];
             operation_id?: components["schemas"]["OperationId"];
+            usage?: {
+                app_pending: number;
+                pending_per_app: number;
+                created_last_hour: number;
+                new_per_hour: number;
+                hint: string;
+            };
         };
         OAuthError: {
             error: string;
@@ -663,7 +1074,7 @@ export interface components {
         Event: {
             id: string;
             /** @enum {string} */
-            type: "server.online" | "server.offline" | "server.status" | "rules.changed" | "alert.raised" | "alert.resolved" | "test";
+            type: "server.online" | "server.offline" | "server.status" | "rules.changed" | "alert.raised" | "alert.resolved" | "test" | "path.created" | "path.changed" | "path.deleted" | "path.down" | "path.up" | "path.degraded" | "path.drift" | "path.paused" | "proposal.submitted" | "proposal.approved" | "proposal.rejected" | "proposal.cancelled" | "proposal.expired" | "execution.success" | "execution.failed" | "execution.partial" | "execution.conflict" | "execution.outcome_unknown" | "execution.rolled_back" | "execution.rollback_failed" | "grant.expiring" | "capacity.warning" | "quota.warning" | "quota.paused";
             /** Format: date-time */
             at: string;
             app_id: string;
@@ -672,6 +1083,9 @@ export interface components {
             realm_running?: boolean;
             alert?: string;
             revision?: string;
+            tenant?: string;
+            resource_id?: string;
+            status?: string;
         };
         ConnectorReply: {
             id: string;
@@ -692,7 +1106,7 @@ export interface components {
         ConnectorAction: {
             id: string;
             /** @enum {string} */
-            action: "capabilities" | "servers" | "alerts" | "metrics" | "rules" | "rule" | "toggle" | "create" | "update" | "delete" | "preview" | "commit" | "operation";
+            action: "capabilities" | "servers" | "alerts" | "metrics" | "rules" | "rule" | "toggle" | "create" | "update" | "delete" | "preview" | "commit" | "operation" | "server" | "ports" | "ports.check" | "permissions" | "usage" | "paths" | "paths.health" | "paths.check" | "paths.preview" | "paths.commit" | "path" | "path.update" | "path.delete" | "path.health" | "path.check" | "changes.preview" | "changes.commit" | "proposals" | "proposals.preview" | "proposals.submit" | "proposal" | "proposal.cancel" | "events" | "test-points";
             server_id?: components["schemas"]["ServerId"];
             rule_id?: components["schemas"]["RuleId"];
             operation_id?: string;
@@ -701,6 +1115,437 @@ export interface components {
             body?: Record<string, never>;
             /** Format: date-time */
             expires_at: string;
+            path_id?: components["schemas"]["PathId"];
+            proposal_id?: components["schemas"]["ProposalId"];
+            offset?: number;
+            limit?: number;
+            /** Format: date-time */
+            since?: string;
+        };
+        /** @description 逻辑线路的不透明稳定 ID。 */
+        PathId: string;
+        /** @description 申请 ID 与该申请的异步操作 ID 一致。 */
+        ProposalId: string;
+        Revision: string;
+        /** @description 闭区间。没有 end 表示单个端口，默认步长为 1。 */
+        PortRange: {
+            start: number;
+            end?: number;
+            step?: number;
+        };
+        Mapping: {
+            listen_port: number;
+            client_port: number;
+        };
+        BusinessAddress: {
+            id: components["schemas"]["RuleId"];
+            /** @enum {string} */
+            kind: "public" | "private" | "client";
+            host: string;
+            mappings?: components["schemas"]["Mapping"][];
+        };
+        /** @description 按授权省略内网地址、监听范围或端口池。不会返回管理凭证或落地允许清单。 */
+        BusinessProfile: {
+            allow_apps: boolean;
+            probe_entry?: boolean;
+            probe_targets?: boolean;
+            roles?: string[];
+            tags?: string[];
+            region?: string;
+            country?: string;
+            city?: string;
+            isp?: string;
+            facility?: string;
+            group?: string;
+            network?: string;
+            addresses?: components["schemas"]["BusinessAddress"][];
+            listen_addresses?: string[];
+            protocols?: ("tcp" | "udp")[];
+            ports?: components["schemas"]["PortRange"][];
+            reserved?: components["schemas"]["PortRange"][];
+            excluded?: components["schemas"]["PortRange"][];
+            next_servers?: components["schemas"]["ServerId"][];
+        };
+        /**
+         * @description mixed 表示不同端口或目标分别适用直接执行和申请，具体输入以预览为准。
+         * @enum {string}
+         */
+        ActionMode: "direct" | "request" | "mixed" | "deny";
+        ActionModes: {
+            create: components["schemas"]["ActionMode"];
+            update: components["schemas"]["ActionMode"];
+            delete: components["schemas"]["ActionMode"];
+            toggle: components["schemas"]["ActionMode"];
+        };
+        /** @description 直接执行能力按现有资源判断。混合条件由完整预览裁决，拒绝不能自动转为申请。 */
+        Permissions: {
+            actions?: components["schemas"]["ActionModes"];
+            can_read: boolean;
+            can_create?: boolean;
+            can_update: boolean;
+            can_delete: boolean;
+            can_toggle?: boolean;
+            can_preview: boolean;
+            can_submit: boolean;
+            /** @description 当前范围含需审批操作。整份变更是否需要审批由预览的同名字段决定。 */
+            requires_approval: boolean;
+            denied_reason?: string;
+        };
+        ServerPermissions: {
+            actions?: components["schemas"]["ActionModes"];
+            can_read: boolean;
+            can_create: boolean;
+            can_update: boolean;
+            can_delete: boolean;
+            can_toggle: boolean;
+            can_preview: boolean;
+            can_submit: boolean;
+            /** @description 当前范围含需审批操作。整份变更是否需要审批由预览的同名字段决定。 */
+            requires_approval: boolean;
+            denied_reason?: string;
+            server_id: components["schemas"]["ServerId"];
+            scopes: components["schemas"]["Scope"][];
+            /** @enum {string} */
+            mode: "read" | "request" | "direct";
+            own_only: boolean;
+            max_rules: number;
+            max_paths: number;
+        };
+        ServerDetail: {
+            id: components["schemas"]["ServerId"];
+            name: string;
+            online: boolean;
+            realm_running: boolean;
+            permissions: components["schemas"]["Permissions"];
+            business?: components["schemas"]["BusinessProfile"];
+        };
+        /** @description used 仅列出可见规则。提交前仍须通过完整冲突检查。 */
+        PortPool: {
+            server_id: components["schemas"]["ServerId"];
+            used: number[];
+            pools: components["schemas"]["PortRange"][];
+            reserved: components["schemas"]["PortRange"][];
+            excluded: components["schemas"]["PortRange"][];
+        };
+        PortQuery: ({
+            listen_addr: string;
+            tcp?: boolean;
+            udp?: boolean;
+            ports: number[];
+        } | {
+            /** @constant */
+            tcp: true;
+        } | {
+            /** @constant */
+            udp: true;
+        }) | ({
+            listen_addr: string;
+            tcp?: boolean;
+            udp?: boolean;
+            start?: number;
+            step?: number;
+            count: number;
+        } | {
+            /** @constant */
+            tcp: true;
+        } | {
+            /** @constant */
+            udp: true;
+        });
+        PortCheck: {
+            port: number;
+            available: boolean;
+            reason?: string;
+        };
+        PortChecks: {
+            items: components["schemas"]["PortCheck"][];
+            /** @enum {boolean} */
+            reserved: false;
+        };
+        /** @description 从入口到最后一个中转排列。start 和 step 只用于自动分配。 */
+        PathHopInput: {
+            server_id: components["schemas"]["ServerId"];
+            listen_addr: string;
+            /** @description 0 表示从端口池选择。 */
+            listen_port?: number;
+            address_id?: components["schemas"]["RuleId"];
+            rule_id?: components["schemas"]["RuleId"];
+            start?: number;
+            step?: number;
+        };
+        /** @description 至少一种协议。最终目标必须已登记。更新提交完整对象，external_id 一经创建不能修改。 */
+        PathInput: {
+            name: string;
+            group?: string;
+            priority?: number;
+            external_id?: string;
+            client_address_id?: components["schemas"]["RuleId"];
+            tcp?: boolean;
+            udp?: boolean;
+            enabled: boolean;
+            hops: components["schemas"]["PathHopInput"][];
+            target_host: string;
+            target_port: number;
+        } | {
+            /** @constant */
+            tcp: true;
+        } | {
+            /** @constant */
+            udp: true;
+        };
+        PathEdit: {
+            /** @enum {string} */
+            action: "create";
+            path: components["schemas"]["PathInput"];
+        } | {
+            /** @enum {string} */
+            action: "update";
+            id: components["schemas"]["PathId"];
+            path: components["schemas"]["PathInput"];
+        } | {
+            /** @enum {string} */
+            action: "delete" | "detach";
+            id: components["schemas"]["PathId"];
+        };
+        PathIntent: {
+            paths: components["schemas"]["PathEdit"][];
+        };
+        RuleGroup: {
+            server_id: components["schemas"]["ServerId"];
+            changes: components["schemas"]["RuleEdit"][];
+        };
+        RuleIntent: {
+            rules: components["schemas"]["RuleGroup"][];
+        };
+        Intent: components["schemas"]["PathIntent"] | components["schemas"]["RuleIntent"];
+        PathHop: {
+            server_id: components["schemas"]["ServerId"];
+            planned?: boolean;
+            rule_id?: components["schemas"]["RuleId"];
+            listen_port?: number;
+            listen_addr?: string;
+            remote_host?: string;
+            remote_port?: number;
+            address_id?: components["schemas"]["RuleId"];
+        };
+        /** @description 客户端、真实地址及规则标识按权限投影。计划中的新线路尚无版本和创建时间。 */
+        Path: {
+            id: components["schemas"]["PathId"];
+            name: string;
+            group: string;
+            priority: number;
+            external_id?: string;
+            client_address_id?: components["schemas"]["RuleId"];
+            tcp: boolean;
+            udp: boolean;
+            enabled: boolean;
+            app_id?: string;
+            tenant?: string;
+            client_host?: string;
+            client_port?: number;
+            entry_server_id: components["schemas"]["ServerId"];
+            hops: components["schemas"]["PathHop"][];
+            /** @enum {string} */
+            status: "enabled" | "disabled";
+            revision?: components["schemas"]["Revision"];
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            permissions?: components["schemas"]["Permissions"];
+        };
+        Paths: {
+            items: components["schemas"]["Path"][];
+            offset: number;
+            limit: number;
+            total: number;
+            has_more: boolean;
+        };
+        BindingChange: {
+            /** @enum {string} */
+            action: "create" | "update" | "delete" | "detach";
+            before?: components["schemas"]["Path"];
+            after?: components["schemas"]["Path"];
+        };
+        RuleImage: {
+            name: string;
+            listen_addr?: string;
+            listen_port: number;
+            remote_host?: string;
+            remote_port?: number;
+            tcp: boolean;
+            udp: boolean;
+            enabled: boolean;
+        };
+        RuleDelta: {
+            /** @enum {string} */
+            action: "create" | "update" | "delete" | "enable" | "disable";
+            id?: string;
+            rule_id?: components["schemas"]["RuleId"];
+            before?: components["schemas"]["RuleImage"];
+            after?: components["schemas"]["RuleImage"];
+        };
+        /** @description 按下发顺序展示设备级回执和前后状态。预览阶段尚无操作 ID。 */
+        PlanStep: {
+            server_id: components["schemas"]["ServerId"];
+            status: string;
+            operation_id: string;
+            code: string;
+            changes: components["schemas"]["RuleDelta"][];
+        };
+        /** @description 对完整意图做只读校验。提交使用 preview_id 和当前响应的强 ETag。 */
+        PlanPreview: {
+            preview_id: components["schemas"]["Revision"];
+            can_execute: boolean;
+            /** @description 所有涉及的服务器均允许提交申请。 */
+            can_submit: boolean;
+            server_ids: components["schemas"]["ServerId"][];
+            path_ids: components["schemas"]["PathId"][];
+            actions: number;
+            path_count: number;
+            requires_approval: boolean;
+            reused: number;
+            affected_paths: components["schemas"]["PathId"][];
+            steps: components["schemas"]["PlanStep"][];
+            bindings: components["schemas"]["BindingChange"][];
+        };
+        /** @enum {string} */
+        JobStatus: "pending" | "approved" | "executing" | "rolling_back" | "success" | "failed" | "partial" | "rejected" | "cancelled" | "expired" | "conflict" | "outcome_unknown" | "rolled_back" | "rollback_failed" | "archived";
+        /** @description 异步申请或直接任务。详情和未精简的回执中包含步骤。partial、outcome_unknown、rollback_failed 须在管理端核对。 */
+        Job: {
+            id: components["schemas"]["OperationId"];
+            operation_id: components["schemas"]["OperationId"];
+            status: components["schemas"]["JobStatus"];
+            revision: components["schemas"]["Revision"];
+            code?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            decided_at?: string;
+            /** Format: date-time */
+            reserved_until?: string;
+            review_note?: string;
+            duplicate?: boolean;
+            server_ids: components["schemas"]["ServerId"][];
+            path_ids: components["schemas"]["PathId"][];
+            actions: number;
+            path_count: number;
+            requires_approval: boolean;
+            reused?: number;
+            affected_paths?: components["schemas"]["PathId"][];
+            steps?: components["schemas"]["PlanStep"][];
+            bindings?: components["schemas"]["BindingChange"][];
+        };
+        Proposals: {
+            items: components["schemas"]["Job"][];
+            offset: number;
+            limit: number;
+            total: number;
+            has_more: boolean;
+        };
+        Operation: components["schemas"]["Receipt"] | components["schemas"]["Job"];
+        /** @enum {string} */
+        HealthState: "up" | "down" | "degraded" | "unknown" | "drift" | "unverified" | "paused";
+        HopHealth: {
+            hop: number;
+            code: string;
+            listen?: string;
+            target?: string;
+            latency_ms: number;
+        };
+        /** @description 空 sample_id 表示从未采样。以 status 和 valid_until 判断有效性。管理连接暂不可用不等于转发失败。 */
+        Health: {
+            sample_id: string;
+            path_id: components["schemas"]["PathId"];
+            revision: components["schemas"]["Revision"];
+            status: components["schemas"]["HealthState"];
+            tcp: string;
+            udp: string;
+            /** Format: date-time */
+            checked_at: string;
+            /** Format: date-time */
+            valid_until: string;
+            latency_ms: number;
+            consecutive_successes: number;
+            consecutive_failures: number;
+            /** Format: date-time */
+            last_success?: string;
+            code: string;
+            failed_hop?: number;
+            entry_tcp?: string;
+            end_to_end?: string;
+            hops?: components["schemas"]["HopHealth"][];
+        };
+        HealthPage: {
+            items: components["schemas"]["Health"][];
+            offset: number;
+            limit: number;
+            total: number;
+            has_more: boolean;
+        };
+        CheckBatch: {
+            path_ids: components["schemas"]["PathId"][];
+        };
+        Queued: {
+            queued: boolean;
+            path_ids: components["schemas"]["PathId"][];
+        };
+        /** @description 仅 public=true 的测试地址可提供给最终用户。不能转发应用令牌或线路详情。 */
+        TestPoint: {
+            id: components["schemas"]["OperationId"];
+            path_id: components["schemas"]["PathId"];
+            name: string;
+            /** Format: uri */
+            url: string;
+            region?: string;
+            isp?: string;
+            allow_apps: boolean;
+            public: boolean;
+            probe?: boolean;
+            max_bytes: number;
+            path_status: components["schemas"]["HealthState"];
+        };
+        TestPoints: {
+            items: components["schemas"]["TestPoint"][];
+            offset: number;
+            limit: number;
+            total: number;
+            has_more: boolean;
+        };
+        Events: {
+            items: components["schemas"]["Event"][];
+            offset: number;
+            limit: number;
+            total: number;
+            has_more: boolean;
+            stream_id: string;
+        };
+        Activity: {
+            calls: number;
+            limited: number;
+            denied: number;
+        };
+        Usage: {
+            pending: number;
+            pending_bytes: number;
+            pending_limit: number;
+            reservation_limit: number;
+            reservations: number;
+            created_last_hour: number;
+            new_per_hour: number;
+            submissions_per_minute: number;
+            burst: number;
+            concurrency: number;
+            protected_keys: number;
+            max_actions: number;
+            max_paths: number;
+            max_servers: number;
+            body_bytes: number;
+            activity: components["schemas"]["Activity"];
         };
     };
     responses: {
@@ -849,6 +1694,17 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 资源或持久化空间不足。先恢复存储能力，再查回执，禁止盲目重交。 */
+        Error507: {
+            headers: {
+                "X-Request-ID": components["schemas"]["RequestId"];
+                "Cache-Control": "no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description 直接授权的节点。 */
@@ -863,6 +1719,14 @@ export interface components {
         Key: string;
         /** @description 预览返回的 preview_id。 */
         Preview: string;
+        PathId: components["schemas"]["PathId"];
+        ProposalId: components["schemas"]["ProposalId"];
+        /** @description 从 0 开始的偏移量。 */
+        Offset: number;
+        /** @description 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。 */
+        Limit: number;
+        /** @description 仅包含此时间之后的记录。删除和漏报通过周期性全量同步核对。 */
+        Since: string;
     };
     requestBodies: never;
     headers: never;
@@ -902,7 +1766,12 @@ export interface operations {
     };
     listServers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 从 0 开始的偏移量。 */
+                offset?: components["parameters"]["Offset"];
+                /** @description 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。 */
+                limit?: components["parameters"]["Limit"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1029,7 +1898,12 @@ export interface operations {
     };
     listRules: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 从 0 开始的偏移量。 */
+                offset?: components["parameters"]["Offset"];
+                /** @description 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。 */
+                limit?: components["parameters"]["Limit"];
+            };
             header?: never;
             path: {
                 /** @description 直接授权的节点。 */
@@ -1119,6 +1993,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
         };
     };
     getRule: {
@@ -1217,6 +2092,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
         };
     };
     deleteRule: {
@@ -1275,6 +2151,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
         };
     };
     toggleRule: {
@@ -1337,6 +2214,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
         };
     };
     previewChanges: {
@@ -1382,6 +2260,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
         };
     };
     commitChanges: {
@@ -1444,6 +2323,7 @@ export interface operations {
             429: components["responses"]["Error429"];
             502: components["responses"]["Error502"];
             503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
         };
     };
     getOperation: {
@@ -1466,7 +2346,949 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Receipt"];
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    getServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 直接授权的节点。 */
+                serverId: components["parameters"]["ServerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerDetail"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    getServerPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 直接授权的节点。 */
+                serverId: components["parameters"]["ServerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerPermissions"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    getServerPorts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 直接授权的节点。 */
+                serverId: components["parameters"]["ServerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortPool"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    checkPorts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 直接授权的节点。 */
+                serverId: components["parameters"]["ServerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortQuery"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortChecks"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    previewIntent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Intent"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanPreview"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    submitIntent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 以读取的 ETag 原样填写，禁止弱标签和通配符。 */
+                "If-Match": components["parameters"]["Match"];
+                /** @description 每个新意图生成独立随机键。原请求重试保留键、版本、路径和负载。24 小时内有效。 */
+                "Idempotency-Key": components["parameters"]["Key"];
+                /** @description 预览返回的 preview_id。 */
+                "X-Preview-ID": components["parameters"]["Preview"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Intent"];
+            };
+        };
+        responses: {
+            /** @description 已受理。异步执行或审批结果请主动查询。 */
+            202: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    previewPaths: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PathIntent"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanPreview"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    listPaths: {
+        parameters: {
+            query?: {
+                /** @description 从 0 开始的偏移量。 */
+                offset?: components["parameters"]["Offset"];
+                /** @description 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。 */
+                limit?: components["parameters"]["Limit"];
+                /** @description 仅包含此时间之后的记录。删除和漏报通过周期性全量同步核对。 */
+                since?: components["parameters"]["Since"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paths"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    submitPaths: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 以读取的 ETag 原样填写，禁止弱标签和通配符。 */
+                "If-Match": components["parameters"]["Match"];
+                /** @description 每个新意图生成独立随机键。原请求重试保留键、版本、路径和负载。24 小时内有效。 */
+                "Idempotency-Key": components["parameters"]["Key"];
+                /** @description 预览返回的 preview_id。 */
+                "X-Preview-ID": components["parameters"]["Preview"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PathIntent"];
+            };
+        };
+        responses: {
+            /** @description 已受理。异步执行或审批结果请主动查询。 */
+            202: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    previewProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Intent"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanPreview"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    listProposals: {
+        parameters: {
+            query?: {
+                /** @description 从 0 开始的偏移量。 */
+                offset?: components["parameters"]["Offset"];
+                /** @description 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。 */
+                limit?: components["parameters"]["Limit"];
+                /** @description 仅包含此时间之后的记录。删除和漏报通过周期性全量同步核对。 */
+                since?: components["parameters"]["Since"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposals"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    submitProposal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 以读取的 ETag 原样填写，禁止弱标签和通配符。 */
+                "If-Match": components["parameters"]["Match"];
+                /** @description 每个新意图生成独立随机键。原请求重试保留键、版本、路径和负载。24 小时内有效。 */
+                "Idempotency-Key": components["parameters"]["Key"];
+                /** @description 预览返回的 preview_id。 */
+                "X-Preview-ID": components["parameters"]["Preview"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Intent"];
+            };
+        };
+        responses: {
+            /** @description 已受理。异步执行或审批结果请主动查询。 */
+            202: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    listHealth: {
+        parameters: {
+            query?: {
+                /** @description 从 0 开始的偏移量。 */
+                offset?: components["parameters"]["Offset"];
+                /** @description 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。 */
+                limit?: components["parameters"]["Limit"];
+                /** @description 仅包含此时间之后的记录。删除和漏报通过周期性全量同步核对。 */
+                since?: components["parameters"]["Since"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthPage"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    checkPaths: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckBatch"];
+            };
+        };
+        responses: {
+            /** @description 已受理。异步执行或审批结果请主动查询。 */
+            202: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queued"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    getPath: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pathId: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Path"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    updatePath: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 以读取的 ETag 原样填写，禁止弱标签和通配符。 */
+                "If-Match": components["parameters"]["Match"];
+                /** @description 每个新意图生成独立随机键。原请求重试保留键、版本、路径和负载。24 小时内有效。 */
+                "Idempotency-Key": components["parameters"]["Key"];
+                /** @description 预览返回的 preview_id。 */
+                "X-Preview-ID": components["parameters"]["Preview"];
+            };
+            path: {
+                pathId: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PathInput"];
+            };
+        };
+        responses: {
+            /** @description 已受理。异步执行或审批结果请主动查询。 */
+            202: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    deletePath: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 以读取的 ETag 原样填写，禁止弱标签和通配符。 */
+                "If-Match": components["parameters"]["Match"];
+                /** @description 每个新意图生成独立随机键。原请求重试保留键、版本、路径和负载。24 小时内有效。 */
+                "Idempotency-Key": components["parameters"]["Key"];
+                /** @description 预览返回的 preview_id。 */
+                "X-Preview-ID": components["parameters"]["Preview"];
+            };
+            path: {
+                pathId: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已受理。异步执行或审批结果请主动查询。 */
+            202: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    getHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pathId: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    checkPath: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pathId: components["parameters"]["PathId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description 已受理。异步执行或审批结果请主动查询。 */
+            202: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queued"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    getProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    cancelProposal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 以读取的 ETag 原样填写，禁止弱标签和通配符。 */
+                "If-Match": components["parameters"]["Match"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            412: components["responses"]["Error412"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            428: components["responses"]["Error428"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+            507: components["responses"]["Error507"];
+        };
+    };
+    listTestPoints: {
+        parameters: {
+            query?: {
+                /** @description 从 0 开始的偏移量。 */
+                offset?: components["parameters"]["Offset"];
+                /** @description 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestPoints"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    listEvents: {
+        parameters: {
+            query?: {
+                /** @description 从 0 开始的偏移量。 */
+                offset?: components["parameters"]["Offset"];
+                /** @description 每页数量，默认 25。旧的服务器和规则接口无分页参数时仍返回全部。 */
+                limit?: components["parameters"]["Limit"];
+                /** @description 仅包含此时间之后的记录。删除和漏报通过周期性全量同步核对。 */
+                since?: components["parameters"]["Since"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Events"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            429: components["responses"]["Error429"];
+            502: components["responses"]["Error502"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    getUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    "X-Request-ID": components["schemas"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usage"];
                 };
             };
             400: components["responses"]["Error400"];

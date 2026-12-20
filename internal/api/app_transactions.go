@@ -12,6 +12,9 @@ import (
 	"realmctl/internal/model"
 	"realmctl/internal/ops"
 	"realmctl/internal/peers"
+	"realmctl/internal/storage"
+	"realmctl/internal/store"
+	"realmctl/internal/workflow"
 )
 
 var configTag = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -97,6 +100,14 @@ func (s *Server) commitRules(ctx context.Context, tx ruleTransaction, version st
 			result = old
 			return replay
 		}
+		for _, e := range tx.Batch.Changes {
+			if !s.metrics.CanGrow() && (e.Action == "create" || e.Action == "update" || e.Action == "enable") {
+				return workflow.ErrDisk
+			}
+		}
+		if free, ok := storage.Free(s.Engine.DataDir); ok && free < storage.ReserveBytes+uint64(len(encoded)) {
+			return workflow.ErrDisk
+		}
 		next, ids, count, err := ops.ApplyRuleEdits(*st, tx.Batch, version)
 		if err != nil {
 			return err
@@ -145,6 +156,8 @@ func (s *Server) commitRules(ctx context.Context, tx ruleTransaction, version st
 		return result, 403
 	case errors.Is(err, integration.ErrLimit):
 		return result, 429
+	case errors.Is(err, workflow.ErrDisk), errors.Is(err, store.ErrUnwritable):
+		return result, 507
 	case err != nil:
 		return result, 400
 	}

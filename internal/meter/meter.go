@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"realmctl/internal/model"
@@ -77,6 +78,7 @@ type Report struct {
 	Months []Point `json:"months"`
 }
 type disk struct {
+	RolledAt   string                      `json:"rolled_at,omitempty"`
 	Gaps       map[string]map[string]bool  `json:"incomplete_days,omitempty"`
 	Generation string                      `json:"generation,omitempty"`
 	KernelID   string                      `json:"kernel_id,omitempty"`
@@ -88,6 +90,8 @@ type disk struct {
 	Monthly    map[string]map[string]Bytes `json:"monthly"`
 }
 type Collector struct {
+	failed                       atomic.Bool
+	retryAfter                   time.Time
 	mu                           sync.RWMutex
 	work                         sync.Mutex
 	dir                          string
@@ -120,7 +124,7 @@ func kernelID() string {
 }
 func New(dir string) *Collector {
 	c := &Collector{dir: dir, pending: map[string]Bytes{}, installed: map[string]bool{}, names: map[string][]string{}}
-	raw, err := os.ReadFile(filepath.Join(dir, "traffic.json"))
+	raw, err := readTraffic(filepath.Join(dir, "traffic.json"), storage.TrafficSnapshotBytes)
 	if err == nil {
 		if json.Unmarshal(raw, &c.data) != nil || c.data.Total == nil || c.data.Daily == nil || c.data.Monthly == nil {
 			c.loadErr = true
@@ -157,6 +161,7 @@ func New(dir string) *Collector {
 		c.data.Kernels = map[string]*ledger{}
 	}
 	c.view.Rules = map[string]Rule{}
+	c.failed.Store(c.loadErr)
 	return c
 }
 func addPeriod(series map[string]map[string]Bytes, date, id string, v Bytes, keep int) {
@@ -319,6 +324,16 @@ func (c *Collector) sample(ctx context.Context, st model.State, pids ...int) {
 	if ctx.Err() != nil {
 		return
 	}
+	if !c.retry(time.Now()) {
+		view := Live{Enabled: st.Settings.Metering, Rules: map[string]Rule{}, Quotas: c.usage(time.Now(), st, plan{}, false), Problem: "流量记录未能安全保存，保留原文件，计量暂不可用。请检查容量、权限或文件完整性"}
+		for i := range view.Quotas {
+			view.Quotas[i].Incomplete = true
+		}
+		c.mu.Lock()
+		c.view = view
+		c.mu.Unlock()
+		return
+	}
 	if runtime.GOOS != "linux" {
 		c.nicIssue = true
 		view := Live{Enabled: st.Settings.Metering, Rules: map[string]Rule{}, Quotas: c.usage(time.Now(), st, plan{}, false)}
@@ -361,9 +376,6 @@ func (c *Collector) sample(ctx context.Context, st model.State, pids ...int) {
 		quotas = c.usage(now, active, p, ready)
 		paused = pauseMap(quotas, st.Rules)
 	}
-	if c.loadErr {
-		c.addProblem("流量文件损坏或不可读，原文件已保留")
-	}
 	view := Live{At: model.Stamp(now), Enabled: st.Settings.Metering, Backend: c.backend, Host: c.flow(now, "", "host", hostOK),
 		Rules: map[string]Rule{}, Targets: map[string]Sides{}, Interfaces: Interfaces(cfg)}
 	view.Quotas = quotas
@@ -387,8 +399,13 @@ func (c *Collector) sample(ctx context.Context, st model.State, pids ...int) {
 	c.lastOn = st.Settings.Metering
 	c.lastRules = append([]model.Rule{}, st.Rules...)
 	c.lastConfig = cfg
-	if !c.loadErr && c.checkpoint(now) != nil {
-		c.addProblem("流量写盘失败，请检查数据目录")
+	if c.failed.Load() || c.checkpoint(now) != nil {
+		c.failed.Store(true)
+		c.retryAfter = now.Add(time.Minute)
+		for i := range view.Quotas {
+			view.Quotas[i].Incomplete = true
+		}
+		c.addProblem("流量写盘失败，原文件保留。请检查磁盘空间、文件权限和计量容量")
 	}
 	c.last = now
 	c.kernelGap = false

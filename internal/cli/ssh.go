@@ -41,7 +41,7 @@ func (a *app) ssh(args []string) error {
 		fs.BoolVar(&manage, "manage", false, "安装后管理规则")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
-		return errors.New("用法：realmctl ssh list|allow|remove|check|install|upgrade|rollback|status [选项] [主机…]")
+		return errors.New("用法：realmctl ssh list|allow|remove|jump|direct|check|install|upgrade|rollback|status [选项] [主机…]")
 	}
 	if deps && args[0] != "install" {
 		return errors.New("--deps 仅可用于 ssh install")
@@ -74,6 +74,40 @@ func (a *app) ssh(args []string) error {
 		}
 		for _, h := range rows {
 			fmt.Println(h)
+		}
+		return nil
+	case "jump", "direct":
+		clear := args[0] == "direct"
+		if clear && len(hosts) != 1 || !clear && len(hosts) != 0 && len(hosts) != 2 {
+			return errors.New("用法：realmctl ssh jump [目标机 前置机] 或 realmctl ssh direct 目标机")
+		}
+		var view sshlink.InventoryView
+		if err := a.call(http.MethodGet, "/api/ssh", nil, &view); err != nil {
+			return err
+		}
+		if view.Revision == "" {
+			return errors.New("请先升级运行中的管理端")
+		}
+		if len(hosts) > 0 {
+			via := ""
+			if !clear {
+				via = hosts[1]
+			}
+			in := map[string]any{"target": hosts[0], "via": via, "revision": view.Revision, "confirm": true}
+			view = sshlink.InventoryView{}
+			if err := a.call(http.MethodPut, "/api/ssh/jump", in, &view); err != nil {
+				return err
+			}
+		}
+		if a.json {
+			return printJSON(view)
+		}
+		for _, target := range view.Hosts {
+			if via := view.Jumps[target]; via != "" {
+				fmt.Printf("管理端 → %s → %s\n", via, target)
+			} else {
+				fmt.Printf("%s  沿用 OpenSSH 配置\n", target)
+			}
 		}
 		return nil
 	case "check", "install":
@@ -122,7 +156,7 @@ func (a *app) ssh(args []string) error {
 		}
 		return a.waitSSH(job, !dryRun)
 	default:
-		return errors.New("用法：realmctl ssh list|allow|remove|check|install|upgrade|rollback|status [选项] [主机…]")
+		return errors.New("用法：realmctl ssh list|allow|remove|jump|direct|check|install|upgrade|rollback|status [选项] [主机…]")
 	}
 }
 

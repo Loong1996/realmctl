@@ -16,6 +16,7 @@ const ControlListen = "127.0.0.1:8687"
 // Operator keys are high-entropy machine-generated credentials. Only a
 // digest is persisted. No operator data is included in portable exports.
 type Operator struct {
+	Approve bool     `json:"can_approve,omitempty"`
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Role    string   `json:"role"`

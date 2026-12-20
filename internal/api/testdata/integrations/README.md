@@ -34,12 +34,39 @@ python3 "$suite/three_nodes.py" --realmctl "$work/realmctl" --realm "$REALM_BIN"
 
 脚本让 A、C 分别获得 B 的授权，B 同时获准管理 A、C。三种模式验证真实 TCP 回显、关闭端口、同步失败、版本冲突、幂等写入、非传递访问、降权、撤销与 SSE 失效。直连和 SSH 场景还重启 A 后重新查单。反向场景在操作期间关闭 B 的管理监听。整个流程都不启动面板。
 
+## 六节点多跳实验
+
+使用上一步建立的临时目录、测试程序和 Realm。脚本在隔离 Docker 网络中另建 A 管理端、B 和 C 两个前置、D 和 E 两个中转及 F 回显服务。所有容器按当前实验名称清理。
+
+```sh
+python3 "$suite/three_nodes.py" --realmctl "$work/realmctl" --realm "$REALM_BIN" --paths --trace "$work/multihop.json"
+```
+
+先验证不同前置使用相同入口端口、共用中转、审批前零写入和 TCP/UDP 回显。随后停止并重启 A，确认业务继续、原回执可查。移除一个入口，迁移到三跳，停止 F 后定位最后一跳并核实恢复阈值。最后删除剩余线路并核对托管监听。另有[SSH 跳板离线试装与升级回滚](../../../sshlink/testdata/jump/README.md)。
+
 ## 校验实际响应与嵌入契约
 
 ```sh
 python3 -m venv "$work/venv"
 "$work/venv/bin/python" -m pip install -r "$suite/requirements.txt"
-"$work/venv/bin/python" "$suite/contract.py" "$work/sdk.json" "$work/direct.json" "$work/ssh.json" "$work/reverse.json"
+"$work/venv/bin/python" "$suite/contract.py" "$work/sdk.json" "$work/direct.json" "$work/ssh.json" "$work/reverse.json" "$work/multihop.json"
 ```
 
 校验器覆盖所有 `/api/v1` 业务操作的成功样本和测试中出现的错误。它核对路径参数、响应内容类型、响应头、JSON 主体、SSE 的 data 结构及请求 ID。OAuth 与签名的语义由独立集成测试覆盖。
+
+## 多跳和申请回执
+
+`TestSDKs` 还会建立一个独立的 mTLS 对端，使用与管理端分开的应用凭据运行 `work.py`、`work.mts`。传入 `REALMCTL_TEST_PHP=1` 时增加 PHP 8.2+ 与 ext-curl。若要验证 Laravel 绑定，可在临时目录安装 Illuminate 12 的 container、config、support，将 Composer 生成的自动加载文件绝对路径放入 `REALMCTL_TEST_ILLUMINATE`。只测试 PHP 客户端时省略它。服务端不依赖这些组件。
+
+```sh
+work=$(mktemp -d)
+mkdir -p "$work/previous"
+git archive v0.3.0 | tar -x -C "$work/previous"
+REALMCTL_TEST_PREVIOUS_SOURCE="$work/previous" REALMCTL_TEST_PHP=1 \
+  REALMCTL_TEST_SDK=1 REALMCTL_TEST_TRACE="$work/sdk.json" \
+  go test -count=1 -v -run '^TestSDKs$' ./internal/api
+go test -count=1 -run '^TestHandoffExample$' ./internal/api
+REALMCTL_TEST_BROWSER=chrome go test -count=1 -run '^TestWorkBrowser$' ./internal/panel
+```
+
+`REALMCTL_TEST_PREVIOUS_SOURCE` 必须指向可信旧版源码，会执行其中的测试程序。`TestHandoffExample` 直接解析交接文档中的混合授权和两条双跳线路，验证三次真实配置写入、同端口复用、NAT 和最小权限。`TestWorkBrowser` 使用临时认证、独立面板、两台配对节点和独立 HTTPS 应用接口。可选 `REALMCTL_TEST_AXE` 指向 axe-core 脚本。`contract.py` 会对照契约检查成功请求的查询参数、条件头、请求体、实际响应和三种传输的 SSE。测试痕迹只保留模拟数据，请仍按内部测试文件处理。

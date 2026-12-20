@@ -85,7 +85,7 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync reload token password rule allow dns realm peer ssh app traffic doctor storage service update completion version help" "$cur"
+    _realmctl_words "serve panel status sync reload token password rule allow dns realm peer ssh app mfa traffic doctor storage service update completion version help" "$cur"
     return
   fi
 
@@ -110,9 +110,12 @@ _realmctl() {
       elif [ "$a2" = report ]; then _realmctl_words "--scope --ref --side --json" "$cur"
       else _realmctl_words "--scope --ref --side --direction --limit --day --warn --action --json" "$cur"; fi
       ;;
+    mfa)
+      _realmctl_words "status enable disable" "$cur"
+      ;;
     app)
       if [ "$n" -eq 1 ]; then
-        _realmctl_words "list grant update rotate revoke webhook unhook test retry audit pending approve deny disconnect help" "$cur"
+        _realmctl_words "list grant update pause resume rotate revoke webhook unhook test retry audit pending approve deny disconnect help" "$cur"
       elif [ "$a2" = grant ]; then
         _realmctl_words "--kind --tenant --subject --redirect --connector-url --server --scope --rules --write --ttl --grants --key-out" "$cur"
       else
@@ -123,7 +126,7 @@ _realmctl() {
       _realmctl_words "auto ports single" "$cur"
       ;;
     ssh)
-      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove check install upgrade rollback status" "$cur"
+      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove jump direct check install upgrade rollback status" "$cur"
       elif [ "$prev" = --version ]; then _realmctl_words "current latest" "$cur"
       elif [ "$prev" = --parallel ]; then _realmctl_words "1 2 3" "$cur"
       elif [ "$a2" = upgrade ]; then _realmctl_words "--dry-run --version --parallel --json" "$cur"

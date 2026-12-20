@@ -18,6 +18,7 @@ import (
 	"realmctl/internal/engine"
 	"realmctl/internal/firewall"
 	"realmctl/internal/model"
+	"realmctl/internal/sshlink"
 	"realmctl/internal/store"
 	"realmctl/internal/supervise"
 )
@@ -111,7 +112,7 @@ func browserNode(t *testing.T, https bool, seed func(*model.State)) (string, *ap
 		direct(r)
 		authorizeUpstream(r, token)
 	}
-	panel := httptest.NewUnstartedServer(handler("test-panel", proxy))
+	panel := httptest.NewUnstartedServer(handlerWithFactors("test-panel", proxy, newFactors(dir)))
 	if https {
 		panel.TLS, err = (Options{HTTPS: true}).secure(dir, "127.0.0.1:8686")
 		if err != nil {
@@ -243,5 +244,41 @@ func TestUpdateBrowser(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "python3", "testdata/updates.py", url, browser)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v\n%s", browser, err, out)
+	}
+}
+
+// A private HTTPS panel, a distinct HTTPS public API, two pinned peers and
+// the standard RFC 4226 test key. No real credentials or external probes.
+func TestWorkBrowser(t *testing.T) {
+	engine := os.Getenv("REALMCTL_TEST_BROWSER")
+	if engine == "" {
+		t.Skip("set REALMCTL_TEST_BROWSER for path and proposal workflows")
+	}
+	panel, service := fleetFixture(t)
+	dir := service.Engine.DataDir
+	if err := sshlink.UpdateInventory(dir, []string{"edge-lab", "ix-lab"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(factorFolder(dir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFactors(dir, map[string]Factor{"owner": {Secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"}}); err != nil {
+		t.Fatal(err)
+	}
+	external := httptest.NewUnstartedServer(nil)
+	handler, err := service.IntegrationHandler("https://" + external.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	external.Config.Handler = handler
+	external.StartTLS()
+	t.Cleanup(external.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	done := make(chan struct{})
+	go func() { defer close(done); service.MonitorIntegrations(ctx) }()
+	defer func() { cancel(); <-done }()
+	cmd := exec.CommandContext(ctx, "python3", "testdata/work.py", panel, engine, external.URL)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", engine, err, output)
 	}
 }

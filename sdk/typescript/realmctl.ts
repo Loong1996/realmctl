@@ -7,16 +7,25 @@ export type Schemas = components["schemas"];
 export type RuleInput = Schemas["RuleInput"];
 export type Change = Schemas["RuleEdit"];
 export type Receipt = Schemas["Receipt"];
-type Versioned<T> = { data: T; etag: string };
+export type PathInput = Schemas["PathInput"];
+export type PathIntent = Schemas["PathIntent"];
+export type Intent = Schemas["Intent"];
+export type Job = Schemas["Job"];
+export type Preview = Versioned<Schemas["PlanPreview"]>;
+export type Page = { limit?: number; offset?: number };
+export type Delta = Page & { since?: string };
+export type Versioned<T> = { data: T; etag: string };
 type Detail = Partial<Schemas["Problem"]> & { error?: string };
 
 export const local = "http://127.0.0.1:8687";
 export class Problem extends Error {
   status: number;
   detail: Detail;
-  constructor(status: number, detail: Detail) {
+  retryAfter?: number;
+  constructor(status: number, detail: Detail, retryAfter?: number) {
     super(`HTTP ${status} ${detail.code || detail.error || "invalid_response"}`);
     this.status = status;
+    this.retryAfter = retryAfter;
     this.detail = detail;
   }
 }
@@ -41,13 +50,25 @@ function id(value: string) {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw Error("Invalid resource ID");
   return value;
 }
+function query({ limit = 25, offset = 0, since }: Delta) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 ||
+      !Number.isInteger(offset) || offset < 0 || offset > 10000000)
+    throw Error("Expected limit 1..100 and a nonnegative offset");
+  const fields = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (since !== undefined) fields.set("since", since);
+  return "?" + fields.toString();
+}
 async function checked(url: string, options: RequestInit) {
   const r = await fetch(url, {
     ...options,
     redirect: "error",
     signal: options.signal ?? AbortSignal.timeout(70000),
   });
-  if (!r.ok) throw new Problem(r.status, (await r.json().catch(() => ({}))) as Detail);
+  if (!r.ok) {
+    const after = r.headers.get("Retry-After") || "";
+    throw new Problem(r.status, (await r.json().catch(() => ({}))) as Detail,
+      /^[0-9]{1,8}$/.test(after) ? Number(after) : undefined);
+  }
   return r;
 }
 
@@ -67,13 +88,14 @@ export class Realmctl {
     etag?: string,
     key?: string,
     preview?: string,
+    mode?: "check" | "cancel",
   ): Promise<Versioned<T>> {
     const headers: Record<string, string> = { Authorization: "Bearer " + this.#token };
     if (payload !== undefined) headers["Content-Type"] = "application/json";
-    if (method !== "GET") {
+    if (method !== "GET" && mode !== "check") {
       if (!etag) throw Error("Keep the original strong ETag");
       headers["If-Match"] = etag;
-      if (!path.endsWith("/preview")) {
+      if (!path.endsWith("/preview") && mode !== "cancel") {
         if (!key) throw Error("Supply an idempotency key");
         headers["Idempotency-Key"] = key;
       }
@@ -95,7 +117,7 @@ export class Realmctl {
     return (await this.#json<Schemas["Metrics"]>("/servers/" + id(server) + "/metrics")).data;
   }
   async operation(operation: string) {
-    return (await this.#json<Receipt>("/operations/" + id(operation))).data;
+    return (await this.#json<Schemas["Operation"]>("/operations/" + id(operation))).data;
   }
   rules(server: string) {
     return this.#json<Schemas["Rules"]>("/servers/" + id(server) + "/rules");
@@ -154,6 +176,95 @@ export class Realmctl {
         previewID,
       )
     ).data;
+  }
+
+  async serverPage(page: Page = {}) {
+    return (await this.#json<Schemas["Servers"]>("/servers" + query(page))).data;
+  }
+  async server(server: string) {
+    return (await this.#json<Schemas["ServerDetail"]>("/servers/" + id(server))).data;
+  }
+  async permissions(server: string) {
+    return (await this.#json<Schemas["ServerPermissions"]>("/servers/" + id(server) + "/permissions")).data;
+  }
+  async ports(server: string) {
+    return (await this.#json<Schemas["PortPool"]>("/servers/" + id(server) + "/ports")).data;
+  }
+  async checkPorts(server: string, input: Schemas["PortQuery"]) {
+    return (await this.#check<Schemas["PortChecks"]>("/servers/" + id(server) + "/ports", input)).data;
+  }
+  rulePage(server: string, page: Page = {}) {
+    return this.#json<Schemas["Rules"]>("/servers/" + id(server) + "/rules" + query(page));
+  }
+  async usage() {
+    return (await this.#json<Schemas["Usage"]>("/usage")).data;
+  }
+  async events(page: Delta = {}) {
+    return (await this.#json<Schemas["Events"]>("/events" + query(page))).data;
+  }
+  async paths(page: Delta = {}) {
+    return (await this.#json<Schemas["Paths"]>("/paths" + query(page))).data;
+  }
+  path(pathID: string) {
+    return this.#json<Schemas["Path"]>("/paths/" + id(pathID));
+  }
+  async health(page: Delta = {}) {
+    return (await this.#json<Schemas["HealthPage"]>("/paths/health" + query(page))).data;
+  }
+  async pathHealth(pathID: string) {
+    return (await this.#json<Schemas["Health"]>("/paths/" + id(pathID) + "/health")).data;
+  }
+  async checkPath(pathID: string) {
+    return (await this.#check<Schemas["Queued"]>("/paths/" + id(pathID) + "/check")).data;
+  }
+  async checkPaths(pathIDs: string[]) {
+    return (await this.#check<Schemas["Queued"]>("/paths/check", { path_ids: pathIDs })).data;
+  }
+  async testPoints(page: Page = {}) {
+    return (await this.#json<Schemas["TestPoints"]>("/test-points" + query(page))).data;
+  }
+  async proposals(page: Delta = {}) {
+    return (await this.#json<Schemas["Proposals"]>("/proposals" + query(page))).data;
+  }
+  proposal(proposalID: string) {
+    return this.#json<Job>("/proposals/" + id(proposalID));
+  }
+  async cancelProposal(proposalID: string, etag: string) {
+    return (await this.#json<Job>("/proposals/" + id(proposalID) + "/cancel", "POST", undefined, etag, undefined, undefined, "cancel")).data;
+  }
+  #check<T>(path: string, input?: unknown) {
+    return this.#json<T>(path, "POST", input, undefined, undefined, undefined, "check");
+  }
+  previewIntent(intent: Intent) {
+    return this.#check<Schemas["PlanPreview"]>("/changes/preview", intent);
+  }
+  previewPaths(intent: PathIntent) {
+    return this.#check<Schemas["PlanPreview"]>("/paths/preview", intent);
+  }
+  previewProposal(intent: Intent) {
+    return this.#check<Schemas["PlanPreview"]>("/proposals/preview", intent);
+  }
+  async #submit(path: string, method: string, data: unknown, plan: Preview, key: string) {
+    if (!plan.data.preview_id || plan.etag !== '"' + plan.data.preview_id + '"')
+      throw Error("Expected the original plan and its strong ETag");
+    if (path !== "/proposals" && !plan.data.can_execute)
+      throw Error("This plan requires an explicit proposal");
+    return (await this.#json<Job>(path, method, data, plan.etag, key, plan.data.preview_id)).data;
+  }
+  submitIntent(intent: Intent, plan: Preview, key: string) {
+    return this.#submit("/changes", "POST", intent, plan, key);
+  }
+  submitPaths(intent: PathIntent, plan: Preview, key: string) {
+    return this.#submit("/paths", "POST", intent, plan, key);
+  }
+  updatePath(pathID: string, spec: PathInput, plan: Preview, key: string) {
+    return this.#submit("/paths/" + id(pathID), "PUT", spec, plan, key);
+  }
+  deletePath(pathID: string, plan: Preview, key: string) {
+    return this.#submit("/paths/" + id(pathID), "DELETE", undefined, plan, key);
+  }
+  submitProposal(intent: Intent, plan: Preview, key: string) {
+    return this.#submit("/proposals", "POST", intent, plan, key);
   }
 
   // One bounded subscription. Reconnect with backoff once the server ends it.

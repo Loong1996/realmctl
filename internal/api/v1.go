@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,13 +27,14 @@ type quota struct {
 	since            time.Time
 }
 type appRuntime struct {
-	origin     string
-	mu         sync.Mutex
-	counters   map[string]*quota
-	signals    map[string]chan struct{}
-	connectors map[string]connectorState
-	total      int
-	client     *http.Client
+	lastAuditError time.Time
+	origin         string
+	mu             sync.Mutex
+	counters       map[string]*quota
+	signals        map[string]chan struct{}
+	connectors     map[string]connectorState
+	total          int
+	client         *http.Client
 }
 
 func newAppRuntime() *appRuntime {
@@ -92,6 +94,7 @@ func (a *appRuntime) admit(id string) (func(), bool) {
 }
 
 type externalRequest struct {
+	extra  map[string]any
 	server *Server
 	app    integration.Principal
 	w      http.ResponseWriter
@@ -121,6 +124,9 @@ func (v *externalRequest) fail(status int, code string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
 	out := map[string]any{"type": "about:blank", "title": http.StatusText(status), "status": status, "code": code, "request_id": v.audit.Request}
+	if v.extra != nil {
+		out["usage"] = v.extra
+	}
 	if v.audit.Operation != "" {
 		out["operation_id"] = v.audit.Operation
 	}
@@ -160,7 +166,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Request-ID", reqID)
 	v := &externalRequest{server: s, app: p, w: w, r: r, valid: valid, audit: integration.Audit{Request: reqID, App: p.ID, Subject: p.Subject, Key: p.KeyID, Action: "v1.request", Code: 500}}
-	if s.apps.Err() != nil {
+	if s.apps.Err() != nil || s.flows.Err() != nil {
 		v.fail(503, "registry_unavailable")
 		return
 	}
@@ -177,9 +183,15 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 		return
 	}
 	defer func() {
+		s.writes.record(p.ID, v.audit.Code)
 		v.audit.Duration = time.Since(start).Milliseconds()
 		if err := s.apps.Record(v.audit); err != nil {
-			log.Print("写入第三方应用审计失败")
+			s.portal.mu.Lock()
+			if time.Since(s.portal.lastAuditError) > time.Minute {
+				s.portal.lastAuditError = time.Now()
+				log.Print("写入第三方应用审计失败")
+			}
+			s.portal.mu.Unlock()
 		}
 	}()
 	release, ok := s.portal.admit(p.ID)
@@ -188,7 +200,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 		return
 	}
 	defer release()
-	if !strings.HasPrefix(r.URL.Path, v1Root+"/") || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.IsAbs() || r.Header.Get("Origin") != "" {
+	if !strings.HasPrefix(r.URL.Path, v1Root+"/") || r.URL.RawPath != "" || r.URL.RawQuery != "" && !pagedRead(r) || r.URL.IsAbs() || r.Header.Get("Origin") != "" {
 		v.fail(400, "unsupported_request")
 		return
 	}
@@ -200,6 +212,14 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 	defer cancel()
 	v.r = r.WithContext(ctx)
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, v1Root+"/"), "/")
+	if r.URL.RawQuery != "" {
+		if _, ok := v.page(); !ok {
+			return
+		}
+	}
+	if v.healthRoute(parts) || v.workflowRoute(parts) {
+		return
+	}
 	switch {
 	case len(parts) == 1:
 		if r.Method != "GET" {
@@ -207,6 +227,27 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 			return
 		}
 		switch parts[0] {
+		case "events":
+			v.audit.Action = "events"
+			if !slices.Contains(p.Scopes, "events:read") {
+				v.fail(403, "scope_denied")
+				return
+			}
+			page, ok := v.page()
+			if !ok {
+				return
+			}
+			since, err := time.Parse(time.RFC3339Nano, page.Since)
+			if page.Since != "" && err != nil {
+				v.fail(400, "invalid_since")
+				return
+			}
+			s.feed.watch(p, time.Now())
+			out := pageOf(s.recentEvents(p, since), page)
+			out["stream_id"] = s.feed.epoch
+			v.send(200, out)
+		case "usage":
+			v.usage()
 		case "capabilities":
 			v.audit.Action = "capabilities"
 			expires := p.Expires
@@ -218,7 +259,15 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 					}
 				}
 			}
-			v.send(200, map[string]any{"version": "v1", "app_id": p.ID, "tenant": p.Tenant, "scopes": p.Scopes, "expires_at": expires.UTC(), "receipt_ttl_seconds": int(integration.Retention.Seconds()), "max_batch_size": 128})
+			v.send(200, map[string]any{
+				"version": "v1", "api_revision": "1.2.0",
+				"app_id": p.ID, "tenant": p.Tenant, "scopes": p.Scopes, "expires_at": expires.UTC(),
+				"receipt_ttl_seconds": int(integration.Retention.Seconds()), "max_batch_size": 128,
+				"features": []string{
+					"business_profiles", "granular_grants", "port_pools", "pagination", "paths",
+					"proposals", "receipts", "usage", "health", "test-points", "events",
+				},
+			})
 		case "servers", "alerts", "stream":
 			v.audit.Action = parts[0]
 			v.fleet(parts[0])
@@ -234,13 +283,21 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 		}
 		v.operation(parts[1])
 		return
-	case len(parts) >= 3 && len(parts) <= 4 && parts[0] == "servers":
+	case len(parts) >= 2 && len(parts) <= 4 && parts[0] == "servers":
 		g, ok := p.Grant(parts[1])
-		if !ok || !integration.ServerID.MatchString(parts[1]) {
+		if !ok || !integration.ServerID.MatchString(parts[1]) || !s.flows.Read().Enabled(g) {
 			v.fail(404, "not_found")
 			return
 		}
 		v.audit.Server = g.Server
+		if len(parts) == 2 {
+			v.device(g, "detail")
+			return
+		}
+		if len(parts) == 3 && (parts[2] == "permissions" || parts[2] == "ports") {
+			v.device(g, parts[2])
+			return
+		}
 		switch parts[2] {
 		case "metrics":
 			if len(parts) != 3 {
@@ -259,7 +316,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, p integration.
 			if !ok {
 				return
 			}
-			out := projectMetrics(p, g, n)
+			out := projectMetrics(p, scoped(s.flows.Read(), p, g, n), n)
 			v.send(200, out)
 			return
 		case "rules", "changes":
@@ -334,7 +391,7 @@ func (v *externalRequest) fleet(kind string) {
 	p := v.app
 	var ids []string
 	for _, row := range p.Grants {
-		if g, ok := p.Grant(row.Server); ok && g.Has(scope) {
+		if g, ok := p.Grant(row.Server); ok && g.Has(scope) && v.server.flows.Read().Enabled(g) {
 			ids = append(ids, row.Server)
 		}
 	}
@@ -344,6 +401,27 @@ func (v *externalRequest) fleet(kind string) {
 	}
 	ctx, cancel := context.WithTimeout(v.r.Context(), 42*time.Second)
 	defer cancel()
+	var page map[string]any
+	if kind == "servers" && v.r.URL.RawQuery != "" {
+		// Preserve the directory order of the legacy unpaged response. Never
+		// open an SSH session to a device outside the requested page.
+		ordered := make([]string, 0, len(ids))
+		if slices.Contains(ids, "local") {
+			ordered = append(ordered, "local")
+		}
+		for _, peer := range v.server.Engine.Store.Snapshot().Servers {
+			if slices.Contains(ids, peer.ID) {
+				ordered = append(ordered, peer.ID)
+			}
+		}
+		q, _ := v.page()
+		page = pageOf(ordered, q)
+		ids = page["items"].([]string)
+		if len(ids) == 0 {
+			v.send(200, page)
+			return
+		}
+	}
 	viewer := account{model.Operator{Role: "manage", Servers: ids}}
 	sig := v.server.portal.signal(p.ID)
 	started := false
@@ -364,9 +442,10 @@ func (v *externalRequest) fleet(kind string) {
 		items := []map[string]any{}
 		for _, n := range f.Servers {
 			g, ok := p.Grant(n.ID)
-			if !ok || !g.Has(scope) {
+			if !ok || !g.Has(scope) || !v.server.flows.Read().Enabled(g) {
 				continue
 			}
+			g = scoped(v.server.flows.Read(), p, g, n.NodeSummary)
 			if kind == "alerts" {
 				if code := alertKind(n, g, p); code != "" {
 					level := "error"
@@ -386,7 +465,8 @@ func (v *externalRequest) fleet(kind string) {
 				if g.Has("rules:read") {
 					row["rules_revision"] = visibleVersion(p, g, n.NodeSummary)
 				}
-				row["can_create"] = n.Role == "manage" && n.SupportsTransactions && g.Allows("", "rules:write")
+				create, _ := eligible(v.server.flows.Read(), g, "create")
+				row["can_create"] = n.Role == "manage" && n.SupportsTransactions && len(g.Paths) == 0 && create.Mode == integration.Direct
 			}
 			if g.Has("alerts:read") {
 				row["alert"] = alertKind(n, g, p)
@@ -394,6 +474,11 @@ func (v *externalRequest) fleet(kind string) {
 			items = append(items, row)
 		}
 		if kind != "stream" {
+			if page != nil {
+				page["items"] = items
+				v.send(200, page)
+				return
+			}
 			v.send(200, map[string]any{"items": items})
 			return
 		}
@@ -409,7 +494,9 @@ func (v *externalRequest) fleet(kind string) {
 			v.w.WriteHeader(200)
 			started = true
 		}
-		data, _ := json.Marshal(map[string]any{"at": f.At, "items": items})
+		v.server.feed.watch(p, time.Now())
+		recent := v.server.recentEvents(p, time.Now().Add(-time.Minute))
+		data, _ := json.Marshal(map[string]any{"at": f.At, "items": items, "stream_id": v.server.feed.epoch, "events": recent[:min(len(recent), 50)]})
 		if _, err := fmt.Fprintf(v.w, "event: snapshot\ndata: %s\n\n", data); err != nil {
 			return
 		}

@@ -211,3 +211,33 @@ func TestWebhookDropsDequeuedEventOnGrantChange(t *testing.T) {
 		t.Fatal("delivered an old event after a grant change")
 	}
 }
+
+func TestEventPollingHasScopedDeviceChangesWithoutWebhook(t *testing.T) {
+	n := newNode(t)
+	client := newClient(n, fullGrant("local"))
+	hidden := newClient(n, integration.Grant{Server: "local", Scopes: []string{"servers:read", "events:read"}})
+	n.api.observeHooks(context.Background())
+	if len(n.api.apps.Read().Observed) != 0 {
+		t.Fatal("idle accounts caused a device poll")
+	}
+	for _, a := range []apiClient{client, hidden} {
+		a.get(v1Root+"/events?limit=10", 200)
+	}
+	n.api.observeHooks(context.Background())
+	n.send("POST", "/api/targets", ports(), "", 200)
+	n.api.observeHooks(context.Background())
+	if len(n.api.apps.Read().Deliveries) != 0 {
+		t.Fatal("unexpected webhook enqueue")
+	}
+	path := v1Root + "/events?since=2020-01-01T00%3A00%3A00Z"
+	if !strings.Contains(client.get(path, 200).Body.String(), "rules.changed") {
+		t.Fatal("no device delta")
+	}
+	if strings.Contains(hidden.get(path, 200).Body.String(), "rules.changed") {
+		t.Fatal("hidden rule change")
+	}
+	app := n.api.apps.Read().Apps[client.id]
+	if n.api.feed.watching(app, time.Now().Add(91*time.Second)) {
+		t.Fatal("polling not released")
+	}
+}

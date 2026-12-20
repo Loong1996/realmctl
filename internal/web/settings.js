@@ -165,6 +165,7 @@ export function settingsView(ctx) {
       !ctx.user.legacy && button("应用接入", "code", () => showApps(ctx), "secondary"),
       ctx.admin && button("账号管理", "team", () => showTeam(ctx), "secondary")),
     !ctx.user.legacy && h("div", { class: "tool-line settings-extra" },
+      (ctx.admin || ctx.user.can_approve) && h("a", { href: "#/work", class: "btn secondary" }, icon("layers", 18), "线路与审批"),
       ov.supports_policy && button("历史与备份", "history", () => openHistory(ctx), "secondary"),
       !ctx.server && ctx.owner && button("系统自检", "shield", openDoctor, "secondary"),
       ctx.owner && button("SSH 批量安装", "terminal", () => openDeploy(ctx), "secondary"),

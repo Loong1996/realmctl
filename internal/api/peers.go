@@ -7,6 +7,7 @@ import (
 
 func (s *Server) mountPeers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ssh", s.auth(s.sshInventory))
+	mux.HandleFunc("PUT /api/ssh/jump", s.auth(s.setJump))
 	mux.HandleFunc("POST /api/ssh/jobs", s.auth(s.startInstall))
 	mux.HandleFunc("GET /api/ssh/jobs/{id}", s.auth(s.installStatus))
 	mux.HandleFunc("POST /api/ssh/updates", s.auth(s.previewUpdate))

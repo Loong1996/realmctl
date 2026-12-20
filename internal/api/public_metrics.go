@@ -19,11 +19,11 @@ func projectFlow(f meter.Flow) map[string]any {
 	return out
 }
 func allRulesVisible(p integration.Principal, g integration.Grant, n NodeSummary) bool {
-	if !g.Has("rules:read") || len(g.Rules) > 0 {
+	if !g.Has("rules:read") || len(g.Rules) > 0 || g.OwnOnly || len(g.Policies) > 0 || len(g.Paths) > 0 {
 		return false
 	}
 	for _, r := range n.Rules {
-		if !bound(p.Entry, g, r) {
+		if !g.Sees(r.ID) || !bound(p.Entry, g, r) {
 			return false
 		}
 	}
@@ -45,6 +45,9 @@ func visibleQuota(q meter.Usage, g integration.Grant, rules []model.Rule) bool {
 }
 func projectMetrics(p integration.Principal, g integration.Grant, n NodeSummary) map[string]any {
 	out := projectFlow(n.Live.Host)
+	if len(g.Rules) > 0 || g.OwnOnly || len(g.Policies) > 0 || len(g.Paths) > 0 || g.Has("rules:read") && !allRulesVisible(p, g, n) {
+		out = map[string]any{"available": false}
+	}
 	out["server_id"] = g.Server
 	if n.Live.At != "" {
 		out["at"] = n.Live.At
@@ -115,4 +118,33 @@ func quotaAlert(n fleetNode, g integration.Grant, p integration.Principal) strin
 		}
 	}
 	return code
+}
+
+// A warn-only quota may be over its limit without suspending anything.
+// Preserve that distinction independently from the server's top alert.
+func quotaSignal(n fleetNode, g integration.Grant, p integration.Principal) string {
+	if !n.Online || !g.Has("alerts:read") || !g.Has("rules:read") {
+		return ""
+	}
+	for _, r := range n.Rules {
+		if n.Live.Rules[r.ID].Paused && g.Sees(r.ID) && bound(p.Entry, g, r) {
+			return "paused"
+		}
+	}
+	if !allRulesVisible(p, g, n.NodeSummary) {
+		return ""
+	}
+	status := ""
+	for _, q := range n.Live.Quotas {
+		if !visibleQuota(q, g, n.Rules) {
+			continue
+		}
+		if q.Paused {
+			return "paused"
+		}
+		if q.Status == "warning" || q.Status == "exceeded" {
+			status = "warning"
+		}
+	}
+	return status
 }

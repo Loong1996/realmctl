@@ -108,6 +108,20 @@ def tarball(file, entries, stamp):
             tar.addfile(header, io.BytesIO(data))
 
 
+def sdk_zip(file, entries):
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in sorted(entries.items()):
+            if name.startswith(SDK_FOLDERS) or name in (
+                "README.md",
+                "VERSION",
+                "COMMIT",
+                "internal/web/openapi.yaml",
+                "internal/meter/testdata/README.md",
+                "internal/sshlink/testdata/jump/README.md",
+            ):
+                z.writestr(f"{SDK}/{name}", data)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("version")
@@ -139,15 +153,7 @@ def main():
     entries["COMMIT"] = (commit + "\n").encode()
     entries["VERSION"] = (args.version + "\n").encode()
     (out / "install.sh").write_bytes(entries["install.sh"])
-    with zipfile.ZipFile(out / "realmctl-sdk.zip", "w", zipfile.ZIP_DEFLATED) as z:
-        for name, data in sorted(entries.items()):
-            if name.startswith(SDK_FOLDERS) or name in (
-                "README.md",
-                "VERSION",
-                "COMMIT",
-                "internal/web/openapi.yaml",
-            ):
-                z.writestr(f"{SDK}/{name}", data)
+    sdk_zip(out / "realmctl-sdk.zip", entries)
     for arch, machine in ARCHES.items():
         name = "realmctl-linux-" + arch
         raw = (args.bin / name).read_bytes()

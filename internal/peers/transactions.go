@@ -3,6 +3,7 @@ package peers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -29,4 +30,13 @@ func (m *Manager) RuleReceipt(ctx context.Context, peer model.LinkedServer, id s
 		return 0, nil, errors.New("invalid receipt")
 	}
 	return m.call(ctx, peer, http.MethodGet, path, nil, "")
+}
+
+// CheckRule only targets a previously stored rule, bound to its revision.
+func (m *Manager) CheckRule(ctx context.Context, peer model.LinkedServer, id, revision string) (int, []byte, error) {
+	payload, err := json.Marshal(map[string]string{"id": id})
+	if err != nil || len(revision) != 64 {
+		return 0, nil, errors.New("invalid check")
+	}
+	return m.call(ctx, peer, http.MethodPost, "/api/check", bytes.NewReader(payload), `"`+revision+`"`)
 }

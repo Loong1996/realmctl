@@ -45,7 +45,9 @@ export function fleetView(ctx) {
   if (ctx.page === "/traffic") view = trafficView(ctx);
   else if (ctx.page === "/alerts") view = alerts(ctx);
   else view = browse(ctx);
-  return h("div", { class: "view" }, view,
+  return h("div", { class: "view" },
+    (ctx.admin || ctx.user.can_approve) && ctx.page === "/fleet" && h("a", { class: "work-link group", href: "#/work" },
+      icon("layers", 22), h("div", {}, h("strong", {}, "线路与审批"), hint(ctx.admin ? "多跳转发、线路健康和变更申请" : "查看授权范围内的申请")), icon("next", 16)), view,
     h("div", { class: "fleet-foot" }, hint(ctx.user.name + " · " + roles[ctx.user.role]),
       !ctx.user.legacy && button("应用接入", "code", () => showApps(ctx), "link"),
       ctx.admin && button("账号管理", "team", () => showTeam(ctx), "link"),

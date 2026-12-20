@@ -85,6 +85,8 @@ func (a *app) run(args []string) error {
 		return a.status()
 	case "reload":
 		return a.reload(args[1:])
+	case "mfa":
+		return a.mfa(args[1:])
 	case "app":
 		return a.apps(args[1:])
 	case "peer":
@@ -981,7 +983,9 @@ const usage = `用法
       一直跑转发、域名解析和防火墙。不打开网页。
   realmctl panel [--listen 127.0.0.1:8686] [--https] [--tls-name 域名] [--cert 文件 --key 文件]
       手动打开面板。终端打印这次的地址和随机密码。Ctrl+C 关掉，密码同时失效。
-  realmctl app list | grant | update | rotate | revoke | webhook | audit | pending | approve | deny
+  realmctl mfa status|enable|disable [owner|账号 ID]
+      配置临时面板的 TOTP 登录验证，密钥只在本机交互终端显示。
+  realmctl app list | grant | update | pause | resume | rotate | revoke | webhook | audit | pending | approve | deny
       管理第三方接口与 OAuth 授权。详细参数见 realmctl app help。
   realmctl peer list
       列出本机管理的服务器与授权的管理端。
@@ -1039,6 +1043,7 @@ const usage = `用法
       检查系统、转发工具及计量能力。指定 --install 后才安装所缺依赖。
   realmctl ssh allow 主机别名 [用户@主机:端口 …]
   realmctl ssh list | remove 主机别名
+  realmctl ssh jump [目标机 前置机] | direct 目标机
   realmctl ssh check 主机别名 …
   realmctl ssh upgrade [--dry-run] [--version current|latest|vX.Y.Z] [--parallel 1-3] 主机别名 …
   realmctl ssh rollback [--dry-run] [--parallel 1-3] 主机别名 …
