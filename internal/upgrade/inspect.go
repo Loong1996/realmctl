@@ -129,7 +129,11 @@ func invocation(dir string, argv, env []byte) (string, error) {
 		default:
 			key, _, inline := strings.Cut(args[i], "=")
 			switch key {
-			case "--listen", "--api-listen", "--api-origin", "--api-key", "--api-cert":
+			case "--api-accept-terms":
+				if !serve {
+					return "", errLayout
+				}
+			case "--listen", "--api-listen", "--api-origin", "--api-key", "--api-cert", "--api-tls":
 				if !serve {
 					return "", errLayout
 				}

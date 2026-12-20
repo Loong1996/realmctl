@@ -146,14 +146,20 @@ func Inspect(dir string) Report {
 			}
 		}
 	}
-	if entries, e := os.ReadDir(dir); e == nil {
+	for _, folder := range []string{"", "api-tls"} {
+		if folder != "" && !isDir(folder) {
+			continue
+		}
+		entries, e := os.ReadDir(filepath.Join(dir, folder))
+		if e != nil {
+			r.Incomplete = true
+			continue
+		}
 		for _, f := range entries {
-			if StagingFile("", f.Name()) && f.Type().IsRegular() {
-				r.CacheBytes += size(f.Name())
+			if StagingFile(folder, f.Name()) && f.Type().IsRegular() {
+				r.CacheBytes += size(filepath.Join(folder, f.Name()))
 			}
 		}
-	} else {
-		r.Incomplete = true
 	}
 	r.AuditBytes = size("app-audit.jsonl") + size("app-audit.jsonl.1")
 	base, delta := size("traffic.json"), size("traffic.recent.json")
@@ -166,6 +172,7 @@ func Inspect(dir string) Report {
 		"ssh-profiles":  {"profiles.json", "master.key"},
 		"panel-account": {"owner.json"},
 		"panel-mfa":     {"factors.json"},
+		"api-tls":       {"issuer.pem", "local.pem", "account.pem", "public.pem"},
 	} {
 		if isDir(folder) {
 			for _, file := range files {
@@ -179,12 +186,15 @@ func Inspect(dir string) Report {
 // Match only CreateTemp patterns used by this service. User exports,
 // upgrades, arbitrary dotfiles and the authoritative data files never match.
 var staleData = regexp.MustCompile(`^\.(state\.json|traffic\.json|traffic\.recent\.json|integrations\.json|ssh-upgrade\.json|alerts\.json|ssh_jumps\.json|api-listener(\.disabled)?\.json|panel-https\.pem|ssh_jump_v1\.conf|ssh-hosts)-[0-9]{1,10}$`)
+var staleTLS = regexp.MustCompile(`^\.(issuer|account|local|public)\.pem-[0-9]{1,10}$`)
 var staleFlow = regexp.MustCompile(`^\.(catalog|health|limits|[a-f0-9]{32})\.json-[0-9]{1,10}$`)
 
 func StagingFile(folder, name string) bool {
 	switch folder {
 	case "":
 		return staleData.MatchString(name)
+	case "api-tls":
+		return staleTLS.MatchString(name)
 	case "workflows":
 		return staleFlow.MatchString(name)
 	}

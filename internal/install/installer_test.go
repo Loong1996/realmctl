@@ -408,6 +408,18 @@ func TestServiceOptInIsPreviewOnly(t *testing.T) {
 	run(true, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_PANEL_TLS_NAME=panel.example.org", "REALMCTL_PANEL_LISTEN=0.0.0.0:9866")
 	run(false, "REALMCTL_ENABLE_API=1")
 	run(false, "REALMCTL_ENABLE_API=1", "REALMCTL_API_ORIGIN=https://test.example.org", "REALMCTL_API_LISTEN=0.0.0.0:9443")
+	common := []string{"REALMCTL_ENABLE_API=1", "REALMCTL_VERSION=v0.8.0", "REALMCTL_API_ORIGIN=https://api.example.org", "REALMCTL_API_LISTEN=0.0.0.0:9443"}
+	if out := run(true, common...); !strings.Contains(out, "自动生成") || !strings.Contains(out, "本地 CA") {
+		t.Fatal("missing default CA instructions", out)
+	}
+	run(false, append(common, "REALMCTL_API_TLS=acme")...)
+	run(false, append(common, "REALMCTL_API_TLS=auto", "REALMCTL_API_ACCEPT_TERMS=1")...)
+	run(false, append(common, "REALMCTL_API_TLS=http")...)
+	run(false, append(common, "REALMCTL_API_TLS=acme", "REALMCTL_API_ACCEPT_TERMS=1", "REALMCTL_API_LISTEN=0.0.0.0:80")...)
+	run(false, append(common, "REALMCTL_API_TLS=auto", "REALMCTL_API_CERT="+script, "REALMCTL_API_KEY="+script)...)
+	if out := run(true, append(common, "REALMCTL_API_TLS=acme", "REALMCTL_API_ACCEPT_TERMS=1")...); !strings.Contains(out, "TCP 80") {
+		t.Fatal(out)
+	}
 	run(false, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_VERSION=v0.4.0")
 	run(false, "REALMCTL_RESTART_SERVICE=1")
 	out := run(true, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_ENABLE_API=1", "REALMCTL_API_ORIGIN=https://test.example.org")

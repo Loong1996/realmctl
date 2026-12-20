@@ -2,13 +2,16 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"realmctl/internal/api"
+	"realmctl/internal/apitls"
 	"realmctl/internal/console"
 	"realmctl/internal/model"
 	"realmctl/internal/store"
@@ -28,10 +31,13 @@ type listenerController struct {
 	srv      *http.Server
 	listener net.Listener
 	problem  string
+	certs    certificateState
 }
 
 func (c *listenerController) stateLocked() console.ListenerStatus {
-	return console.ListenerStatus{Config: c.opts, Active: c.srv != nil, Flags: c.flags, Revision: console.Revision(c.opts), Problem: c.problem}
+	v := console.ListenerStatus{Config: c.opts, Active: c.srv != nil, Flags: c.flags, Revision: console.Revision(c.opts), Problem: c.problem}
+	c.certs.describe(&v)
+	return v
 }
 func (c *listenerController) Status() console.ListenerStatus {
 	c.mu.Lock()
@@ -51,8 +57,11 @@ func (c *listenerController) Apply(next APIOptions, rev string) (console.Listene
 	if err != nil {
 		return c.stateLocked(), err
 	}
-	if current != c.opts || rev != console.Revision(current) {
+	if current != c.opts || rev != c.stateLocked().Revision {
 		return c.stateLocked(), console.ErrChanged
+	}
+	if c.certs.order != nil && !c.certs.order.renewal && !next.Disabled {
+		return c.stateLocked(), errors.New("正在申请证书，请等待或先取消申请")
 	}
 	if next.Disabled {
 		next = current
@@ -61,7 +70,7 @@ func (c *listenerController) Apply(next APIOptions, rev string) (console.Listene
 	if next == (APIOptions{}) {
 		return c.stateLocked(), errors.New("请填写独立 API 配置或明确选择关闭")
 	}
-	if err = c.activate(next, true); err != nil {
+	if err = c.activate(next, true, nil); err != nil {
 		return c.stateLocked(), err
 	}
 	return c.stateLocked(), nil
@@ -84,12 +93,8 @@ func (c *listenerController) bind(addr string) (net.Listener, error) {
 	}
 	return net.Listen("tcp", addr)
 }
-func (c *listenerController) activate(next APIOptions, persist bool) error {
+func (c *listenerController) activate(next APIOptions, persist bool, issued *apitls.Bundle) error {
 	port, err := next.Port(c.state.Snapshot())
-	if err != nil {
-		return err
-	}
-	cfg, err := next.TLS()
 	if err != nil {
 		return err
 	}
@@ -100,9 +105,26 @@ func (c *listenerController) activate(next APIOptions, persist bool) error {
 			return errors.New("无法绑定 API 地址，请核对本机 IP、端口占用和服务权限")
 		}
 	}
+	b, err := c.prepare(next, issued)
+	if err != nil {
+		if ln != nil {
+			_ = ln.Close()
+		}
+		return err
+	}
+	if !next.Off() && next.TLSMode == apitls.ACME && b == nil {
+		_ = ln.Close()
+		c.orderCertificate(next, persist, false)
+		return nil
+	}
 	err = c.state.ConfigureListener(port, func(st model.State) error {
 		if _, e := next.Port(st); e != nil {
 			return e
+		}
+		if issued != nil {
+			if e := apitls.SavePublic(c.state.Dir(), issued); e != nil {
+				return e
+			}
 		}
 		if persist {
 			return console.SaveListener(c.state.Dir(), next)
@@ -114,6 +136,13 @@ func (c *listenerController) activate(next APIOptions, persist bool) error {
 			ln.Close()
 		}
 		return err
+	}
+	c.certs.stop()
+	c.certs.pair = new(atomic.Pointer[tls.Certificate])
+	c.certs.update(b)
+	var cfg *tls.Config
+	if b != nil {
+		cfg = dynamicTLS(c.certs.pair)
 	}
 	if c.srv != nil {
 		// Close also terminates long-lived SSE streams from a disabled entry.
@@ -138,6 +167,7 @@ func (c *listenerController) activate(next APIOptions, persist bool) error {
 		WriteTimeout: 65 * time.Second, IdleTimeout: 75 * time.Second, MaxHeaderBytes: 24 << 10,
 	}
 	c.srv = server
+	c.schedule()
 	go c.serve(server, ln)
 	return nil
 }
@@ -154,6 +184,7 @@ func (c *listenerController) serve(server *http.Server, ln net.Listener) {
 		if c.srv == server && !c.closed {
 			c.srv = nil
 			c.listener = nil
+			c.certs.stop()
 			c.problem = "第三方 API 监听异常，请核对配置后重新应用"
 		}
 	}
@@ -161,6 +192,7 @@ func (c *listenerController) serve(server *http.Server, ln net.Listener) {
 func (c *listenerController) Shutdown(ctx context.Context) {
 	c.mu.Lock()
 	c.closed = true
+	c.certs.stop()
 	server, ln := c.srv, c.listener
 	c.srv, c.listener = nil, nil
 	c.mu.Unlock()
@@ -170,11 +202,22 @@ func (c *listenerController) Shutdown(ctx context.Context) {
 	if ln != nil {
 		_ = ln.Close()
 	}
+	// Don't hand the validation socket to a replacement process while an
+	// in-flight HTTP-01 worker is still responding to requests.
+	drained := make(chan struct{})
+	go func() { c.certs.workers.Wait(); close(drained) }()
+	select {
+	case <-drained:
+	case <-ctx.Done():
+	}
 }
 
 // StartListener activates the isolated application router for a local instance.
 func StartListener(state *store.Store, svc *api.Server, opts APIOptions) (*listenerController, error) {
-	c := &listenerController{state: state, service: svc, flags: opts != (APIOptions{})}
+	return startListener(state, svc, opts, apitls.LetsEncrypt())
+}
+func startListener(state *store.Store, svc *api.Server, opts APIOptions, issuer publicIssuer) (*listenerController, error) {
+	c := &listenerController{state: state, service: svc, flags: opts != (APIOptions{}), certs: certificateState{issuer: issuer}}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var err error
@@ -183,7 +226,7 @@ func StartListener(state *store.Store, svc *api.Server, opts APIOptions) (*liste
 	}
 	c.opts = opts
 	if err == nil {
-		err = c.activate(opts, false)
+		err = c.activate(opts, false, nil)
 	}
 	if err != nil {
 		c.problem = err.Error()

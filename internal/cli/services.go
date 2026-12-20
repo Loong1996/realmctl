@@ -207,7 +207,7 @@ func (a *app) panelService(args []string) error {
 }
 
 func (a *app) publicAPI(args []string) error {
-	const usage = "用法：realmctl api status|disable|enable [--listen IP:端口 --origin https://域名 --cert 证书 --key 私钥]"
+	const usage = "用法：realmctl api status|ca|cert|cancel|disable|enable [--listen IP:端口 --origin https://域名 [--tls auto|acme [--accept-terms] | --cert 证书 --key 私钥]]"
 	if len(args) == 0 {
 		args = []string{"status"}
 	}
@@ -221,6 +221,37 @@ func (a *app) publicAPI(args []string) error {
 		if len(args) != 1 {
 			return errors.New(usage)
 		}
+	case "ca", "cert":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		if status.TLS == nil || !status.Active {
+			return errors.New("请先启动使用 HTTPS 的独立 API")
+		}
+		value, fp := status.TLS.Certificate, status.TLS.Fingerprint
+		if args[0] == "ca" {
+			value, fp = status.TLS.CA, status.TLS.CAFingerprint
+			if value == "" {
+				return errors.New("仅自动生成的 API 证书提供本地 CA")
+			}
+		}
+		if a.json {
+			return printJSON(map[string]string{"pem": value, "fingerprint": fp})
+		}
+		fmt.Print(value)
+		return nil
+	case "cancel":
+		if len(args) != 1 {
+			return errors.New(usage)
+		}
+		if !up || status.Pending == nil {
+			return errors.New("没有正在进行的证书申请")
+		}
+		var updated console.ListenerStatus
+		if err = a.call("POST", "/api/services/api/cancel", map[string]any{"confirm": true, "revision": status.Revision}, &updated); err != nil {
+			return err
+		}
+		status = updated
 	case "enable", "disable":
 		opts := status.Config
 		if args[0] == "disable" {
@@ -238,16 +269,24 @@ func (a *app) publicAPI(args []string) error {
 				fs.StringVar(&opts.Origin, "origin", "", "对外 HTTPS 地址")
 				fs.StringVar(&opts.Cert, "cert", "", "证书")
 				fs.StringVar(&opts.Key, "key", "", "私钥")
+				fs.StringVar(&opts.TLSMode, "tls", "", "auto 自动生成或 acme 自动申请")
+				fs.BoolVar(&opts.AcceptTerms, "accept-terms", false, "接受 Let’s Encrypt 订户协议")
 				if fs.Parse(args[1:]) != nil || fs.NArg() != 0 {
 					return errors.New(usage)
 				}
+				opts.DefaultTLS()
 			}
 			if strings.TrimSpace(opts.Listen) == "" || opts.Origin == "" {
 				return errors.New(usage)
 			}
 		}
 		if up {
-			err = a.call("PUT", "/api/services/api", map[string]any{"config": opts, "confirm": true, "revision": status.Revision}, &status)
+			if !opts.Disabled && opts.TLSMode != "" && !status.ManagedTLS {
+				return errors.New("请先重启新版核心服务以支持证书管理")
+			}
+			var updated console.ListenerStatus
+			err = a.call("PUT", "/api/services/api", map[string]any{"config": opts, "confirm": true, "revision": status.Revision}, &updated)
+			status = updated
 		} else {
 			lock, e := paths.LockWithin(a.dataDir, 2*time.Second)
 			if e != nil {
@@ -268,8 +307,10 @@ func (a *app) publicAPI(args []string) error {
 			if _, e = opts.Port(st); e != nil {
 				return e
 			}
-			if _, e = opts.TLS(); e != nil {
-				return e
+			if opts.TLSMode == "" {
+				if _, e = opts.TLS(); e != nil {
+					return e
+				}
 			}
 			err = console.SaveListener(a.dataDir, opts)
 			status = console.ListenerStatus{Config: opts, Revision: console.Revision(opts)}
@@ -284,6 +325,8 @@ func (a *app) publicAPI(args []string) error {
 		return printJSON(status)
 	}
 	switch {
+	case status.Pending != nil:
+		fmt.Println("正在申请可信证书", status.Pending.Origin, "。请稍后执行 realmctl api status 查看结果。")
 	case status.Problem != "":
 		fmt.Println("接口异常", status.Problem)
 	case status.Config.Off():
@@ -292,6 +335,23 @@ func (a *app) publicAPI(args []string) error {
 		fmt.Println("独立第三方 API 正在运行", status.Config.Listen, status.Config.Origin)
 	default:
 		fmt.Println("已保存独立第三方 API 配置，启动核心服务后生效", status.Config.Listen)
+	}
+	if info := status.TLS; info != nil && status.Active {
+		fmt.Println("证书", info.Mode, "到期", info.Expires.Format(time.RFC3339))
+		fmt.Println("服务证书 SHA-256", info.Fingerprint)
+		if info.CA != "" {
+			fmt.Println("本地 CA SHA-256", info.CAFingerprint)
+			fmt.Println("使用 realmctl api ca > realmctl-api-ca.pem 导出公开 CA，供调用方核对并信任。")
+		}
+		if status.Renewing {
+			fmt.Println("正在续期")
+		}
+	}
+	if status.TLSProblem != "" {
+		fmt.Println("证书提示", status.TLSProblem)
+	}
+	if status.RetryAt != nil {
+		fmt.Println("下次重试", status.RetryAt.Format(time.RFC3339))
 	}
 	if status.Flags {
 		fmt.Println("由 serve 启动参数管理")

@@ -7,6 +7,12 @@ for (const value of ["127.0.0.x", "127.1", "0.0.0.0", "10.0.0.1", "example.org",
   assert.ok(!isLoopback(value), value);
 
 const direct = { cert: "/srv/fullchain", key: "/srv/key" };
+for (const tls_mode of ["auto", "acme"]) {
+  const managed = { listen: "10.0.0.1:9443", origin: "https://api.example.org:8443", tls_mode };
+  assert.equal(accessMode(managed), "direct");
+  assert.deepEqual(accessDefaults(managed).direct, { ip: "10.0.0.1", port: "8443", listenPort: "9443" });
+  assert.equal(accessMode({ ...managed, disabled: true }), "local");
+}
 const initial = accessDefaults({});
 assert.equal(accessMode({}), "direct");
 assert.equal(accessMode({ disabled: true }), "local");

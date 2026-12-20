@@ -1,3 +1,4 @@
+import { certificateEditor, certificateDetails, pendingCertificate } from "./api-certificates.js";
 import { accessMode, accessDefaults, publicAddress, accessEndpoints, isLoopback, splitListen } from "./api-access.js";
 import { address } from "./ports.js";
 import { pasteEndpoint, usable } from "./endpoints.js";
@@ -156,8 +157,12 @@ export function openServices(ctx, initial = "status") {
         entry(
           "code",
           "第三方 API",
-          api.active ? api.config.origin : "仅本机调用",
-          api.problem ? badge("failure", "待处理") : status(api.active, "运行中", "未启用"),
+          api.pending?.origin || (api.active ? api.config.origin : "仅本机调用"),
+          api.pending
+            ? badge("unknown", "申请中")
+            : api.problem || api.tls_problem
+              ? badge("failure", "待处理")
+              : status(api.active, "运行中", "未启用"),
           "api",
         ),
       ),
@@ -349,6 +354,15 @@ export function openServices(ctx, initial = "status") {
   }
   function apiform() {
     const { config, active, problem, from_flags } = view.api;
+    const details = certificateDetails(view.api);
+    if (view.api.pending) {
+      pendingCertificate(w, host, view.api, (next) => {
+        view.api = next;
+        draw(current);
+      });
+      if (details) host.append(details);
+      return;
+    }
     const drafts = accessDefaults(config);
     let mode;
     const modes = segment(
@@ -364,7 +378,7 @@ export function openServices(ctx, initial = "status") {
     );
     const actual = problem
       ? badge("failure", "入口异常")
-      : status(active, config.cert ? "当前直接对外访问" : "当前通过反向代理", "当前仅本机");
+      : status(active, accessMode(config) === "direct" ? "当前直接对外访问" : "当前通过反向代理", "当前仅本机");
     const domain = text("API 域名或 IP", drafts.host, "api.example.com");
     domain.required = true;
     domain.inputMode = "url";
@@ -388,6 +402,7 @@ export function openServices(ctx, initial = "status") {
       );
       paths.append(line(reuse));
     }
+    const certEditor = certificateEditor(view.api, files, paths, preview);
     const custom = advanced(
       "高级设置",
       h("div", { class: "host-and-port" }, field("监听 IP", ip), field("监听端口", bindPort)),
@@ -398,7 +413,7 @@ export function openServices(ctx, initial = "status") {
       "fieldset",
       { class: "work-form" },
       h("div", { class: "host-and-port" }, field("域名或 IP", domain), field("对外端口", port)),
-      paths,
+      certEditor.el,
       custom,
     );
     const localHost = ctx.global
@@ -475,10 +490,10 @@ export function openServices(ctx, initial = "status") {
         proposed &&
         proposed.origin === config.origin &&
         proposed.listen === config.listen &&
-        direct === !!config.cert;
+        mode === accessMode(config);
       url.show(live ? "调用地址" : "调用地址预览", proposed && proposed.origin.replace(/\/$/, "") + "/api/v1");
       note.lastChild.textContent = direct
-        ? "填写管理机上的证书和私钥路径。请只放行可信来源。"
+        ? certEditor.note()
         : "由反向代理提供 HTTPS，转发到本机上游。无需在这里填写证书。";
     }
     function selectMode(next) {
@@ -486,7 +501,7 @@ export function openServices(ctx, initial = "status") {
       mode = next;
       const local = mode === "local";
       online.hidden = online.disabled = local;
-      paths.hidden = paths.disabled = mode !== "direct";
+      certEditor.el.hidden = certEditor.el.disabled = mode !== "direct";
       if (!local) {
         const draft = drafts[mode];
         ip.value = draft.ip;
@@ -522,7 +537,7 @@ export function openServices(ctx, initial = "status") {
               ? { disabled: true }
               : {
                   ...accessEndpoints(fields(), config.origin),
-                  ...(mode === "direct" ? files.get() : {}),
+                  ...(mode === "direct" ? certEditor.value() : {}),
                 };
             const message = local
               ? "关闭独立入口，断开外部应用连接。保留应用授权、上次配置和现有转发。"
@@ -531,7 +546,9 @@ export function openServices(ctx, initial = "status") {
                 "。对外地址为 " +
                 next.origin +
                 "。" +
-                (active ? "现有 API 连接将断开。" : "") +
+                (next.tls_mode === "acme" ? "将向 Let’s Encrypt 提交此地址，临时监听 TCP 80 完成验证。" : "") +
+                (next.tls_mode === "auto" ? "调用方需信任管理机签发的 CA。" : "") +
+                (active ? "切换时现有 API 连接将断开。" : "") +
                 (active && config.origin !== next.origin ? "OAuth 客户端需要重新授权。" : "");
             if (
               !(await confirmAction(
@@ -548,7 +565,7 @@ export function openServices(ctx, initial = "status") {
               confirm: true,
             });
             draw(current);
-            toast(local ? "已切换为仅本机" : "第三方 API 设置已生效");
+            toast(view.api.pending ? "已开始申请可信证书" : local ? "已切换为仅本机" : "第三方 API 设置已生效");
           },
           save,
           true,
@@ -564,6 +581,11 @@ export function openServices(ctx, initial = "status") {
       preview();
     });
     selectMode(accessMode(config));
+    if (view.api.tls_problem)
+      host.prepend(
+        h("p", { class: "host-failed", role: "alert" }, view.api.tls_problem, view.api.retry_at ? " 将自动重试。" : ""),
+      );
+    if (details) host.append(details);
     if (from_flags) host.append(hint("当前由 serve 参数指定，请移除命令行覆盖并重启核心服务后再从这里管理。"));
     if (problem) host.append(h("p", { class: "host-failed" }, problem));
     actions(!from_flags && save);

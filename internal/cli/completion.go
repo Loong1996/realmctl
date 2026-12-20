@@ -68,6 +68,7 @@ _realmctl() {
     --side) _realmctl_words "host client upstream combined" "$cur"; return ;;
     --direction) _realmctl_words "both rx tx" "$cur"; return ;;
     --action) _realmctl_words "warn pause" "$cur"; return ;;
+    --api-tls|--tls) _realmctl_words "auto acme" "$cur"; return ;;
     --cert|--key|--api-cert|--api-key|--identity-file)
       COMPREPLY=( $(compgen -f -- "$cur") )
       return
@@ -100,11 +101,11 @@ _realmctl() {
       else _realmctl_words "--listen --https --tls-name --cert --key --json" "$cur"; fi
       ;;
     api)
-      if [ "$n" -eq 1 ]; then _realmctl_words "status enable disable" "$cur"
-      else _realmctl_words "--listen --origin --cert --key --json" "$cur"; fi
+      if [ "$n" -eq 1 ]; then _realmctl_words "status enable disable ca cert cancel" "$cur"
+      else _realmctl_words "--listen --origin --tls --accept-terms --cert --key --json" "$cur"; fi
       ;;
     serve)
-      _realmctl_words "--listen --api-listen --api-origin --api-cert --api-key" "$cur"
+      _realmctl_words "--listen --api-listen --api-origin --api-cert --api-key --api-tls --api-accept-terms" "$cur"
       ;;
     status|sync|storage)
       _realmctl_words "--json" "$cur"

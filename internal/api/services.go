@@ -25,7 +25,9 @@ type localServices struct {
 
 func (s *Server) mountServices(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/services", s.auth(s.serviceOverview))
+	mux.HandleFunc("GET /api/services/api", s.auth(s.listenerStatus))
 	mux.HandleFunc("PUT /api/services/api", s.auth(s.saveListener))
+	mux.HandleFunc("POST /api/services/api/cancel", s.auth(s.cancelOrder))
 	mux.HandleFunc("PUT /api/services/web", s.auth(s.saveWeb))
 	mux.HandleFunc("POST /api/services/panel/{action}", s.auth(s.controlPanel))
 }
@@ -52,6 +54,40 @@ func (s *Server) serviceRecord(action string, status int) {
 	_ = s.apps.Record(integration.Audit{Subject: "owner", Action: "services." + action, Code: status})
 }
 
+// A lightweight owner-only status path for polling orders. Avoid probing
+// systemd or examining the rest of the control plane on every poll.
+func (s *Server) listenerStatus(w http.ResponseWriter, r *http.Request) {
+	if s.APIController == nil {
+		writeErr(w, 503, "当前运行环境未提供独立监听控制")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, s.APIController.Status())
+}
+
+func (s *Server) cancelOrder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Revision string `json:"revision"`
+		Confirm  bool   `json:"confirm"`
+	}
+	if appBody(r, &req, 1024) != 0 || req.Revision == "" || !req.Confirm {
+		writeErr(w, 400, "请确认取消证书申请")
+		return
+	}
+	if s.APIController == nil {
+		writeErr(w, 503, "当前运行环境未提供独立监听控制")
+		return
+	}
+	status, err := s.APIController.Cancel(req.Revision)
+	if err != nil {
+		s.serviceRecord("api.cancel", 412)
+		writeErr(w, 412, err.Error())
+		return
+	}
+	s.serviceRecord("api.cancel", 200)
+	writeJSON(w, 200, status)
+}
+
 func (s *Server) saveListener(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Config   console.Listener `json:"config"`
@@ -74,6 +110,11 @@ func (s *Server) saveListener(w http.ResponseWriter, r *http.Request) {
 		}
 		s.serviceRecord("api.configure", code)
 		writeErr(w, code, err.Error())
+		return
+	}
+	if out.Pending != nil {
+		s.serviceRecord("api.request_certificate", http.StatusAccepted)
+		writeJSON(w, http.StatusAccepted, out)
 		return
 	}
 	s.serviceRecord("api.configure", 200)

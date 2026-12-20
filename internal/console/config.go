@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"realmctl/internal/apitls"
 	"realmctl/internal/integration"
 	"realmctl/internal/model"
 	"realmctl/internal/ops"
@@ -90,18 +91,26 @@ func LoadPair(cert, key string) (tls.Certificate, error) {
 // The old four-field api-listener.json remains readable. Disabled keeps the
 // last configuration so an operator can reactivate it without retyping paths.
 type Listener struct {
-	Listen   string `json:"listen"`
-	Origin   string `json:"origin"`
-	Cert     string `json:"cert"`
-	Key      string `json:"key"`
-	Disabled bool   `json:"disabled,omitempty"`
+	Listen      string `json:"listen"`
+	Origin      string `json:"origin"`
+	Cert        string `json:"cert"`
+	Key         string `json:"key"`
+	Disabled    bool   `json:"disabled,omitempty"`
+	TLSMode     string `json:"tls_mode,omitempty"`
+	AcceptTerms bool   `json:"accept_terms,omitempty"`
 }
 type ListenerStatus struct {
-	Config   Listener `json:"config"`
-	Active   bool     `json:"active"`
-	Flags    bool     `json:"from_flags"`
-	Revision string   `json:"revision"`
-	Problem  string   `json:"problem,omitempty"`
+	Config     Listener     `json:"config"`
+	Active     bool         `json:"active"`
+	Flags      bool         `json:"from_flags"`
+	Revision   string       `json:"revision"`
+	Problem    string       `json:"problem,omitempty"`
+	ManagedTLS bool         `json:"managed_tls,omitempty"`
+	TLS        *apitls.Info `json:"tls,omitempty"`
+	Pending    *Listener    `json:"pending,omitempty"`
+	Renewing   bool         `json:"renewing,omitempty"`
+	TLSProblem string       `json:"tls_problem,omitempty"`
+	RetryAt    *time.Time   `json:"retry_at,omitempty"`
 }
 
 func Revision(value any) string {
@@ -142,11 +151,75 @@ func (l Listener) Port(st model.State) (int, error) {
 	if _, err = Origin(l.Origin); err != nil {
 		return 0, err
 	}
+	if _, err = l.CertificateHost(); err != nil {
+		return 0, err
+	}
 	return port, nil
 }
+
+// CertificateHost derives the identity from the public origin, not the local
+// bind IP, a request Host header or a hostname from a third-party caller.
+func (l Listener) CertificateHost() (string, error) {
+	if l.Off() {
+		return "", nil
+	}
+	if l.AcceptTerms && l.TLSMode != apitls.ACME {
+		return "", errors.New("只有申请可信证书时才需要确认订户协议")
+	}
+	if l.TLSMode == "" {
+		return "", nil
+	}
+	if l.TLSMode != apitls.Auto && l.TLSMode != apitls.ACME {
+		return "", errors.New("请选择自动生成、可信证书或自定义证书")
+	}
+	if l.Cert != "" || l.Key != "" {
+		return "", errors.New("自动管理证书时请移除自定义证书和私钥路径")
+	}
+	origin, err := Origin(l.Origin)
+	if err != nil {
+		return "", err
+	}
+	u, _ := url.Parse(origin)
+	host, err := ops.BusinessHost(u.Hostname())
+	if l.TLSMode == apitls.Auto && strings.EqualFold(u.Hostname(), "localhost") {
+		return "localhost", nil
+	}
+	if err != nil {
+		return "", errors.New("请填写客户端实际访问的域名或 IP，不能使用通配地址")
+	}
+	if l.TLSMode == apitls.ACME {
+		if !l.AcceptTerms {
+			return "", errors.New("请先阅读并同意 Let’s Encrypt 订户协议")
+		}
+		if !integration.ValidDestination(origin) || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".invalid") || strings.HasSuffix(host, ".test") {
+			return "", errors.New("申请 Let’s Encrypt 证书需要公网域名或公网 IP，内网请选自动生成")
+		}
+		_, p, err := ops.ParseListen(l.Listen)
+		if err != nil || p == 80 {
+			return "", errors.New("申请可信证书时，请为 HTTP-01 验证保留 TCP 80，另选 API 端口")
+		}
+	}
+	return host, nil
+}
+
+// DefaultTLS applies only to new CLI input. Never reinterpret a saved
+// loopback proxy, an incomplete legacy listener, or a partial file pair.
+func (l *Listener) DefaultTLS() {
+	if l.TLSMode != "" || l.Cert != "" || l.Key != "" || l.AcceptTerms {
+		return
+	}
+	ip, _, err := net.SplitHostPort(l.Listen)
+	if err == nil && net.ParseIP(ip) != nil && !net.ParseIP(ip).IsLoopback() {
+		l.TLSMode = apitls.Auto
+	}
+}
+
 func (l Listener) TLS() (*tls.Config, error) {
 	if l.Off() {
 		return nil, nil
+	}
+	if l.TLSMode != "" || l.AcceptTerms {
+		return nil, errors.New("托管证书必须由核心服务加载")
 	}
 	if l.Cert != "" || l.Key != "" {
 		pair, e := LoadPair(l.Cert, l.Key)
@@ -165,9 +238,8 @@ func (l Listener) TLS() (*tls.Config, error) {
 const activeAPI = "api-listener.json"
 const pausedAPI = "api-listener.disabled.json"
 
-// Keep the active file in the four-field format used by v0.4. Moving the
-// paused configuration out of that path lets older binaries start safely
-// after a rollback, without opening the disabled network listener.
+// Only managed modes add new fields. Paused configurations are always
+// moved out of the active path so a rollback cannot reopen a disabled API.
 func ReadListener(dir string) (Listener, error) {
 	p := filepath.Join(dir, activeAPI)
 	info, e := os.Lstat(p)
@@ -216,4 +288,5 @@ func SaveListener(dir string, opts Listener) error {
 type APIController interface {
 	Status() ListenerStatus
 	Apply(Listener, string) (ListenerStatus, error)
+	Cancel(string) (ListenerStatus, error)
 }

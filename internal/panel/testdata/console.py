@@ -1,10 +1,13 @@
 """Real, isolated panel service, account and SSH profile checks."""
 
 import base64
+import hashlib
 import hmac
 import os
 import re
 import secrets
+import socket
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -153,7 +156,10 @@ def exercise(browser, panel, ssh_port, pin, api_port, pair):
     expect(bind).to_be_hidden()
     expect(bind).to_have_value("0.0.0.0")
     expect(port).to_have_value("9443")
-    expect(cert).to_be_visible()
+    choice = service.get_by_label("API 证书方式", exact=True)
+    expect(choice).to_have_value("auto")
+    expect(cert).to_be_hidden()
+    expect(key).to_be_hidden()
     capture("api-default", service)
     domain.fill("http://example.org")
     click(service, "启用第三方 API")
@@ -163,6 +169,19 @@ def exercise(browser, panel, ssh_port, pin, api_port, pair):
     expect(domain).to_have_value("access.example.org")
     expect(port).to_have_value("8443")
     expect(service).to_contain_text("https://access.example.org:8443/api/v1")
+    capture("api-auto", service)
+    choice.select_option("acme")
+    expect(cert).to_be_hidden()
+    click(service, "启用第三方 API")
+    expect(service.get_by_role("alert")).to_contain_text("订户协议")
+    expect(confirm).to_have_count(0)
+    service.get_by_label("我已阅读并同意").check()
+    capture("api-acme", service)
+    click(service, "启用第三方 API")
+    expect(confirm).to_contain_text("TCP 80")
+    click(confirm, "取消")
+    choice.select_option("files")
+    expect(cert).to_be_visible()
     click(service, "启用第三方 API")
     expect(service.get_by_role("alert")).to_contain_text("证书")
     cert.fill("/etc/realmctl/fullchain.pem")
@@ -221,6 +240,7 @@ def exercise(browser, panel, ssh_port, pin, api_port, pair):
     bind.fill("127.0.0.1")
     internal.fill(api_port)
     port.fill("8443")
+    choice.select_option("files")
     cert.fill(pair)
     key.fill(pair + ".missing")
     click(service, "应用 API 设置")
@@ -267,7 +287,117 @@ def exercise(browser, panel, ssh_port, pin, api_port, pair):
     expect(cert).to_have_value(pair)
     expect(bind).to_have_value("127.0.0.1")
     expect(internal).to_have_value(api_port)
+    # Enable the built-in CA on the same socket without sending file paths.
+    choice.select_option("auto")
+    click(service, "启用第三方 API")
+    with page.expect_request("**/api/services/api") as begin:
+        click(confirm, "确认应用")
+    assert begin.value.post_data_json["config"] == {
+        "listen": "127.0.0.1:" + api_port,
+        "origin": "https://access.example.org:8443",
+        "tls_mode": "auto",
+    }
+    trust = service.locator(".certificate-active")
+    expect(trust).to_contain_text("本地 CA")
+    expect(choice).to_have_value("auto")
+    expect(cert).to_be_hidden()
+    capture("api-trust", service)
+    with page.expect_download() as download:
+        click(trust, "下载 CA 证书")
+    assert download.value.suggested_filename == "realmctl-api-ca.pem"
+    ca = download.value.path().read_text()
+    assert ca.startswith("-----BEGIN CERTIFICATE") and "PRIVATE" not in ca
+    ctx_tls = ssl.create_default_context(cadata=ca)
+    with (
+        socket.create_connection(("127.0.0.1", int(api_port)), timeout=4) as tcp,
+        ctx_tls.wrap_socket(tcp, server_hostname="access.example.org") as https,
+    ):
+        leaf = https.getpeercert(binary_form=True)
+        https.sendall(
+            b"GET /api/v1/servers HTTP/1.1\r\nHost: access.example.org\r\nConnection: close\r\n\r\n"
+        )
+        assert b"401" in https.recv(256)
+    trust.locator("summary").click()
+    for der in (leaf, ssl.PEM_cert_to_DER_cert(ca)):
+        expect(trust).to_contain_text(hashlib.sha256(der).hexdigest().upper())
+    with page.expect_download() as public_cert:
+        click(trust, "下载服务证书")
+    exported = public_cert.value.path().read_text()
+    assert "PRIVATE" not in exported and ssl.PEM_cert_to_DER_cert(exported) == leaf
+    capture("api-fingerprints", service)
+    only_local.click()
+    click(service, "切换为仅本机")
+    click(confirm, "关闭接口")
+    expect(status).to_have_text("当前仅本机")
+    direct.click()
+    expect(choice).to_have_value("auto")
+    expect(domain).to_have_value("access.example.org")
     page.keyboard.press("Escape")
+
+    # Simulate a delayed order in the browser. No request goes to a real CA.
+    pending_api = {
+        "managed_tls": True,
+        "active": False,
+        "config": {},
+        "revision": "pending-id",
+        "pending": {
+            "tls_mode": "acme",
+            "origin": "https://pending.example.org",
+            "listen": "0.0.0.0:9443",
+        },
+    }
+
+    def order_view(route):
+        response = route.fetch()
+        data = response.json()
+        data["api"] = pending_api
+        route.fulfill(response=response, json=data)
+
+    def pending_status(route):
+        assert route.request.method == "GET"
+        route.fulfill(json=pending_api)
+
+    def cancel_order(route):
+        assert route.request.method == "POST"
+        assert route.request.post_data_json == {
+            "revision": "pending-id",
+            "confirm": True,
+        }
+        route.fulfill(
+            json={
+                "managed_tls": True,
+                "active": False,
+                "config": {},
+                "revision": "cancelled",
+            }
+        )
+
+    page.route("**/api/services", order_view)
+    page.route("**/api/services/api", pending_status)
+    page.route("**/api/services/api/cancel", cancel_order)
+    show()
+    expect(service).to_contain_text("申请中")
+    tab("第三方 API")
+    expect(service).to_contain_text("正在申请可信证书")
+    capture("api-pending", service)
+    click(service, "取消申请")
+    click(confirm, "取消申请")
+    expect(choice).to_have_value("auto")
+    expect(status).to_have_text("当前仅本机")
+    page.keyboard.press("Escape")
+    expect(service).to_have_count(0)
+    show()
+    tab("第三方 API")
+    expect(service).to_contain_text("正在申请可信证书")
+    pending_api.pop("pending")
+    pending_api.update(tls_problem="证书机构未能验证 TCP 80", revision="failed")
+    expect(service).to_contain_text("证书机构未能验证 TCP 80")
+    expect(status).to_have_text("当前仅本机")
+    page.keyboard.press("Escape")
+    expect(service).to_have_count(0)
+    page.unroute("**/api/services", order_view)
+    page.unroute("**/api/services/api", pending_status)
+    page.unroute("**/api/services/api/cancel", cancel_order)
 
     # Command line overrides are read-only, including both mode and IP.
     def flag_config(route):

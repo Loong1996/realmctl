@@ -154,12 +154,15 @@ func (a *app) serve(args []string) error {
 	fs.StringVar(&apiOpts.Origin, "api-origin", "", "外部 HTTPS 地址")
 	fs.StringVar(&apiOpts.Cert, "api-cert", "", "接口 TLS 证书文件")
 	fs.StringVar(&apiOpts.Key, "api-key", "", "接口 TLS 私钥文件")
+	fs.StringVar(&apiOpts.TLSMode, "api-tls", "", "auto 自动生成或 acme 自动申请")
+	fs.BoolVar(&apiOpts.AcceptTerms, "api-accept-terms", false, "接受 Let’s Encrypt 订户协议")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("realmctl serve [--listen 0.0.0.0:8686]")
 	}
 	if err := os.MkdirAll(a.dataDir, 0o700); err != nil {
 		return err
 	}
+	apiOpts.DefaultTLS()
 	return daemon.ServeWithAPI(a.dataDir, *listen, apiOpts)
 }
 
@@ -1016,14 +1019,14 @@ func usageText() string {
 const usage = `用法
   realmctl version
       看当前这个程序的版本。--version 一样。
-  realmctl serve [--api-listen IP:端口 --api-origin https://域名 --api-cert 证书 --api-key 私钥]
+  realmctl serve [--api-listen IP:端口 --api-origin https://域名 [--api-tls auto|acme [--api-accept-terms] | --api-cert 证书 --api-key 私钥]]
       一直跑转发、域名解析和防火墙。不打开网页。
   realmctl panel [--listen 127.0.0.1:8686] [--https] [--tls-name 域名] [--cert 文件 --key 文件]
       手动打开面板。终端打印这次的地址和随机密码。Ctrl+C 关掉，密码同时失效。
   realmctl panel install|configure [--listen 127.0.0.1:8686] [--https] [--tls-name 域名 | --cert 证书 --key 私钥]
   realmctl panel start|stop|restart|status|enable|disable|uninstall|password
   realmctl panel account status|set 账号 [--password-stdin]|disable
-  realmctl api status|disable|enable [--listen IP:端口 --origin https://域名 --cert 证书 --key 私钥]
+  realmctl api status|ca|cert|cancel|disable|enable [--listen IP:端口 --origin https://域名 [--tls auto|acme [--accept-terms] | --cert 证书 --key 私钥]]
   realmctl mfa status|enable|disable [owner|账号 ID]
       配置临时面板的 TOTP 登录验证，密钥只在本机交互终端显示。
   realmctl app list | grant | update | pause | resume | rotate | revoke | webhook | audit | pending | approve | deny

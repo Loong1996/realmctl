@@ -8,7 +8,7 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.7.1 发布说明](docs/releases/v0.7.1.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.8.0 发布说明](docs/releases/v0.8.0.md)
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript / PHP 客户端](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
@@ -34,7 +34,7 @@
 
 ## 用自己的应用管理转发
 
-只使用 realmctl 自带面板时，无需启用第三方接口或创建应用。在管理机的[「设置 → 第三方 API」](docs/console.md#第三方-api)选择直接对外访问、反向代理或仅本机。首次配置预选直接对外访问，确认启用前保持仅本机。「应用接入」签发独立凭据并限制每个应用可访问的服务器和操作。新建应用默认有效 30 天，也可选择「永久有效」。命令行创建或更新应用时可使用 `--permanent`。
+只使用 realmctl 自带面板时，无需启用第三方接口或创建应用。在管理机的[「设置 → 第三方 API」](docs/console.md#第三方-api)选择直接对外访问、反向代理或仅本机。首次配置预选直接对外访问，确认启用前保持仅本机。直连默认[自动签发和续期](docs/console.md#直连证书)，只需填写域名或 IP、端口。调用方首次接入时导入面板下载的 CA，也可以选 Let’s Encrypt 或自定义证书。「应用接入」签发独立凭据并限制每个应用可访问的服务器和操作。新建应用默认有效 30 天，也可选择「永久有效」。命令行创建或更新应用时可使用 `--permanent`。
 
 `serve` 常驻提供 Open API v1。面板关闭时，运维平台、脚本和机器人仍可通过应用密钥调用。第三方只连接管理端 A，A 沿用已经配好的 mTLS、SSH 或反向连接管理 B。B 和 C 的授权彼此独立。
 
@@ -61,7 +61,7 @@ python3 sdk/python/example.py --key-file ./dashboard.key --server local
 
 **已接管但提示「配对未完成」？** 先升级管理端 A。用本机所有者账号打开「全局总览 → 批量升级 → 继续配对」。核对主机、权限和目录后确认，A 会通过已保存的 SSH 登录信息更新 B 并配对。若没有待配对记录，选择「接管」并勾选 B 即可。[查看恢复步骤](docs/adoption.md#继续上次未完成的配对)
 
-**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.7.1。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
+**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.8.0。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
 
 ![接管目标机前核对原程序和数据目录，示例数据](docs/images/adopt-review.webp)
 
@@ -145,15 +145,15 @@ sudo ./realmctl panel account set admin
 
 **已经有 `update` 命令**时，在原程序目录备份程序和数据，执行 `sudo ./realmctl update`。从 v0.6.0 首次升级，如需镜像加速，执行 `sudo env REALMCTL_MIRROR=auto ./realmctl update`。按提示重启核心服务，重新打开面板。重启可能中断现有连接。
 
-**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.7.1。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
+**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.8.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.7.1/install.sh -o install-v0.7.1.sh
-less install-v0.7.1.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.8.0/install.sh -o install-v0.8.0.sh
+less install-v0.8.0.sh
 install_dir="$HOME/realmctl"
 data_dir="$install_dir/data"
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.1 REALMCTL_CHECK_ONLY=1 sh install-v0.7.1.sh
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.1 sh install-v0.7.1.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.8.0 REALMCTL_CHECK_ONLY=1 sh install-v0.8.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.8.0 sh install-v0.8.0.sh
 ```
 
 脚本核对本机程序的 SHA-256。如果提示流量主文件超过 112 MiB 或近期增量超过 16 MiB，请先阅读[升级与恢复](docs/releases/v0.4.0-upgrade.md)，核对计量历史。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
@@ -161,13 +161,15 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.1 s
 | 选项 | 含义 |
 |---|---|
 | `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
-| `REALMCTL_VERSION=v0.7.1` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_VERSION=v0.8.0` | 选择指定版本。省略时使用最新正式版 |
 | `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
 | `REALMCTL_DATA=/var/lib/realmctl` | 指定数据目录，默认使用安装目录下的 `data/`。显式安装服务时将此路径传给服务，不迁移数据 |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
 | `REALMCTL_INSTALL_SERVICE=1` | 启用核心服务。已有服务须由相同目录和程序生成。重启正在运行的核心服务另加 `REALMCTL_RESTART_SERVICE=1` |
 | `REALMCTL_INSTALL_PANEL=1` | 启用核心与常驻面板。支持 `REALMCTL_PANEL_LISTEN`、`REALMCTL_PANEL_HTTPS=1`、`REALMCTL_PANEL_TLS_NAME` 或配套的 `REALMCTL_PANEL_CERT` 和 `REALMCTL_PANEL_KEY` |
-| `REALMCTL_ENABLE_API=1` | 启用核心与独立应用接口。必填 `REALMCTL_API_ORIGIN=https://api.example.org`。`REALMCTL_API_LISTEN` 默认 `127.0.0.1:9443`，由同机反向代理提供 HTTPS。非回环地址另需 `REALMCTL_API_CERT` 和 `REALMCTL_API_KEY` |
+| `REALMCTL_ENABLE_API=1` | 启用核心与独立应用接口。必填 `REALMCTL_API_ORIGIN=https://api.example.org`。`REALMCTL_API_LISTEN` 默认 `127.0.0.1:9443`，由同机反向代理提供 HTTPS。非回环地址默认自动生成证书 |
+| `REALMCTL_API_TLS=auto` | 使用本地 CA 签发和续期。选 `acme` 时需先阅读 [Let’s Encrypt 订户协议](https://letsencrypt.org/repository/)，同意后显式设置 `REALMCTL_API_ACCEPT_TERMS=1` 并确保公网可验证 TCP 80 |
+| `REALMCTL_API_CERT`、`REALMCTL_API_KEY` | 使用自定义证书和私钥文件绝对路径，与自动证书选项互斥 |
 | `REALMCTL_INSTALL_DEPS=1` | 使用本机软件源补齐缺失的系统工具，需 root。默认关闭，也可在安装后执行 `sudo ./realmctl doctor --install` |
 | `REALMCTL_COMPLETION=0` | 跳过 Bash 补全安装 |
 | `REALMCTL_MIRROR=auto` | 默认先尝试内置 HTTPS 镜像，下载或校验失败会换源，最后回到 GitHub。设为 `direct` 仅直连，也可指定单个 HTTPS 镜像前缀 |
@@ -189,6 +191,7 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.1 s
     state.json
     peer-identity.pem  # 使用服务器互联后生成，包含本机私钥
     panel-https.pem    # 使用自签名 HTTPS 时生成，包含独立私钥
+    api-tls/           # 自动签发的证书和私钥，备份时加密保存
     api-listener.json  # 独立 API 配置，停用时为 api-listener.disabled.json
     integrations.json  # 应用、授权、回执和投递队列，包含敏感信息
     app-audit.jsonl    # 应用审计记录
@@ -344,7 +347,7 @@ realmctl panel install|configure|status|start|stop|restart|enable|disable|uninst
 realmctl panel account set admin
 realmctl panel account status|disable
 realmctl panel password
-realmctl api status|enable|disable
+realmctl api status|enable|disable|cancel|ca|cert
 realmctl ssh allow edge-b root@192.0.2.15:56530 --password
 realmctl ssh test edge-b
 realmctl ssh allow - < hosts.txt

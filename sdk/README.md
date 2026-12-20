@@ -23,7 +23,18 @@ python3 sdk/python/example.py --key-file /run/secrets/realmctl --origin https://
 node sdk/typescript/example.ts /run/secrets/realmctl https://api.example.org
 ```
 
-自有 CA 在 Python 传 `ca_file`，或在示例使用 `--ca-file`。Node 启动前设置 `NODE_EXTRA_CA_CERTS`。请勿关闭证书验证。
+### 使用 realmctl 自动生成的 CA
+
+在管理机「第三方 API」中下载公开 CA 证书，或执行 `sudo ./realmctl api ca > realmctl-api-ca.pem`。通过独立可信渠道核对 CA 指纹，再把它交给**调用方**。只为需要访问该管理机的进程配置 CA。不要把 `data/api-tls` 目录或其中的文件复制给调用方。不要关闭 HTTPS 验证。
+
+```sh
+python3 sdk/python/example.py --key-file /run/secrets/realmctl \
+  --origin https://api.example.org:9443 --ca-file ./realmctl-api-ca.pem --server local
+NODE_EXTRA_CA_CERTS="$PWD/realmctl-api-ca.pem" node sdk/typescript/example.ts \
+  /run/secrets/realmctl https://api.example.org:9443
+```
+
+Python 的 `Client` 和 `OAuth` 支持 `ca_file`。PHP 的 `Client` 第三个参数是 CA 文件路径，Laravel 配置项为 `REALMCTL_CA_FILE`。Node.js 在进程启动时读取 `NODE_EXTRA_CA_CERTS`。服务证书自动续期时无需重新导入 CA。使用系统已经信任的证书时可省略这些设置。
 
 ## 启停单条规则
 

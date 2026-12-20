@@ -40,7 +40,7 @@ func (s *Store) Reclaim(now time.Time) (int64, error) {
 	var freed int64
 	var problem error
 	removed := 0
-	for _, folder := range []string{"", "workflows", "history"} {
+	for _, folder := range []string{"", "workflows", "history", "api-tls"} {
 		root := filepath.Join(s.dir, folder)
 		info, err := os.Lstat(root)
 		if errors.Is(err, os.ErrNotExist) {

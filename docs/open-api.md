@@ -154,20 +154,53 @@ node sdk/typescript/example.ts ./dashboard.key
 
 ### 独立 HTTPS 入口
 
-在管理机打开「设置 → 第三方 API」。首次配置预选「直接对外访问」。填域名或 IP、端口和证书路径，面板会自动生成 HTTPS 调用地址。若面板已配置证书文件，且证书覆盖 API 域名，可点「使用面板证书路径」。确认启用前不会开放端口。
+在管理机打开「设置 → 第三方 API」，选择「直接对外访问」。v0.8.0 起只填域名或 IP 和端口即可自动生成证书。**启用后客户端要先信任本地 CA**。需要系统直接信任时选择 Let’s Encrypt，或在「自定义证书」中指定现有文件。详见[直连证书](console.md#直连证书)。
 
-使用同机 HTTPS 代理时选择「反向代理」，复制显示的 HTTP 上游地址给代理。选择「仅本机」并确认可停用独立入口。自定义监听 IP 和端口映射收在「高级设置」。详见[三种访问方式](console.md#第三方-api)。
+![自动生成 API 证书与调用地址预览，隔离环境](images/console-api.webp)
 
-也可在管理机执行下面的命令。
+### 使用本地 CA
+
+在管理机执行以下命令，`--origin` 填调用方实际访问的地址。若需限制绑定范围，把 `0.0.0.0` 换成本机具体 IP，并在防火墙中限制来源。
 
 ```sh
-sudo ./realmctl api enable --listen 10.0.0.5:9443 --origin https://api.example.org:9443   --cert /etc/realmctl/fullchain.pem --key /etc/realmctl/privkey.pem
+sudo ./realmctl api enable --listen 0.0.0.0:9443 --origin https://api.example.org:9443 --tls auto
+sudo ./realmctl api status
+sudo ./realmctl api ca > realmctl-api-ca.pem
+```
+
+`api ca` 只导出公开 CA。`api cert` 导出当前服务证书。服务证书会轮换，长期信任请使用 CA。可从面板的「证书详情与指纹」或可信终端核对 CA 的 SHA-256 指纹。**不要分发管理机 `data/api-tls/` 里的私钥文件。**
+
+将公开 CA 传给可信调用方，在其主机验证连接。这里读取公开的接口定义，无需发送应用密钥。
+
+```sh
+openssl x509 -in realmctl-api-ca.pem -noout -fingerprint -sha256
+curl --cacert realmctl-api-ca.pem -fsS https://api.example.org:9443/api/v1/openapi.yaml -o realmctl-v1.yaml
+```
+
+调用方应保留证书链和域名校验。[SDK 配置](../sdk/README.md#使用-realmctl-自动生成的-ca)与 [curl 校验说明](https://curl.se/docs/sslcerts.html)提供了按调用方配置 CA 的方法。
+
+### 申请公开可信证书
+
+使用 Let’s Encrypt 前，请阅读[订户协议](https://letsencrypt.org/repository/)。同意协议并确认域名或公网 IP 可通过 [HTTP-01](https://letsencrypt.org/docs/challenge-types/) 到达管理机的 TCP 80 后，再运行下面的命令。TCP 80 需在每次续期时可用，不能同时作为 API 监听端口。
+
+```sh
+sudo ./realmctl api enable --listen 0.0.0.0:9443 --origin https://api.example.org:9443 --tls acme --accept-terms
+sudo ./realmctl api status
+```
+
+首次申请在后台完成，`api status` 显示进度、结果和重试提示。提交申请后请等待确认签发。可用 `sudo ./realmctl api cancel` 取消正在等待的申请。核心服务未运行时，命令只保存配置，签发在服务启动后开始。前台启动参数为 `--api-tls auto` 或 `--api-tls acme --api-accept-terms`，与 `--api-cert` 及 `--api-key` 互斥。
+
+### 使用自定义证书或同机反向代理
+
+若面板已配置证书文件，且证书覆盖 API 域名，可在自定义模式点「使用面板证书路径」。使用同机 HTTPS 代理时选择「反向代理」，复制显示的 HTTP 上游地址给代理。选择「仅本机」并确认可停用独立入口。自定义监听 IP 和端口映射收在「高级设置」。详见[三种访问方式](console.md#第三方-api)。
+
+```sh
+sudo ./realmctl api enable --listen 10.0.0.5:9443 --origin https://api.example.org:9443 \
+  --cert /etc/realmctl/fullchain.pem --key /etc/realmctl/privkey.pem
 sudo ./realmctl api status
 ```
 
 使用 `sudo ./realmctl api disable` 关闭独立入口，`sudo ./realmctl api enable` 沿用上次配置。配置变更会中断独立 API 连接。客户端应重新连接，并在对外源改变后核对 OAuth 授权。详见[管理面板说明](console.md#第三方-api)。
-
-![直接对外访问与调用地址预览，隔离环境](images/console-api.webp)
 
 以下例子适用于前台启动。对外地址必须使用 HTTPS，使用客户端信任的证书。绑定地址和防火墙规则由运维人员自行选择。请只允许确有需要的来源访问。
 
@@ -191,7 +224,7 @@ systemd 服务可在数据目录新建 `api-listener.json`，由服务用户所�
 
 独立入口只提供 `/api/v1/`、`/oauth/` 和 `/.well-known/oauth-authorization-server`。它和 Web 面板、服务器间的 mTLS 分开运行。若已有 HTTPS 反向代理，可将独立入口监听于 `127.0.0.1:9443`，省略证书和私钥，在代理处终止 TLS，`origin` 填外部 HTTPS 源。代理应关闭 SSE 缓冲，避免记录查询中的授权信息，并保留条件头和身份头。
 
-非回环监听缺少证书、端口冲突或文件无效时，面板会拒绝新配置。启动时若持久化配置无效，核心服务会暂停该独立入口并报告异常。显式传入无效的 `serve --api-*` 参数时启动失败。取消命令行参数和配置文件后重启即可恢复默认模式。管理端也不能被主动访问时，可用[出站连接器](integration-protocol.md#出站连接器)。
+非回环监听必须使用 HTTPS。手写配置时，自动生成请指定 `"tls_mode": "auto"`，申请可信证书请在同意协议后指定 `"tls_mode": "acme"` 和 `"accept_terms": true`，两种方式都应省略文件路径。端口冲突或文件无效时，面板会拒绝新配置。启动时若持久化配置无效，核心服务会暂停该独立入口并报告异常。显式传入无效的 `serve --api-*` 参数时启动失败。取消命令行参数和配置文件后重启即可恢复默认模式。管理端也不能被主动访问时，可用[出站连接器](integration-protocol.md#出站连接器)。
 
 ## 安全与运行
 

@@ -3,7 +3,7 @@ import { address } from "./ports.js";
 // The saved listener is the authority. Choosing a tab never changes it.
 export function accessMode(config) {
   if (config.disabled) return "local";
-  if (!config.listen || config.cert || config.key) return "direct";
+  if (!config.listen || config.tls_mode || config.cert || config.key) return "direct";
   return "proxy";
 }
 

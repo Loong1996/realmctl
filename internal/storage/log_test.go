@@ -219,7 +219,7 @@ func TestStorageUnknownAndArchiveConflict(t *testing.T) {
 
 func TestServiceMetadataStorage(t *testing.T) {
 	dir := t.TempDir()
-	for _, path := range []string{"panel-account/owner.json", "panel-mfa/factors.json", "ssh-profiles/profiles.json", "ssh-profiles/master.key", "api-listener.disabled.json", "panel-https.pem"} {
+	for _, path := range []string{"panel-account/owner.json", "panel-mfa/factors.json", "ssh-profiles/profiles.json", "ssh-profiles/master.key", "api-listener.disabled.json", "panel-https.pem", "api-tls/issuer.pem", "api-tls/account.pem", "api-tls/local.pem", "api-tls/public.pem"} {
 		file := filepath.Join(dir, path)
 		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 			t.Fatal(err)
@@ -228,7 +228,7 @@ func TestServiceMetadataStorage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if v := Inspect(dir); v.StateBytes != 42 {
+	if v := Inspect(dir); v.StateBytes != 70 {
 		t.Fatal(v)
 	}
 	os.Remove(filepath.Join(dir, "panel-mfa", "factors.json"))
@@ -240,7 +240,7 @@ func TestServiceMetadataStorage(t *testing.T) {
 	if err := os.Symlink(other, filepath.Join(dir, "panel-mfa")); err != nil {
 		t.Skip("no symlinks")
 	}
-	if v := Inspect(dir); v.StateBytes != 35 || !v.Incomplete {
+	if v := Inspect(dir); v.StateBytes != 63 || !v.Incomplete {
 		t.Fatal("followed a symlink", v)
 	}
 }

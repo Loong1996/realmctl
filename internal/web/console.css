@@ -198,3 +198,16 @@
   .updates-sheet .sheet-actions .btn { padding-inline: 7px; font-size: 13px; }
   .updates-sheet .segment button .icon { display: none; }
 }
+
+/* Public certificate and trust controls share the existing service sheet. */
+.certificate-terms { display: grid; gap: 6px; min-width: 0; }
+.certificate-terms > div { display: flex; flex-wrap: wrap; gap: 0 5px; align-items: center; font-size: 14px; }
+.certificate-terms a { color: var(--blue); line-height: 2; text-underline-offset: 3px; }
+.certificate-active strong { display: inline-flex; gap: 7px; align-items: center; }
+.certificate-active strong .icon { color: var(--blue); }
+.certificate-active > .tool-line > div { flex: 1 1 200px; min-width: 0; }
+.certificate-active .hint { overflow-wrap: anywhere; }
+.certificate-active .service-more { padding-top: 5px; border-top: 1px solid var(--line); }
+.certificate-active summary { font-size: 14px; }
+.certificate-active details .tool-line { margin-top: 9px; }
+.certificate-fingerprint code { display: block; font: 12px/1.6 var(--mono); overflow-wrap: anywhere; user-select: all; }

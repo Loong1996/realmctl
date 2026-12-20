@@ -4,6 +4,7 @@
 # REALMCTL_MIRROR (auto by default, direct to skip mirrors), REALMCTL_SHA256 (with a pinned version), REALMCTL_INSTALL_DEPS=1,
 # REALMCTL_INSTALL_REALM=auto|always|never, REALMCTL_COMPLETION=0.
 # REALMCTL_INSTALL_SERVICE=1, REALMCTL_INSTALL_PANEL=1, REALMCTL_ENABLE_API=1.
+# REALMCTL_API_TLS=auto|acme. ACME requires explicit REALMCTL_API_ACCEPT_TERMS=1.
 # An already running service restarts only with REALMCTL_RESTART_SERVICE=1.
 set -eu
 umask 077
@@ -29,6 +30,8 @@ api_listen=${REALMCTL_API_LISTEN:-127.0.0.1:9443}
 api_origin=${REALMCTL_API_ORIGIN:-}
 api_cert=${REALMCTL_API_CERT:-}
 api_key=${REALMCTL_API_KEY:-}
+api_tls=${REALMCTL_API_TLS:-}
+api_terms=${REALMCTL_API_ACCEPT_TERMS:-0}
 
 say() { printf '%s\n' "$*"; }
 fail() { say "$*" >&2; exit 1; }
@@ -75,10 +78,19 @@ if [ "$external" = 1 ]; then
   service=1
   case "$api_origin" in https://?*) ;; *) fail '请设置 REALMCTL_API_ORIGIN=https://实际接口域名。' ;; esac
   check_pair "$api_cert" "$api_key"
+  case "$api_tls:$api_terms" in
+    :0|auto:0|acme:1) ;;
+    acme:0) fail "请阅读 Let's Encrypt 订户协议，接受后设置 REALMCTL_API_ACCEPT_TERMS=1。" ;;
+    *) fail 'REALMCTL_API_TLS 可设为 auto 或 acme。仅 acme 需要确认订户协议。' ;;
+  esac
+  if [ -n "$api_tls" ] && [ -n "$api_cert" ]; then fail '自动管理证书与自定义证书只能选一种。'; fi
   case "$api_listen" in
     127.*:*|'[::1]:'*) ;;
-    *) [ -n "$api_cert" ] || fail '非回环 API 需要设置 REALMCTL_API_CERT 和 REALMCTL_API_KEY。' ;;
+    *) if [ -z "$api_tls$api_cert" ]; then api_tls=auto; fi ;;
   esac
+  if [ "$api_tls" = acme ]; then
+    case "$api_listen" in *:80) fail '申请可信证书时，请为 HTTP-01 验证保留 TCP 80。' ;; esac
+  fi
 fi
 if [ "$restart" = 1 ] && [ "$service" = 0 ]; then fail '重启选项只适用于显式启用服务的安装。'; fi
 if [ "$service" = 1 ] && [ "$check_only" = 0 ]; then
@@ -288,7 +300,16 @@ if [ "$service" = 1 ]; then
   say '将安装或启用核心服务 realmctl.service。'
   if [ "$restart" = 1 ]; then say '将重启已运行的核心服务，可能中断转发连接。'; fi
   if [ "$panel" = 1 ]; then say "将启用常驻面板（${panel_listen:-沿用设置，新安装为 127.0.0.1:8686}）。"; fi
-  if [ "$external" = 1 ]; then say "将启用独立第三方 API（$api_listen）。"; fi
+  if [ "$external" = 1 ]; then
+    if [ -n "$api_tls" ]; then
+      version_at_least "$version" v0.8.0 || fail '自动证书需要 v0.8.0 或更新版本。旧版直连请指定 REALMCTL_API_CERT 和 REALMCTL_API_KEY。'
+    fi
+    say "将启用独立第三方 API（$api_listen）。"
+    case "$api_tls" in
+      auto) say '管理机将自动生成和续签服务证书，客户端需导入 API 本地 CA。' ;;
+      acme) say "将向 Let's Encrypt 申请可信证书，申请与续期时须允许公网访问 TCP 80。" ;;
+    esac
+  fi
 fi
 if [ -d "$data_dir" ] && version_at_least "$version" v0.4.0; then
   say "核对数据目录 $data_dir"
@@ -386,6 +407,8 @@ if [ "$service" = 1 ]; then
   if [ "$external" = 1 ]; then
     set -- api enable --listen "$api_listen" --origin "$api_origin"
     if [ -n "$api_cert" ]; then set -- "$@" --cert "$api_cert" --key "$api_key"; fi
+    if [ -n "$api_tls" ]; then set -- "$@" --tls "$api_tls"; fi
+    if [ "$api_terms" = 1 ]; then set -- "$@" --accept-terms; fi
     "$dest/realmctl" --data "$data_dir" "$@" </dev/null || fail '独立 API 设置失败，请核对监听地址和证书。'
   fi
 else
@@ -402,7 +425,10 @@ if version_at_least "$installed" v0.4.0; then
 fi
 if version_at_least "$installed" v0.5.0; then
   say '常驻面板可用 sudo ./realmctl panel install 安装，使用 sudo ./realmctl panel account set admin 设置账号。'
-  if version_at_least "$installed" v0.7.1; then
+  if version_at_least "$installed" v0.8.0; then
+    say "「设置 → 第三方 API」直连默认自动生成证书。调用方可从面板下载 CA，或选择 Let's Encrypt。"
+    say 'DNS、日志和超时在「设置 → 高级设置」。'
+  elif version_at_least "$installed" v0.7.1; then
     say '「设置 → 第三方 API」首次预选直接对外访问，确认启用后才会监听。「设置 → 高级设置」可调整 DNS、日志和超时。'
   else
     say '可从面板「服务与登录」查看状态、配置证书和第三方 API。'

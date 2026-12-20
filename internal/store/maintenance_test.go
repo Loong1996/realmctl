@@ -79,3 +79,43 @@ func TestReclaimLeavesIndexedSnapshotsAndUnrelatedBackups(t *testing.T) {
 		}
 	}
 }
+
+func TestReclaimOnlyStaleCertificateStaging(t *testing.T) {
+	dir := t.TempDir()
+	state, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certDir := filepath.Join(dir, "api-tls")
+	if err = os.Mkdir(certDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, name := range []string{"issuer.pem", "account.pem", "public.pem", "local.pem", ".issuer.pem-backup", ".account.pem-1234", ".local.pem-9876"} {
+		dest := filepath.Join(certDir, name)
+		if err = os.WriteFile(dest, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name != ".local.pem-9876" {
+			before := now.Add(-48 * time.Hour)
+			if err = os.Chtimes(dest, before, before); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if r := storage.Inspect(dir); r.CacheBytes != 14 {
+		t.Fatal(r.CacheBytes)
+	}
+	if n, err := state.Reclaim(now); n != 7 || err != nil {
+		t.Fatal(n, err)
+	}
+	if r := storage.Inspect(dir); r.CacheBytes != 7 {
+		t.Fatal(r.CacheBytes)
+	}
+	if entries, err := os.ReadDir(certDir); err != nil || len(entries) != 6 {
+		t.Fatal("removed authoritative key or backup", err)
+	}
+	if _, err = os.Stat(filepath.Join(certDir, ".account.pem-1234")); !os.IsNotExist(err) {
+		t.Fatal("left stale file", err)
+	}
+}

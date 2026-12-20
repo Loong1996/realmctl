@@ -37,6 +37,8 @@ func TestOperatorScopesKeysAndRemoteAudit(t *testing.T) {
 	a.send("GET", "/api/overview", nil, "", 403)
 	a.send("GET", "/api/users", nil, "", 403)
 	a.send("GET", "/api/ssh", nil, "", 403)
+	a.send("GET", "/api/services/api", nil, "", 403)
+	a.send("POST", "/api/services/api/cancel", map[string]any{"confirm": true}, "", 403)
 	a.send("GET", ac+"/rules", nil, "", 403)
 	a.send("GET", ab+"/overview", nil, "", 200)
 	a.send("POST", ab+"/targets", ports(), "", 403)
