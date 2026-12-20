@@ -48,9 +48,9 @@ func (a account) sees(id string) bool {
 	return false
 }
 func (a account) permits(r *http.Request) bool {
-	// Only the temporary local owner can start an SSH job. Access to fleet
+	// Only the local owner can start an SSH job. Access to fleet
 	// configuration never implies access to the service account's SSH identity.
-	if strings.HasPrefix(r.URL.Path, "/api/ssh") || strings.HasPrefix(r.URL.Path, "/api/doctor") {
+	if strings.HasPrefix(r.URL.Path, "/api/services") || strings.HasPrefix(r.URL.Path, "/api/ssh") || strings.HasPrefix(r.URL.Path, "/api/doctor") {
 		return a.ID == "owner"
 	}
 	if a.admin() {

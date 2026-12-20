@@ -15,6 +15,8 @@ const link = (via, target) =>
   );
 
 export function jumpSettings(data, refresh) {
+  const native = (id) => ["password", "key"].includes(data.profiles?.[id]?.auth);
+  const direct = (id) => (native(id) ? "直接连接" : "沿用 OpenSSH 配置");
   const { hosts, jumps, revision } = data;
   if (!revision || !jumps) return hint("当前管理端沿用本机 OpenSSH 配置。");
   const targets = [...new Set([...hosts, ...Object.keys(jumps)])];
@@ -36,7 +38,7 @@ export function jumpSettings(data, refresh) {
             if (
               !(await confirmAction(
                 "切换 SSH 管理路径？",
-                (next ? "管理端 → " + next + " → " + host : host + " 将沿用本机 OpenSSH 配置。") +
+                (next ? "管理端 → " + next + " → " + host : host + " 将" + direct(host) + "。") +
                   " 已生成的升级预览会失效，现有业务转发不变。",
                 "切换路径",
                 false,
@@ -62,7 +64,9 @@ export function jumpSettings(data, refresh) {
         hint(
           selected
             ? "两端均须已核对主机密钥，前置机须允许转发到目标 SSH 端口。"
-            : "不指定额外跳板。已有 OpenSSH 配置中的 ProxyJump 仍然生效。",
+            : native(target)
+              ? "直接连接目标机，继续核对已保存的指纹。"
+              : "不指定额外跳板。已有 OpenSSH 配置中的 ProxyJump 仍然生效。",
         ),
       );
     };
@@ -71,11 +75,13 @@ export function jumpSettings(data, refresh) {
         active = jumps[current];
       const options =
         hosts.includes(current) && !Object.values(jumps).includes(current)
-          ? hosts.filter((v) => v !== current && !jumps[v] && v.toLowerCase() !== "none")
+          ? hosts.filter(
+              (v) => v !== current && !jumps[v] && (native(current) || !native(v)) && v.toLowerCase() !== "none",
+            )
           : [];
       if (active && !options.includes(active)) options.push(active);
       via.replaceChildren(
-        h("option", { value: "" }, "沿用 OpenSSH 配置"),
+        h("option", { value: "" }, direct(current)),
         ...options.map((n) =>
           h("option", { value: n, selected: n === active }, n + (hosts.includes(n) ? "" : "（已移除）")),
         ),
@@ -89,7 +95,7 @@ export function jumpSettings(data, refresh) {
       field("目标服务器", destination),
       field("前置跳板", via),
       path,
-      hint("安装、配对、升级、回滚和后续 SSH 管理连接都会使用此路径。端口和独立密钥请在本机 OpenSSH 中配置。"),
+      hint("安装、配对、升级、回滚和后续 SSH 管理连接都会使用此路径。托管密码或私钥的跳板需要目标机也采用托管凭据。"),
     );
     w.actions(save);
     reload();
@@ -113,6 +119,6 @@ export function jumpSettings(data, refresh) {
             ),
           ),
         )
-      : hint("沿用 OpenSSH。内网 IX 可指定清单中的前置机作为跳板。"),
+      : hint("内网 IX 可指定前置机作为跳板，管理路径与业务转发相互独立。"),
   );
 }

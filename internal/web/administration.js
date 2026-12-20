@@ -1,8 +1,9 @@
+import { sshList } from "./ssh-hosts.js";
 import { jumpSettings } from "./ssh-jumps.js";
 import { request } from "./api.js";
 import { h, button, iconButton, copyText, confirmAction, empty, toast } from "./ui.js";
 import { icon } from "./icons.js";
-import { roles, field, pick, check, checked, selection, hint, line, workSheet } from "./shared.js";
+import { roles, field, pick, check, checked, selection, hint, workSheet } from "./shared.js";
 
 const text = (value, placeholder) => h("input", { type: "text", value, placeholder, autocomplete: "off", maxlength: 64, spellcheck: "false" });
 const level = () => pick("授权范围", [["read", "只读"], ["manage", "可管理"]], "read");
@@ -95,7 +96,7 @@ export function openDeploy(ctx, onDone) {
   const group = text("", "选填，如亚太");
   const meter = check("同时开启端口流量计量", "metering");
   const deps = check("从目标机系统软件源安装缺少的依赖", "deps");
-  let poll, selected, permissions, runInstall, inspect;
+  let poll, selected, permissions, runInstall, inspect, revision;
   const update = job => {
     if (!dlg.open) return;
     const pending = !job.done;
@@ -120,38 +121,46 @@ export function openDeploy(ctx, onDone) {
     if (install && !await confirmAction("安装并配对 " + hosts.length + " 台服务器？",
       "将在 " + hosts.join("、") + " 上安装 realmctl 和 realm，启用 systemd 服务并授予本机" + roles[permissions.value] +
       "权限。已有的托管安装将保留规则并重新授权。" + (deps.firstChild.checked ? "将使用各目标机的软件源补齐缺少的系统工具。" : ""), "安装并配对", false)) return;
-    const job = await request("/api/ssh/jobs", "POST", { hosts, role: permissions.value, install, group: group.value.trim(), metering: meter.firstChild.checked, deps: install && deps.firstChild.checked });
+    const job = await request("/api/ssh/jobs", "POST", { hosts, revision, role: permissions.value, install, group: group.value.trim(), metering: meter.firstChild.checked, deps: install && deps.firstChild.checked });
     update(job);
   }
-  function load() {
+  function load(added, testRevision) {
+    if (!dlg.open) return;
+    const picked = selected ? checked(selected) : [];
+    if (typeof added === "string") picked.push(added);
     return run(async () => {
       w.loading();
+      clearTimeout(poll);
       const inventory = await request("/api/ssh", "GET", undefined, signal);
       const { hosts, job } = inventory;
-      const add = h("details", { class: "work-help", open: !hosts.length },
-        h("summary", {}, "如何授权 SSH 主机"),
-        hint("在管理端使用运行 serve 的系统用户，先核对目标 SSH 主机密钥并配置密钥登录，再一次加入清单。可直接使用 SSH 别名。"),
-        h("pre", {}, "sudo ./realmctl ssh allow edge-b ops@edge-c:2222"),
-        hint("也可从文件逐行读取。使用前请替换示例主机名。"),
-        h("pre", {}, "sudo ./realmctl ssh allow - < hosts.txt"));
-      permissions = level();
-      selected = selection("SSH 安装目标", hosts.map(host => check(host, host)));
-      const all = button("全选", null, () => {
-        const want = checked(selected).length < hosts.length;
-        selected.querySelectorAll("input").forEach(el => el.checked = want);
-        all.textContent = want ? "取消全选" : "全选";
-      }, "link");
+      revision = inventory.revision;
+      const controls = sshList(w, inventory, load, picked);
+      permissions ??= level();
+      selected = controls.boxes;
       inspect = button("检查环境", "check", () => run(() => start(false), null, true), "secondary");
       runInstall = button("安装并配对", "terminal", () => run(() => start(true), null, true), "primary");
-      actions(...(hosts.length ? [inspect, runInstall] : [button("刷新清单", "reload", load, "primary")]));
-      const parts = [hint("仅需目标 SSH 端口。目标机需 Linux、systemd、root 或免交互 sudo。管理服务只监听回环地址，连接时验证双向证书。"),
-        add, jumpSettings(inventory, load), line(h("h3", {}, "已授权主机 · " + hosts.length), hosts.length && all || ""), selected,
-        h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, deps, hint("补齐依赖需要目标机能访问系统软件源。仅检查环境不会安装软件。"), hint("关闭窗口不影响任务。重开可查看最近一次结果。"), report];
-      body.replaceChildren(...(hosts.length ? parts : [parts[0], add, hint("清单为空。授权后点「刷新清单」。")]));
-      if (job && !job.action) update(job);
+      actions(...(hosts.length ? [inspect, runInstall] : [button("刷新清单", "reload", () => load(), "secondary")]));
+      report.replaceChildren();
+      const parts = [controls.top];
+      if (hosts.length) parts.push(jumpSettings(inventory, () => load()),
+        h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, deps,
+        hint("目标机需要 Linux、systemd 和 root 或免交互 sudo。补齐依赖还需要可用的软件源。"),
+        hint("检查环境不会安装软件。安装会启动目标机核心服务并通过 SSH 配对，不开放公网管理端口。"), report);
+      body.replaceChildren(...parts);
+      if (job && !job.action && hosts.length && (!job.done || !added)) update(job);
       if (job?.action && !job.done) {
         inspect.disabled = runInstall.disabled = true;
         report.replaceChildren(hint("升级或回滚任务正在进行。完成后请重新打开安装窗口。"));
+      }
+      if (testRevision && typeof added === "string") {
+        const result = controls.top.querySelector(".ssh-report");
+        result.replaceChildren(hint("主机已保存，正在测试 ",added,"…"));
+        try {
+          await request("/api/ssh/test","POST",{target:added,revision:testRevision},signal);
+          result.replaceChildren(h("p",{class:"host-tested"},icon("check",17),added+" 登录成功，可继续检查环境。"));
+        } catch(e) {
+          result.replaceChildren(h("p",{class:"host-failed"},"主机已保存。"+e.message));
+        }
       }
     });
   }

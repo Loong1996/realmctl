@@ -57,15 +57,17 @@ func ServeWithAPI(dataDir, listenOverride string, apiOptions APIOptions) error {
 	}
 	eng := engine.New(dataDir, filepath.Dir(exe), st, resolve.Lookup, supervise.New())
 	service := api.New(eng)
-	external, apiLn, err := publicListener(st, service, apiOptions)
+	external, err := StartListener(st, service, apiOptions)
 	if err != nil {
-		return fmt.Errorf("启动第三方接口失败，%w", err)
+		if apiOptions != (APIOptions{}) {
+			return fmt.Errorf("启动第三方接口失败，%w", err)
+		}
+		fmt.Fprintln(os.Stderr, "已暂停独立第三方接口，请检查 API 监听配置。")
 	}
-	if apiLn != nil {
-		defer apiLn.Close()
-	}
+	service.APIController = external
+	defer external.Shutdown(context.Background())
 	fmt.Printf("转发服务已启动，数据目录 %s\n", dataDir)
-	fmt.Println("面板不会自动打开。要用时执行 realmctl panel，用完按 Ctrl+C 关掉。")
+	fmt.Println("Web 面板独立运行。使用 realmctl panel status 查看，或 realmctl panel 临时打开。")
 	if fresh {
 		fmt.Printf("本机控制接口的令牌已写入 %s\n", st.Path())
 	}
@@ -122,19 +124,8 @@ func ServeWithAPI(dataDir, listenOverride string, apiOptions APIOptions) error {
 	syncWG.Add(1)
 	go func() { defer syncWG.Done(); service.MonitorIntegrations(ctx) }()
 	errCh := make(chan error, 2)
-	if external != nil {
-		fmt.Printf("独立第三方接口 %s\n", external.Addr)
-		go func() {
-			var serveErr error
-			if external.TLSConfig != nil {
-				serveErr = external.ServeTLS(apiLn, "", "")
-			} else {
-				serveErr = external.Serve(apiLn)
-			}
-			if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-				errCh <- serveErr
-			}
-		}()
+	if v := external.Status(); v.Active {
+		fmt.Printf("独立第三方接口 %s\n", v.Config.Listen)
 	}
 	go func() {
 		err := srv.Serve(ln)
@@ -153,9 +144,7 @@ func ServeWithAPI(dataDir, listenOverride string, apiOptions APIOptions) error {
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if external != nil {
-		_ = external.Shutdown(shutCtx)
-	}
+	external.Shutdown(shutCtx)
 	_ = srv.Shutdown(shutCtx)
 	syncWG.Wait()
 	eng.StopRealm()

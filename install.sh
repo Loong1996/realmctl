@@ -1,8 +1,10 @@
 #!/bin/sh
-# Linux installer for Loong1996/realmctl. It never starts or restarts a service.
+# Linux installer for Loong1996/realmctl. Services are opt-in only.
 # Optional REALMCTL_CHECK_ONLY=1, REALMCTL_VERSION=vX.Y.Z, REALMCTL_HOME, REALMCTL_DATA,
 # REALMCTL_MIRROR, REALMCTL_SHA256 (with a pinned version), REALMCTL_INSTALL_DEPS=1,
 # REALMCTL_INSTALL_REALM=auto|always|never, REALMCTL_COMPLETION=0.
+# REALMCTL_INSTALL_SERVICE=1, REALMCTL_INSTALL_PANEL=1, REALMCTL_ENABLE_API=1.
+# An already running service restarts only with REALMCTL_RESTART_SERVICE=1.
 set -eu
 umask 077
 repo=Loong1996/realmctl
@@ -14,6 +16,19 @@ engine=${REALMCTL_INSTALL_REALM:-auto}
 deps=${REALMCTL_INSTALL_DEPS:-0}
 completion=${REALMCTL_COMPLETION:-1}
 check_only=${REALMCTL_CHECK_ONLY:-0}
+service=${REALMCTL_INSTALL_SERVICE:-0}
+panel=${REALMCTL_INSTALL_PANEL:-0}
+external=${REALMCTL_ENABLE_API:-0}
+restart=${REALMCTL_RESTART_SERVICE:-0}
+panel_listen=${REALMCTL_PANEL_LISTEN:-}
+panel_https=${REALMCTL_PANEL_HTTPS:-}
+panel_name=${REALMCTL_PANEL_TLS_NAME:-}
+panel_cert=${REALMCTL_PANEL_CERT:-}
+panel_key=${REALMCTL_PANEL_KEY:-}
+api_listen=${REALMCTL_API_LISTEN:-127.0.0.1:9443}
+api_origin=${REALMCTL_API_ORIGIN:-}
+api_cert=${REALMCTL_API_CERT:-}
+api_key=${REALMCTL_API_KEY:-}
 
 say() { printf '%s\n' "$*"; }
 fail() { say "$*" >&2; exit 1; }
@@ -29,6 +44,46 @@ esac
 case "$engine" in auto|always|never) ;; *) fail 'REALMCTL_INSTALL_REALM 应为 auto、always 或 never。' ;; esac
 case "$check_only" in 0|1) ;; *) fail 'REALMCTL_CHECK_ONLY 应为 0 或 1。' ;; esac
 case "$deps:$completion" in 0:0|0:1|1:0|1:1) ;; *) fail '安装依赖和补全的开关应为 0 或 1。' ;; esac
+for switch in "$service" "$panel" "$external" "$restart"; do
+  case "$switch" in 0|1) ;; *) fail '服务、面板、API 与重启开关应为 0 或 1。' ;; esac
+done
+case "$panel_https" in ''|0|1) ;; *) fail 'REALMCTL_PANEL_HTTPS 应为 0 或 1。' ;; esac
+check_pair() {
+  if [ -n "$1$2" ]; then
+    case "$1" in /*) ;; *) fail '请为证书指定绝对路径。' ;; esac
+    case "$2" in /*) ;; *) fail '请为私钥指定绝对路径。' ;; esac
+    if [ ! -f "$1" ] || [ ! -f "$2" ]; then fail '请检查证书和私钥文件。'; fi
+  fi
+}
+if [ "$panel" = 1 ]; then
+  service=1
+  check_pair "$panel_cert" "$panel_key"
+  if [ -n "$panel_name" ]; then
+    if [ "$panel_https" = 0 ] || [ -n "$panel_cert" ]; then fail '自签名证书名称不能与关闭 HTTPS 或指定证书同时使用。'; fi
+    panel_https=1
+  fi
+  if [ -n "$panel_cert" ]; then
+    [ "$panel_https" != 0 ] || fail '使用面板证书时不能关闭 HTTPS。'
+    panel_https=1
+  fi
+  case "$panel_listen" in
+    ''|127.*:*|'[::1]:'*) ;;
+    *) [ "$panel_https" = 1 ] || fail '远程常驻面板请设置 REALMCTL_PANEL_HTTPS=1 或提供证书与私钥。' ;;
+  esac
+fi
+if [ "$external" = 1 ]; then
+  service=1
+  case "$api_origin" in https://?*) ;; *) fail '请设置 REALMCTL_API_ORIGIN=https://实际接口域名。' ;; esac
+  check_pair "$api_cert" "$api_key"
+  case "$api_listen" in
+    127.*:*|'[::1]:'*) ;;
+    *) [ -n "$api_cert" ] || fail '非回环 API 需要设置 REALMCTL_API_CERT 和 REALMCTL_API_KEY。' ;;
+  esac
+fi
+if [ "$restart" = 1 ] && [ "$service" = 0 ]; then fail '重启选项只适用于显式启用服务的安装。'; fi
+if [ "$service" = 1 ] && [ "$check_only" = 0 ]; then
+  if [ "$(id -u)" != 0 ] || ! have systemctl || [ ! -d /run/systemd/system ]; then fail '启用服务需要 root 和运行中的 Linux systemd。'; fi
+fi
 case "$mirror" in
   direct|off|github|auto) ;;
   https://?*) mirror=${mirror%/}/ ;;
@@ -37,7 +92,6 @@ esac
 for tool in sha256sum mktemp awk grep; do
   have "$tool" || fail "缺少 $tool，请先安装系统基础工具。"
 done
-have curl || have wget || fail '请先安装 curl 或 wget。'
 if [ "$check_only" = 0 ] && [ "$deps" = 1 ] && [ "$(id -u)" != 0 ]; then
   fail '安装系统依赖需要 root。也可先完成安装，再执行 sudo ./realmctl doctor --install。'
 fi
@@ -121,6 +175,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 fetch() {
+  have curl || have wget || fail '请先安装 curl 或 wget。'
   if have curl; then
     curl -q --proto '=https' --proto-redir '=https' --connect-timeout 12 --max-time "$3" \
       --speed-limit 1024 --speed-time 30 --retry 1 -fsSL -o "$2" "$1"
@@ -204,8 +259,15 @@ check_traffic() {
   esac
 }
 say "目标版本 $version · $asset · 目录 $dest"
+if [ "$service" = 1 ]; then
+  case "$version" in v0.[0-4].*|latest) fail '服务安装选项需要 v0.5.0 或更新的正式版本。' ;; esac
+  say '将安装或启用核心服务 realmctl.service。'
+  if [ "$restart" = 1 ]; then say '将重启已运行的核心服务，可能中断转发连接。'; fi
+  if [ "$panel" = 1 ]; then say "将启用常驻面板（${panel_listen:-沿用设置，新安装为 127.0.0.1:8686}）。"; fi
+  if [ "$external" = 1 ]; then say "将启用独立第三方 API（$api_listen）。"; fi
+fi
 case "$version" in
-  v0.4.*)
+  v0.4.*|v0.5.*)
     if [ -d "$data_dir" ]; then
       say "核对数据目录 $data_dir"
       if [ -f "$dest/realmctl" ] && [ "$same" = 0 ]; then
@@ -287,16 +349,41 @@ fi
 if [ "$completion" = 1 ] && ! "$dest/realmctl" completion install; then
   say '命令补全可稍后使用 ./realmctl completion install 安装。' >&2
 fi
-say '首次使用可在安装目录执行 sudo ./realmctl doctor，然后运行 sudo ./realmctl serve。'
-say '开机自启可使用 sudo ./realmctl service install。已有服务请在合适时间重启以加载新版。'
+if [ "$service" = 1 ]; then
+  set -- service ensure
+  if [ "$restart" = 1 ]; then set -- "$@" --restart; fi
+  "$dest/realmctl" --data "$data_dir" "$@" </dev/null || fail '程序已安装，核心服务未就绪。请核对现有服务配置和版本。'
+  if [ "$panel" = 1 ]; then
+    set -- panel install
+    if [ -n "$panel_listen" ]; then set -- "$@" --listen "$panel_listen"; fi
+    if [ "$panel_https" = 1 ]; then set -- "$@" --https; fi
+    if [ "$panel_https" = 0 ]; then set -- "$@" --https=false; fi
+    if [ -n "$panel_name" ]; then set -- "$@" --tls-name "$panel_name"; fi
+    if [ -n "$panel_cert" ]; then set -- "$@" --cert "$panel_cert" --key "$panel_key"; fi
+    "$dest/realmctl" --data "$data_dir" "$@" </dev/null || fail '面板安装失败，请检查 realmctl panel status。'
+  fi
+  if [ "$external" = 1 ]; then
+    set -- api enable --listen "$api_listen" --origin "$api_origin"
+    if [ -n "$api_cert" ]; then set -- "$@" --cert "$api_cert" --key "$api_key"; fi
+    "$dest/realmctl" --data "$data_dir" "$@" </dev/null || fail '独立 API 设置失败，请核对监听地址和证书。'
+  fi
+else
+  say '首次使用可在安装目录执行 sudo ./realmctl doctor，然后运行 sudo ./realmctl serve。'
+  say '开机自启可使用 sudo ./realmctl service install。已有服务请在合适时间重启以加载新版。'
+fi
 case "$installed" in
-  v0.3.*|v0.4.*)
+  v0.3.*|v0.4.*|v0.5.*)
     say '新版服务启动后，使用 sudo ./realmctl reload 查看更新方式，使用 sudo ./realmctl storage 查看存储占用。'
     say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。' ;;
 esac
 case "$installed" in
-  v0.4.*)
+  v0.4.*|v0.5.*)
     say '打开「全局总览 → 线路与审批」登记业务地址、端口池和下一跳。第三方授权在「应用接入」中设置。'
     say '无公网 IX 可用 sudo ./realmctl ssh jump 目标机 前置机 设置跳板。两台主机都需先加入本机 SSH 清单。' ;;
 esac
-say '本机面板使用 sudo ./realmctl panel --listen 127.0.0.1:8686，远程访问建议通过 SSH 隧道。'
+case "$installed" in
+  v0.5.*)
+    say '常驻面板可用 sudo ./realmctl panel install 安装，使用 sudo ./realmctl panel account set admin 设置账号。'
+    say '可从面板「服务与登录」查看状态、配置证书和第三方 API。' ;;
+esac
+if [ "$panel" = 0 ]; then say '本机面板使用 sudo ./realmctl panel --listen 127.0.0.1:8686，远程访问建议通过 SSH 隧道。'; fi

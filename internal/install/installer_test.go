@@ -292,3 +292,50 @@ exec /bin/mv "$@"
 		t.Fatal("followed an unsafe lock path")
 	}
 }
+
+func TestServiceOptInIsPreviewOnly(t *testing.T) {
+	tmp := t.TempDir()
+	target := filepath.Join(tmp, "new install")
+	script, err := filepath.Abs("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(script); os.IsNotExist(err) {
+		t.Skip("installer missing")
+	}
+	if err = os.WriteFile(filepath.Join(tmp, "uname"), []byte("#!/bin/sh\ncase \"$1\" in -s) echo Linux;; -m) echo arm64;; esac\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(ok bool, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("sh", script)
+		cmd.Dir = tmp
+		cmd.Env = append([]string{"HOME=" + tmp, "TMPDIR=" + tmp, "PATH=" + tmp + ":" + os.Getenv("PATH"),
+			"REALMCTL_HOME=" + target, "REALMCTL_VERSION=v0.5.0", "REALMCTL_CHECK_ONLY=1", "REALMCTL_SHA256=" + strings.Repeat("0", 64)}, args...)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != ok {
+			t.Fatalf("%v %v %s", args, err, out)
+		}
+		if _, e := os.Stat(target); !os.IsNotExist(e) {
+			t.Fatal("preview changed destination")
+		}
+		return string(out)
+	}
+	if strings.Contains(run(true), "将启用") {
+		t.Fatal("enabled service by default")
+	}
+	run(false, "REALMCTL_INSTALL_PANEL=yes")
+	run(false, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_PANEL_LISTEN=0.0.0.0:8686")
+	run(false, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_PANEL_HTTPS=0", "REALMCTL_PANEL_TLS_NAME=panel.example.org")
+	run(true, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_PANEL_TLS_NAME=panel.example.org", "REALMCTL_PANEL_LISTEN=0.0.0.0:9866")
+	run(false, "REALMCTL_ENABLE_API=1")
+	run(false, "REALMCTL_ENABLE_API=1", "REALMCTL_API_ORIGIN=https://test.example.org", "REALMCTL_API_LISTEN=0.0.0.0:9443")
+	run(false, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_VERSION=v0.4.0")
+	run(false, "REALMCTL_RESTART_SERVICE=1")
+	out := run(true, "REALMCTL_INSTALL_PANEL=1", "REALMCTL_ENABLE_API=1", "REALMCTL_API_ORIGIN=https://test.example.org")
+	for _, needle := range []string{"realmctl.service", "常驻面板", "127.0.0.1:9443", "仅检查"} {
+		if !strings.Contains(out, needle) {
+			t.Fatal("incomplete plan", out)
+		}
+	}
+}

@@ -46,6 +46,17 @@ export function bytes(value, speed = false) {
 export function connectionCount(item) {
   return [item.tcp_connections >= 0 && item.tcp_connections + " TCP", item.udp_flows != null && item.udp_flows + " UDP"].filter(Boolean).join(" · ") || "—";
 }
+// A write makes the sheet inert until its promise settles. Let the browser
+// focus the first invalid field after that guard has been released.
+export function validateInputs(...controls) {
+  for (const el of controls) {
+    if (el.checkValidity()) continue;
+    requestAnimationFrame(() => { if (el.isConnected) el.reportValidity(); });
+    return false;
+  }
+  return true;
+}
+
 export function workSheet(title, style = "") {
   const dlg = sheet(title, "work-sheet " + style), error = errorLine();
   const body = h("div", { class: "work-body", tabindex: "0" }), foot = h("footer", { class: "sheet-actions" });

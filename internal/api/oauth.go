@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"realmctl/internal/console"
 	"realmctl/internal/integration"
 	"realmctl/internal/model"
 	"realmctl/internal/web"
@@ -33,13 +34,17 @@ func isIntegrationPath(path string) bool {
 // IntegrationHandler is the only handler exposed on the optional TLS listener.
 // Do not proxy the control mux. Do not infer the issuer from an untrusted Host.
 func (s *Server) IntegrationHandler(origin string) (http.Handler, error) {
+	next := "http://" + model.ControlListen
 	if origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || !integration.ValidateRedirect(origin) || u.Scheme != "https" || u.RawPath != "" || u.Path != "" && u.Path != "/" {
-			return nil, errors.New("请设置不含路径的 HTTPS 接口地址")
+		var err error
+		next, err = console.Origin(origin)
+		if err != nil {
+			return nil, err
 		}
-		s.portal.origin = "https://" + u.Host
 	}
+	s.portal.originMu.Lock()
+	s.portal.origin = next
+	s.portal.originMu.Unlock()
 	return http.HandlerFunc(s.serveIntegration), nil
 }
 
@@ -70,7 +75,7 @@ func (s *Server) serveIntegration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == metadataPath && r.Method == "GET" {
-		o := s.portal.origin
+		o := s.apiOrigin()
 		writeJSON(w, 200, map[string]any{"issuer": o, "authorization_endpoint": o + "/oauth/authorize", "token_endpoint": o + "/oauth/token",
 			"revocation_endpoint": o + "/oauth/revoke", "device_authorization_endpoint": o + "/oauth/device_authorization",
 			"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
@@ -248,7 +253,7 @@ func (s *Server) startAuthorization(w http.ResponseWriter, f url.Values, device 
 		return
 	}
 	if device {
-		writeJSON(w, 200, map[string]any{"device_code": deviceCode, "user_code": code, "verification_uri": s.portal.origin + "/oauth/device", "expires_in": 600, "interval": 5})
+		writeJSON(w, 200, map[string]any{"device_code": deviceCode, "user_code": code, "verification_uri": s.apiOrigin() + "/oauth/device", "expires_in": 600, "interval": 5})
 		return
 	}
 	renderApproval(w, approvalPage{Name: a.Name, Code: code, Ticket: ticket, Scope: strings.Join(scopes, " "), Redirect: a.Redirect})
@@ -298,7 +303,7 @@ func (s *Server) finishAuthorization(w http.ResponseWriter, r *http.Request, f u
 			if !ok || app.KeyID != q.KeyID || !app.Expires.After(time.Now()) || q.UserVersion != subjectVersion(s.Engine.Store.Snapshot(), app.Subject) {
 				return integration.ErrGrant
 			}
-			params := url.Values{"state": {q.State}, "iss": {s.portal.origin}}
+			params := url.Values{"state": {q.State}, "iss": {s.apiOrigin()}}
 			switch q.Status {
 			case "pending":
 				page = approvalPage{Name: app.Name, Ticket: ticket, Waiting: true, Scope: strings.Join(q.Scopes, " "), Redirect: app.Redirect}

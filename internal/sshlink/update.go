@@ -144,12 +144,21 @@ func parseBuild(raw []byte) (buildInfo, error) {
 }
 
 type UpdatePlan struct {
-	Request upgrade.Request
-	Build   *install.Build
-	Arch    string
+	inventory string
+	Request   upgrade.Request
+	Build     *install.Build
+	Arch      string
 }
 
 func PlanUpdate(ctx context.Context, dir, target, action, expected string, packages *install.FleetPackages) (*UpdatePlan, error) {
+	v, err := Routes(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkRevision(ctx, v); err != nil {
+		return nil, err
+	}
+	ctx = PinInventory(ctx, v.Revision)
 	raw, err := run(ctx, dir, target, privileged(checkBuild), nil)
 	if err != nil {
 		return nil, err
@@ -185,7 +194,7 @@ func PlanUpdate(ctx context.Context, dir, target, action, expected string, packa
 	if req.From.Hash != req.To.Hash && info.Free < uint64(b.Bytes())+storage.ReserveBytes+(1<<20) {
 		return nil, errors.New("无法在传送程序后保留至少 64 MiB 可用空间")
 	}
-	return &UpdatePlan{Request: req, Build: b, Arch: info.Arch}, nil
+	return &UpdatePlan{inventory: v.Revision, Request: req, Build: b, Arch: info.Arch}, nil
 }
 
 func decodeResult(raw []byte, id string) (upgrade.Result, error) {
@@ -225,6 +234,13 @@ func (p *UpdatePlan) Execute(ctx context.Context, dir, host string, stage func(s
 	r := p.Request
 	failed := func(state string, err error) upgrade.Result {
 		return upgrade.Result{ID: r.ID, State: state, Problem: err.Error()}
+	}
+	if p.inventory != "" {
+		ctx = PinInventory(ctx, p.inventory)
+		v, e := Routes(dir)
+		if e != nil || checkRevision(ctx, v) != nil {
+			return failed("failed", ErrChanged)
+		}
 	}
 	if r.From.Hash == r.To.Hash {
 		return upgrade.Result{ID: r.ID, State: "unchanged"}

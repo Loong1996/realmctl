@@ -22,7 +22,7 @@
 
 中央管理端只需能登录前置机。前置机只需能访问 IX 的 SSH 端口。IX 自己的 realmctl 服务器管理监听可以限定在 `127.0.0.1:8688`。SSH 与实际业务转发独立，业务监听仍需允许前置机访问，落地机按实际来源放行。没有公网或不能访问 GitHub 的 IX 可以使用管理端预备的离线包。
 
-在运行中央 `serve` 的同一系统账号下配置 OpenSSH，例如以下 `~/.ssh/config`。先通过可信渠道核验两端主机密钥并写入该账号的 `known_hosts`。给每台设备使用独立别名、身份、端口与密钥。示例域名、地址和路径都要替换。
+v0.5.0 可在「SSH 安装」添加跳板，再为目标选择这台跳板并分别[核对两端指纹](console.md#在面板中)。也可在运行中央 `serve` 的同一系统账号下配置 OpenSSH，例如以下 `~/.ssh/config`。先通过可信渠道核验两端主机密钥并写入该账号的 `known_hosts`。给每台设备使用独立别名、身份、端口与密钥。示例域名、地址和路径都要替换。
 
 ```sshconfig
 Host edge-a
@@ -58,7 +58,7 @@ sudo ./realmctl ssh upgrade --dry-run ix-a
 
 也可以在「SSH 批量安装 → 管理跳板」选择目标和前置机。两者都必须在本机清单里，只有本机所有者能修改。目标可以写成 `ops@ix-a:6022`，跳板可以写成 `bridge@edge-a:2222`，必须和清单中授权的字符串完全一致。多个 IX 可各自绑定不同前置。面板维护一层跳板，不接受链式关系、任意转发地址、密钥或 SSH 参数。
 
-配置保存在管理端 `data/ssh_jumps.json`。自动生成的 `ssh_jump_v1.conf` 为目标和跳板共同启用严格身份检查和非交互认证，再读取现有的用户与系统配置。不要手改生成文件。OpenSSH 的目标参数通常不自动传给跳板。配置文件里应分别指定两端的用户、端口和密钥。已有原生 `ProxyJump` 也可继续使用，此时显示「沿用 OpenSSH 配置」。使用清单关系时由 realmctl 选择明确的 `-J` 跳板，并阻止额外嵌套。
+传统系统主机的跳板配置保存在管理端 `data/ssh_jumps.json`，托管别名的跳板在 `data/ssh-profiles/profiles.json`。自动生成的 `ssh_jump_v1.conf` 为目标和跳板共同启用严格身份检查和非交互认证，再读取现有的用户与系统配置。不要手改生成文件。OpenSSH 的目标参数通常不自动传给跳板。配置文件里应分别指定两端的用户、端口和密钥。已有原生 `ProxyJump` 也可继续使用，此时显示「沿用 OpenSSH 配置」。使用清单关系时由 realmctl 选择明确的 `-J` 跳板，并阻止额外嵌套。
 
 清除显式关系用 `sudo ./realmctl ssh direct ix-a`，之后沿用系统 OpenSSH 配置。如果本机配置另有 ProxyJump，可能仍经跳板。移除前置机授权会阻止依赖该前置机的显式关系，不能自动降级为直连。切换后请重做检查和升级预览。请勿选择仅作跳板的服务器作为批量安装目标。隔离复现步骤见[真实 SSH 与 systemd 验证](../internal/sshlink/testdata/jump/README.md)。
 
@@ -66,15 +66,28 @@ sudo ./realmctl ssh upgrade --dry-run ix-a
 
 只在自己有管理权限的主机上执行。以下步骤都从管理端 A 发起。目标机不需要开放面板、控制接口或额外的公网管理端口。支持使用 22 以外的 SSH 端口，详见[仅开放 SSH 的条件](operations.md#只开放-ssh-能否管理)。
 
+### 账号密码或独立私钥
+
+用本机所有者身份进入「SSH 安装 → 添加主机」，输入别名、账号、地址及端口，确认可信的主机指纹后填写凭据。点「保存并测试」后再检查环境、安装和配对。也能直接在 A 登记，密码交互输入。
+
+```sh
+sudo ./realmctl ssh allow edge-b ops@b.example.org:2222 --password
+sudo ./realmctl ssh test edge-b
+sudo ./realmctl ssh check edge-b
+sudo ./realmctl ssh install --manage edge-b
+```
+
+只保存一条名为 `edge-b` 的记录。需要登记多个独立的系统目标时明确加 `--batch`。旧记录保留，详见[别名写法与旧清单处理](console.md#在命令行中)。密码和私钥只在管理端加密保存，清单和配置导出不含原文。请保护整个数据目录和备份。
+
 ### 准备清单
 
 1. 在 A 上运行新版 `realmctl serve`。已有服务升级时，替换程序后重启服务并重新打开面板。请保留原 `data/`。从旧版升级前先检查[全网段白名单](panel-review.md)是否符合预期。
-2. 使用运行 **serve 的系统用户** 配置 OpenSSH 密钥或别名，核对目标机主机密钥，确保该用户的 `known_hosts` 已信任正确的服务器。systemd 服务通常使用 root 的 SSH 环境。浏览器和临时面板不会上传 SSH 私钥或保存 SSH 密码。
+2. 选择系统 OpenSSH 时，使用运行 **serve 的系统用户** 配置密钥或别名，核对目标机主机密钥，确保该用户的 `known_hosts` 已信任正确的服务器。systemd 服务通常使用 root 的 SSH 环境。该模式不会提交密码或导入私钥。
 3. 目标机需 Linux amd64、arm64 或 armv7，提供 systemd、tar、sha256sum、mktemp、stat 和标准 Unix 工具。新安装需要 root 或已获非交互 sudo 管理权限的 SSH 账号。SSH 服务端需允许到本机 `127.0.0.1:8688` 的 TCP 转发。可用专用账号并按实际端口限制转发目的地。
 4. 将别名或 `用户@地址:SSH端口` 放进清单。IPv6 加方括号。可在一次命令中加入多台。
 
 ```sh
-sudo ./realmctl ssh allow edge-b ops@edge-c.example.org:2222
+sudo ./realmctl ssh allow --batch edge-b ops@edge-c.example.org:2222
 sudo ./realmctl ssh list
 ```
 
@@ -90,17 +103,17 @@ sudo ./realmctl ssh allow - < hosts.txt
 sudo ./realmctl ssh check - < hosts.txt
 ```
 
-清单保存在 A 数据目录里的 `ssh_hosts`。它控制哪些主机可由系统服务连接。只有本机管理员预先列入清单的目标才可用。个人账号无法通过网页增添 SSH 目标。连接使用 OpenSSH 的 [BatchMode 和 StrictHostKeyChecking](https://man.openbsd.org/ssh_config)，身份变化或需要交互式输入密码时会失败。
+批量加入的系统目标保存在 A 数据目录里的 `ssh_hosts`。它控制哪些主机可由系统服务连接。只有本机管理员预先列入清单的目标才可用。个人账号无法通过网页增添 SSH 目标。连接使用 OpenSSH 的 [BatchMode 和 StrictHostKeyChecking](https://man.openbsd.org/ssh_config)，身份变化或需要交互式输入密码时会失败。
 
 ### 从面板执行
 
 ![SSH 批量安装与分组](images/fleet-deploy.webp)
 
-用 A 本次启动面板的管理员密码登录，在「全局总览 → SSH 安装」勾选机器，点「检查环境」。选择授权范围、可选分组和端口流量计量，点「安装并配对」。可以继续在其他页面操作，重开安装窗口会显示本次服务进程的最近一个任务。
+使用 A 的本机所有者固定账号或临时口令登录，在「全局总览 → SSH 安装」勾选机器，点「检查环境」。选择授权范围、可选分组和端口流量计量，点「安装并配对」。可以继续在其他页面操作，重开安装窗口会显示本次服务进程的最近一个任务。
 
 - 一次最多选择 64 台，同时处理 3 台。逐台汇报检查、传包、启动和配对结果。失败的主机可单独重试，已完成的主机保留。
 - 新安装位于 `/opt/realmctl`。程序会先在临时目录校验 SHA-256，再安装 realmctl 与 realm，启动并启用 `realmctl.service`。B 的本机控制接口监听 `127.0.0.1:8687`，管理接口监听 `127.0.0.1:8688`，不启动 B 的网页面板。
-- 同一批任务内相同架构共用一份安装包。连接时使用 [OpenSSH 标准输入输出转发](https://man.openbsd.org/ssh#W)把管理请求送到 B 的回环接口，内部仍使用 mTLS。SSH 登录通道只用于固定的检查、安装、配对和程序更新步骤，日常管理只允许 realmctl 的指定操作。
+- 同一批任务内相同架构共用一份安装包。连接时使用 SSH 转发通道或 [OpenSSH 标准输入输出转发](https://man.openbsd.org/ssh#W)，把管理请求送到 B 的回环接口，内部仍使用 mTLS。SSH 登录通道只用于固定的检查、安装、配对和程序更新步骤，日常管理只允许 realmctl 的指定操作。
 - 检测到其他安装、已有 systemd 单元或新装需要的本机 TCP 端口 8687、8688 被占用时，程序会停止该主机的安装。之前用此功能安装的同一目录可以重新配对，会保留转发配置，按本次选择更新权限。重试不会自动升级目标机的程序。新安装成功但配对失败时，先检查 SSH 转发权限和回环监听，再重试。
 - 未勾选计量时保留目标机已有设置。勾选后会开启端口计量，支持 nftables 或 iptables。实际可用性由目标机的内核和权限决定。
 - 选择「从目标机系统软件源安装缺少的依赖」或在 `ssh install` 中加入 `--deps`，可按需补齐解包、校验、SSH 客户端、CA 证书和计量工具。系统软件源必须可访问。默认关闭，`ssh check` 不会安装软件。详见[系统自检](traffic.md#系统自检)。
@@ -246,6 +259,8 @@ sudo ./realmctl peer receive
 
 ## HTTPS 与个人账号
 
+面板常驻、自启、固定管理员、回环 HTTP、证书和动态验证码可在「服务与登录」设置。详见[账号与服务管理](console.md)。
+
 ```sh
 sudo ./realmctl panel --listen 127.0.0.1:8686 --https
 sudo ./realmctl panel --listen 10.0.0.1:8686 --cert /path/fullchain.pem --key /path/privkey.pem
@@ -263,7 +278,7 @@ sudo ./realmctl panel --listen 10.0.0.1:8686 --cert /path/fullchain.pem --key /p
 | 启停 | 另可切换单条规则、立即同步 |
 | 管理 | 另可编辑规则、来源、运行参数、备份和迁移 |
 | 管理员 | 管理所有机器、账号和授权，可配置本机防火墙、面板和计量 |
-| 本机所有者 | 使用本次面板临时管理员密码，另可进行 SSH 部署、系统自检、依赖安装及指定 Realm 路径。控制令牌变更也仅限本机所有者 |
+| 本机所有者 | 使用固定账号或本次临时口令，还可维护服务、接口、SSH 主机，进行 SSH 部署、系统自检、依赖安装及指定 Realm 路径。控制令牌变更也仅限本机所有者 |
 
 本机管理权限和远端管理权限分别授予。获得「可管理」权限后，可以编辑已授权服务器的配额，包括可能暂停转发的策略。远程不能修改被控端的程序路径、控制令牌、防火墙模式、面板监听、网卡范围、计量后端及开关、监测设置、账号及其他授权。操作系统上的 SSH 权限独立于面板权限。
 

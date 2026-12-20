@@ -41,10 +41,27 @@ func TestUpdatesRequireOwnerAndVerifiedPreview(t *testing.T) {
 	n.send("POST", path+"/"+id, map[string]bool{"confirm": false}, "", 400)
 	n.send("POST", path+"/"+id+"/refresh", nil, "", 409)
 	queue := &n.api.deployments
-	queue.last = &SSHJob{ID: id, Preview: true, Action: "upgrade", Done: true, CanApply: true, Items: []SSHJobItem{{Host: "lab", Outcome: "ready"}}}
+	n.send("POST", path, map[string]any{"hosts": []string{"lab"}, "action": "upgrade", "revision": "stale"}, "", 409)
+	n.send("POST", "/api/ssh/jobs", map[string]any{"hosts": []string{"lab"}, "role": "read", "revision": "stale"}, "", 409)
+	view, err := sshlink.Routes(n.api.Engine.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue.last = &SSHJob{inventory: view.Revision, ID: id, Preview: true, Action: "upgrade", Done: true, CanApply: true, Items: []SSHJobItem{{Host: "lab", Outcome: "ready"}}}
 	queue.approval = &updateApproval{expires: time.Now().Add(-time.Minute)}
 	n.send("POST", path+"/"+id, confirm, "", 409)
 	queue.approval.expires = time.Now().Add(time.Minute)
+	// CLI edits leave the original host allowed but invalidate the entire preview.
+	if err := sshlink.UpdateInventory(n.api.Engine.DataDir, []string{"extra"}, false); err != nil {
+		t.Fatal(err)
+	}
+	n.send("POST", path+"/"+id, confirm, "", 409)
+	if queue.approval != nil || queue.last.CanApply {
+		t.Fatal("stale SSH authorization survived")
+	}
+	view, _ = sshlink.Routes(n.api.Engine.DataDir)
+	queue.last.inventory, queue.last.CanApply = view.Revision, true
+	queue.approval = &updateApproval{expires: time.Now().Add(time.Minute)}
 	if err := sshlink.UpdateInventory(n.api.Engine.DataDir, []string{"lab"}, true); err != nil {
 		t.Fatal(err)
 	}

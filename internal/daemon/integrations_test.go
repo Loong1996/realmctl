@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"context"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -12,6 +14,13 @@ import (
 	"realmctl/internal/store"
 )
 
+// Exercise the production binding and preserve the original mux assertions.
+func publicListener(st *store.Store, svc *api.Server, opts APIOptions) (*http.Server, net.Listener, error) {
+	c, err := StartListener(st, svc, opts)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.srv, c.listener, err
+}
 func TestDedicatedListener(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -40,7 +49,7 @@ func TestDedicatedListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer srv.Shutdown(context.Background())
 	for path, status := range map[string]int{"/api/apps": 404, "/": 404, "/api/session": 404, "/api/peers": 404, "/api/v1/servers": 401, "/api/v1/../apps": 401, "/.well-known/oauth-authorization-server": 200} {
 		req := httptest.NewRequest("GET", path, nil)
 		req.Header.Set("Authorization", "Bearer "+st.Snapshot().Settings.Token)

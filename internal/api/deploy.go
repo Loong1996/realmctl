@@ -17,18 +17,19 @@ import (
 )
 
 type SSHJob struct {
-	Action   string       `json:"action,omitempty"`
-	Preview  bool         `json:"preview,omitempty"`
-	Parallel int          `json:"parallel,omitempty"`
-	Version  string       `json:"version,omitempty"`
-	CanApply bool         `json:"can_apply,omitempty"`
-	Expires  string       `json:"expires,omitempty"`
-	Warning  string       `json:"warning,omitempty"`
-	Updated  string       `json:"updated,omitempty"`
-	ID       string       `json:"id"`
-	Install  bool         `json:"install"`
-	Done     bool         `json:"done"`
-	Items    []SSHJobItem `json:"items"`
+	inventory string
+	Action    string       `json:"action,omitempty"`
+	Preview   bool         `json:"preview,omitempty"`
+	Parallel  int          `json:"parallel,omitempty"`
+	Version   string       `json:"version,omitempty"`
+	CanApply  bool         `json:"can_apply,omitempty"`
+	Expires   string       `json:"expires,omitempty"`
+	Warning   string       `json:"warning,omitempty"`
+	Updated   string       `json:"updated,omitempty"`
+	ID        string       `json:"id"`
+	Install   bool         `json:"install"`
+	Done      bool         `json:"done"`
+	Items     []SSHJobItem `json:"items"`
 }
 
 type SSHJobItem struct {
@@ -71,7 +72,7 @@ func (s *Server) sshInventory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("ETag", `"`+routes.Revision+`"`)
-	writeJSON(w, 200, map[string]any{"hosts": routes.Hosts, "jumps": routes.Jumps, "revision": routes.Revision, "job": s.deployments.snapshot(), "supports_updates": true})
+	writeJSON(w, 200, map[string]any{"hosts": routes.Hosts, "profiles": routes.Profiles, "jumps": routes.Jumps, "revision": routes.Revision, "job": s.deployments.snapshot(), "supports_updates": true})
 }
 
 func (s *Server) installStatus(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +90,7 @@ func (s *Server) installStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Hosts    []string `json:"hosts"`
+		Revision string   `json:"revision"`
 		Install  bool     `json:"install"`
 		Role     string   `json:"role"`
 		Group    string   `json:"group"`
@@ -104,7 +106,12 @@ func (s *Server) startInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "分组名称最多 64 个字符")
 		return
 	}
-	job := &SSHJob{ID: model.NewToken(), Install: in.Install}
+	routes, err := sshlink.Routes(s.Engine.DataDir)
+	if err != nil || in.Revision != "" && in.Revision != routes.Revision {
+		writeErr(w, 409, "SSH 清单已更改或不可用，请刷新后重新选择")
+		return
+	}
+	job := &SSHJob{ID: model.NewToken(), Install: in.Install, inventory: routes.Revision}
 	seen := map[string]bool{}
 	for _, host := range in.Hosts {
 		if seen[host] || sshlink.Allowed(s.Engine.DataDir, host) != nil {
@@ -139,7 +146,7 @@ func (s *Server) runInstall(job *SSHJob, manage, metering, deps bool, group stri
 		go func(item *SSHJobItem) {
 			defer wg.Done()
 			defer func() { <-slots }()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			ctx, cancel := context.WithTimeout(sshlink.PinInventory(context.Background(), job.inventory), 5*time.Minute)
 			defer cancel()
 			stage := func(name string) { q.Lock(); item.Stage = name; q.Unlock() }
 			var err error

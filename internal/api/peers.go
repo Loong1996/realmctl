@@ -6,6 +6,10 @@ import (
 )
 
 func (s *Server) mountPeers(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /api/ssh/hosts", s.auth(s.manageSSHHost))
+	mux.HandleFunc("DELETE /api/ssh/hosts", s.auth(s.manageSSHHost))
+	mux.HandleFunc("POST /api/ssh/fingerprint", s.auth(s.sshHandshake))
+	mux.HandleFunc("POST /api/ssh/test", s.auth(s.sshHandshake))
 	mux.HandleFunc("GET /api/ssh", s.auth(s.sshInventory))
 	mux.HandleFunc("PUT /api/ssh/jump", s.auth(s.setJump))
 	mux.HandleFunc("POST /api/ssh/jobs", s.auth(s.startInstall))

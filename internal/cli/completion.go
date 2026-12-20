@@ -68,13 +68,17 @@ _realmctl() {
     --side) _realmctl_words "host client upstream combined" "$cur"; return ;;
     --direction) _realmctl_words "both rx tx" "$cur"; return ;;
     --action) _realmctl_words "warn pause" "$cur"; return ;;
-    --listen|--remote|--name|--remark)
+    --cert|--key|--api-cert|--api-key|--identity-file)
+      COMPREPLY=( $(compgen -f -- "$cur") )
+      return
+      ;;
+    --listen|--remote|--name|--remark|--alias|--host|--user|--port|--via|--origin|--tls-name|--fingerprint)
       COMPREPLY=()
       return
       ;;
   esac
 
-  if [ "${cur#-}" != "$cur" ] && [ "${args[0]-}" != traffic ] && [ "${args[0]-}" != ssh ] && [ "${args[0]-}" != doctor ]; then
+  if [ "${cur#-}" != "$cur" ] && [ "${args[0]-}" != traffic ] && [ "${args[0]-}" != ssh ] && [ "${args[0]-}" != doctor ] && [ "${args[0]-}" != panel ] && [ "${args[0]-}" != api ] && [ "${args[0]-}" != service ] && [ "${args[0]-}" != serve ]; then
     _realmctl_words "--json --data --help -h --version -v" "$cur"
     return
   fi
@@ -85,13 +89,19 @@ _realmctl() {
   if [ "$n" -ge 2 ]; then a2=${args[1]}; fi
 
   if [ "$n" -eq 0 ]; then
-    _realmctl_words "serve panel status sync reload token password rule allow dns realm peer ssh app mfa traffic doctor storage service update completion version help" "$cur"
+    _realmctl_words "serve panel api status sync reload token password rule allow dns realm peer ssh app mfa traffic doctor storage service update completion version help" "$cur"
     return
   fi
 
   case "$a1" in
     panel)
-      _realmctl_words "--listen --https --tls-name --cert --key" "$cur"
+      if [ "$n" -eq 1 ]; then _realmctl_words "install configure start stop restart status enable disable uninstall account password --listen --https --tls-name --cert --key" "$cur"
+      elif [ "$a2" = account ]; then _realmctl_words "status set disable --password-stdin" "$cur"
+      else _realmctl_words "--listen --https --tls-name --cert --key --json" "$cur"; fi
+      ;;
+    api)
+      if [ "$n" -eq 1 ]; then _realmctl_words "status enable disable" "$cur"
+      else _realmctl_words "--listen --origin --cert --key --json" "$cur"; fi
       ;;
     serve)
       _realmctl_words "--listen --api-listen --api-origin --api-cert --api-key" "$cur"
@@ -126,7 +136,10 @@ _realmctl() {
       _realmctl_words "auto ports single" "$cur"
       ;;
     ssh)
-      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove jump direct check install upgrade rollback status" "$cur"
+      if [ "$n" -eq 1 ]; then _realmctl_words "list allow remove fingerprint test jump direct check install upgrade rollback status" "$cur"
+      elif [ "$a2" = allow ]; then _realmctl_words "--name --alias --host --user --port --batch --system --password --password-stdin --fingerprint --via --identity-file --passphrase --replace --json" "$cur"
+      elif [ "$a2" = fingerprint ]; then _realmctl_words "--via --json" "$cur"
+      elif [ "$a2" = list ]; then _realmctl_words "--details --json" "$cur"
       elif [ "$prev" = --version ]; then _realmctl_words "current latest" "$cur"
       elif [ "$prev" = --parallel ]; then _realmctl_words "1 2 3" "$cur"
       elif [ "$a2" = upgrade ]; then _realmctl_words "--dry-run --version --parallel --json" "$cur"
@@ -176,7 +189,8 @@ _realmctl() {
       _realmctl_words "install" "$cur"
       ;;
     service)
-      _realmctl_words "install uninstall" "$cur"
+      if [ "$a2" = ensure ]; then _realmctl_words "--restart" "$cur"
+      else _realmctl_words "install ensure uninstall" "$cur"; fi
       ;;
     completion)
       _realmctl_words "bash install" "$cur"

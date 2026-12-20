@@ -28,6 +28,7 @@ type quota struct {
 }
 type appRuntime struct {
 	lastAuditError time.Time
+	originMu       sync.RWMutex
 	origin         string
 	mu             sync.Mutex
 	counters       map[string]*quota
@@ -136,7 +137,12 @@ func (v *externalRequest) method(allow string) {
 	v.w.Header().Set("Allow", allow)
 	v.fail(405, "unsupported_method")
 }
-func (s *Server) apiAudience() string { return s.portal.origin + v1Root }
+func (s *Server) apiOrigin() string {
+	s.portal.originMu.RLock()
+	defer s.portal.originMu.RUnlock()
+	return s.portal.origin
+}
+func (s *Server) apiAudience() string { return s.apiOrigin() + v1Root }
 func (s *Server) external(w http.ResponseWriter, r *http.Request) {
 	var p integration.Principal
 	secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")

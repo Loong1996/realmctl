@@ -197,6 +197,9 @@ func UpdateSettings(st *model.State, in SettingsIn) (bool, error) {
 	if in.PanelHTTPS != nil && st.Settings.PanelHTTPS != *in.PanelHTTPS {
 		restartListen = true
 		st.Settings.PanelHTTPS = *in.PanelHTTPS
+		if !*in.PanelHTTPS {
+			st.Settings.PanelCert, st.Settings.PanelKey, st.Settings.PanelName = "", "", ""
+		}
 	}
 	if in.APIListen != nil {
 		addr, err := splitListen(*in.APIListen)

@@ -3,6 +3,7 @@ package sshlink
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,4 +67,12 @@ func TestCustomControlPortReachesLoopbackOnly(t *testing.T) {
 			t.Fatal(tc, err)
 		}
 	}
+}
+
+func command(ctx context.Context, dir, target, forward, script string) (*exec.Cmd, error) {
+	v, err := Routes(dir)
+	if err != nil {
+		return nil, err
+	}
+	return v.systemCommand(ctx, dir, target, forward, script, false)
 }

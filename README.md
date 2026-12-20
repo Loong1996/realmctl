@@ -8,7 +8,7 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.4.0 发布说明](docs/releases/v0.4.0.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.5.0 发布说明](docs/releases/v0.5.0.md)
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript / PHP 客户端](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
@@ -20,7 +20,7 @@
 
 **[多对多配对和多端口配置](docs/servers.md)** · [管理关系图](docs/images/management-graph.webp) · [手机路径图](docs/images/routes-mobile.webp)
 
-[面板使用说明](#使用面板) · [手机界面](docs/images/panel-mobile.webp) · [深色界面](docs/images/panel-dark.webp) · [操作体验评估与改进记录](docs/panel-review.md)
+**[面板自启、固定账号与 SSH 密码登录](docs/console.md)** · [面板使用说明](#使用面板) · [手机界面](docs/images/panel-mobile.webp) · [深色界面](docs/images/panel-dark.webp) · [操作体验评估与改进记录](docs/panel-review.md)
 
 ![多机全局总览，离线示例数据](docs/images/fleet-overview.webp)
 
@@ -49,10 +49,23 @@ python3 sdk/python/example.py --key-file ./dashboard.key --server local
 
 ## 批量接入服务器
 
-如果 A 已运行本版 `serve`，而 B 和 C 只开放 SSH 和业务端口，可在 A 一次完成安装和配对。先确认运行 `serve` 的系统用户已验证目标主机身份，并能用 SSH 密钥登录。目标机需 Linux、systemd 和相应管理权限。下列命令中的主机名均为示例。
+如果 A 已运行本版 `serve`，而 B 和 C 只开放 SSH 和业务端口，可在 A 一次完成安装和配对。目标机需 Linux、systemd、root 或免交互 sudo 权限，并允许 SSH 转发到其回环管理端口。下列地址均为示例。
+
+**直接用 SSH 账号密码**。在「全局视图 → SSH 安装 → 添加主机」填写主机别名、地址、端口和账号，通过目标机控制台核对指纹，输入密码后点「保存并测试」。勾选机器、检查环境，再点「安装并配对」。使用命令行也可以完成这四步。
 
 ```sh
-sudo ./realmctl ssh allow edge-b ops@edge-c.example.org:2222
+sudo ./realmctl ssh allow GuGuYunVPS root@192.0.2.15:56530 --password
+sudo ./realmctl ssh test GuGuYunVPS
+sudo ./realmctl ssh check GuGuYunVPS
+sudo ./realmctl ssh install --manage GuGuYunVPS
+```
+
+`ssh allow 别名 用户@主机:端口` 只添加一条记录。省略 `--password` 时使用系统 OpenSSH。也支持 `--alias 别名 --user 账号 --host 地址 --port 端口`。旧脚本一次添加多台请加 `--batch`。已有旧条目、私钥、密码轮换和跳板配置见[操作示例](docs/console.md#在命令行中)。
+
+**批量使用系统密钥**。确保运行 `serve` 的系统用户能通过 SSH 密钥登录，并已核对每台目标机的主机密钥。
+
+```sh
+sudo ./realmctl ssh allow --batch edge-b ops@edge-c.example.org:2222
 sudo ./realmctl ssh check edge-b ops@edge-c.example.org:2222
 sudo ./realmctl ssh install --manage --group 内网 edge-b ops@edge-c.example.org:2222
 ```
@@ -95,7 +108,7 @@ sudo ./realmctl traffic quota list
 
 ## 一键安装
 
-适用于 Linux amd64、ARM64 和 ARMv7。通过 [GitHub Release](https://github.com/Loong1996/realmctl/releases/latest) 安装最新稳定版。默认目录为 `~/realmctl`，下载并校验程序后才替换，保留 `data/` 和已有可执行的 Realm。安装脚本不会自动启动或重启服务。
+适用于 Linux amd64、ARM64 和 ARMv7。通过 [GitHub Release](https://github.com/Loong1996/realmctl/releases/latest) 安装最新稳定版。默认目录为 `~/realmctl`，下载并校验程序后才替换，保留 `data/` 和已有可执行的 Realm。默认只安装程序。需要开机自启时可选下面的常驻安装方式。
 
 ```sh
 curl -fsSL https://github.com/Loong1996/realmctl/releases/latest/download/install.sh | sh
@@ -103,15 +116,24 @@ cd ~/realmctl
 sudo ./realmctl doctor
 ```
 
-**升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.4.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
+**新机同时安装核心服务和常驻面板**。以下命令需要 root 和运行中的 systemd。初始面板监听 `127.0.0.1:8686`。固定密码在终端隐藏输入，请通过 [SSH 隧道访问](docs/console.md#把管理面板设为开机自启)。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.4.0/install.sh -o install-v0.4.0.sh
-less install-v0.4.0.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/latest/download/install.sh -o install.sh
+sudo env REALMCTL_HOME=/opt/realmctl REALMCTL_INSTALL_PANEL=1 sh install.sh
+cd /opt/realmctl
+sudo ./realmctl panel account set admin
+```
+
+**升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.5.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
+
+```sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.5.0/install.sh -o install-v0.5.0.sh
+less install-v0.5.0.sh
 install_dir="$HOME/realmctl"
 data_dir="$install_dir/data"
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.4.0 REALMCTL_CHECK_ONLY=1 sh install-v0.4.0.sh
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.4.0 sh install-v0.4.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.5.0 REALMCTL_CHECK_ONLY=1 sh install-v0.5.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.5.0 sh install-v0.5.0.sh
 ```
 
 脚本核对本机程序的 SHA-256。如果提示流量主文件超过 112 MiB 或近期增量超过 16 MiB，请先阅读[升级与恢复](docs/releases/v0.4.0-upgrade.md)，核对计量历史。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
@@ -119,10 +141,13 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.4.0 s
 | 选项 | 含义 |
 |---|---|
 | `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
-| `REALMCTL_VERSION=v0.4.0` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_VERSION=v0.5.0` | 选择指定版本。省略时使用最新正式版 |
 | `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
-| `REALMCTL_DATA=/var/lib/realmctl` | 指定要核对的数据目录，默认检查安装目录下的 `data/`。不会迁移数据或更改 systemd 配置 |
+| `REALMCTL_DATA=/var/lib/realmctl` | 指定数据目录，默认使用安装目录下的 `data/`。显式安装服务时将此路径传给服务，不迁移数据 |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
+| `REALMCTL_INSTALL_SERVICE=1` | 启用核心服务。已有服务须由相同目录和程序生成。重启正在运行的核心服务另加 `REALMCTL_RESTART_SERVICE=1` |
+| `REALMCTL_INSTALL_PANEL=1` | 启用核心与常驻面板。支持 `REALMCTL_PANEL_LISTEN`、`REALMCTL_PANEL_HTTPS=1`、`REALMCTL_PANEL_TLS_NAME` 或配套的 `REALMCTL_PANEL_CERT` 和 `REALMCTL_PANEL_KEY` |
+| `REALMCTL_ENABLE_API=1` | 启用核心与独立应用接口。必填 `REALMCTL_API_ORIGIN=https://api.example.org`。`REALMCTL_API_LISTEN` 默认 `127.0.0.1:9443`，由同机反向代理提供 HTTPS。非回环地址另需 `REALMCTL_API_CERT` 和 `REALMCTL_API_KEY` |
 | `REALMCTL_INSTALL_DEPS=1` | 使用本机软件源补齐缺失的系统工具，需 root。默认关闭，也可在安装后执行 `sudo ./realmctl doctor --install` |
 | `REALMCTL_COMPLETION=0` | 跳过 Bash 补全安装 |
 | `REALMCTL_MIRROR=direct` | 默认直连 GitHub。`auto` 对程序包先尝试内置镜像，或设置单个 HTTPS 镜像前缀。校验文件只从 GitHub 取得 |
@@ -142,12 +167,14 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.4.0 s
     state.json
     peer-identity.pem  # 使用服务器互联后生成，包含本机私钥
     panel-https.pem    # 使用自签名 HTTPS 时生成，包含独立私钥
-    api-listener.json  # 可选的独立 HTTPS 入口配置
+    api-listener.json  # 独立 API 配置，停用时为 api-listener.disabled.json
     integrations.json  # 应用、授权、回执和投递队列，包含敏感信息
     app-audit.jsonl    # 应用审计记录
     workflows/         # 业务资料、线路、审批、执行回执与健康样本
+    panel-account/     # 固定登录账号与密码校验值
     panel-mfa/         # 可选的面板 TOTP 验证设置，包含敏感信息
-    ssh_hosts          # 管理端本地授权的 SSH 清单
+    ssh_hosts          # 系统 OpenSSH 目标
+    ssh-profiles/      # 别名、加密凭据和本机密钥，备份需单独保护
     ssh_jumps.json     # 可选的目标与跳板关系
     ssh-upgrade.json   # 最近一次已执行的批量升级或回滚
     history/           # 最多 50 份配置快照，合计最多 64 MiB
@@ -189,13 +216,20 @@ sudo ./realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.8:8443
 
 只在当前终端里临时看，可以用 `sudo ./realmctl serve`。这个窗口不能关。
 
-面板要另外手动打开，用完关掉：
+需要常驻面板时，在安装核心服务后执行以下命令。未设置固定账号时，用 `sudo ./realmctl panel password` 在可信终端查看本次临时口令。
+
+```sh
+sudo ./realmctl panel install
+sudo ./realmctl panel status
+```
+
+也可仅临时打开面板。
 
 ```bash
 sudo ./realmctl panel
 ```
 
-终端会打印这次的地址和密码。按 Ctrl+C 后面板端口关闭，这次的密码失效。下次再开又是一个新密码。
+未配置固定账号时，临时面板会在终端打印地址和本次随机口令。按 Ctrl+C 后面板关闭，口令失效。
 
 ## 使用面板
 
@@ -205,7 +239,7 @@ sudo ./realmctl panel
 
 使用自有证书时指定 `--cert` 和 `--key`。内网自签名模式可用 `sudo ./realmctl panel --https`，启动时请核对终端打印的指纹。浏览器与面板的 HTTPS 证书和机器间的 mTLS 配对证书独立。
 
-如果选择 SSH 本地转发，在服务器的程序目录执行下面的命令。
+如果选择 SSH 本地转发，临时运行时在服务器的程序目录执行下面的命令。已运行常驻面板时跳过这一步。
 
 ```bash
 sudo ./realmctl panel --listen 127.0.0.1:8686
@@ -217,7 +251,7 @@ sudo ./realmctl panel --listen 127.0.0.1:8686
 ssh -N -L 127.0.0.1:8686:127.0.0.1:8686 user@server
 ```
 
-用浏览器打开 `http://127.0.0.1:8686`，输入服务器终端显示的本次密码。面板使用的凭据只保留在当前标签页的会话中。退出登录不会停止转发，也不会关闭面板。用完后在启动面板的终端按 `Ctrl+C`，再关闭隧道。
+用浏览器打开 `http://127.0.0.1:8686`，输入固定管理员账号和密码、本次临时口令或个人访问码。使用固定账号时，标签页只保存会话令牌。退出登录不会停止转发，也不会关闭面板。临时使用结束后在启动面板的终端按 `Ctrl+C`，再关闭隧道。
 
 「全局视图」支持分组、跨机搜索、拓扑、按日或月查看流量及离线告警。打开服务器会回到「单机视图」。可在转发规则中批量启停、修改目标和跨机迁移，在「事件记录 → 配置历史」预览变更、恢复或导入导出。详见[多机操作说明](docs/fleet.md#全局视图)。
 
@@ -225,6 +259,7 @@ ssh -N -L 127.0.0.1:8686:127.0.0.1:8686 user@server
 - **转发规则** 可按名称、端口、地址或备注搜索。点铅笔编辑，点开关启停，点地址复制。添加和编辑时可以在主机栏粘贴 `主机:端口` 或 `[IPv6]:端口`。
 - **白名单** 支持 IP、网段和来源域名。域名解析失败时可查看上次成功的时间和地址。放行全部来源、移除最后一个有效来源等操作会提示影响。
 - **事件记录** 支持按级别和关键词筛选最近 200 条事件。时间按浏览器所在时区显示。
+- **服务与登录** 查看核心、面板和独立 API 状态，配置开机自启、监听端口、证书、账号及动态验证码。[桌面界面](docs/images/console-services.webp) · [深色手机版](docs/images/console-dark.webp) · [SSH 账号密码](docs/images/console-ssh-mobile.webp)
 - **设置** 可调整 DNS、超时、日志、防火墙和程序路径。面板监听地址下次启动面板时生效。主题和玻璃浓度仅保存在本浏览器。
 
 在「设置 → 网络与防火墙」可选填一次[对外访问地址](docs/servers.md#对外访问地址)。例如填 `edge.example.com` 后，这台服务器的所有规则都会用该域名和各自的监听端口生成可复制的地址。留空也能正常转发。允许哪些客户端连接由白名单和防火墙决定。
@@ -283,6 +318,13 @@ realmctl app list
 realmctl app pending
 realmctl app audit
 realmctl ssh list
+realmctl panel install|configure|status|start|stop|restart|enable|disable|uninstall
+realmctl panel account set admin
+realmctl panel account status|disable
+realmctl panel password
+realmctl api status|enable|disable
+realmctl ssh allow edge-b root@192.0.2.15:56530 --password
+realmctl ssh test edge-b
 realmctl ssh allow - < hosts.txt
 realmctl ssh check - < hosts.txt
 realmctl ssh install --manage --meter [--deps] --group 内网 - < hosts.txt
@@ -340,6 +382,8 @@ realmctl service install
 服务没在跑时，命令仍会把规则写进 `data/state.json`，下次 `serve` 或 systemd 服务起来再应用到 realm 和防火墙。
 
 ## 自己编译
+
+本版使用 Go 1.26.12 构建。首次编译需能获取 `go.sum` 锁定的 Go 模块，或提前准备好模块缓存。发行版程序无需安装 Go。Go 及 `golang.org/x/crypto`、`x/sys`、`x/term` 的许可见 [Go Authors 许可](docs/LICENSE-Go.txt)。
 
 ```bash
 ver=$(git describe --tags --always --dirty 2>/dev/null || echo dev)

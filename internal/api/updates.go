@@ -77,6 +77,7 @@ func (q *deploymentQueue) loadUpdate(dir string) {
 func (s *Server) previewUpdate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Hosts    []string `json:"hosts"`
+		Revision string   `json:"revision"`
 		Action   string   `json:"action"`
 		Version  string   `json:"version"`
 		Parallel int      `json:"parallel"`
@@ -95,7 +96,12 @@ func (s *Server) previewUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "并行数仅支持 1 至 3，升级版本可用 current、latest 或 v主.次.修订")
 		return
 	}
-	job := &SSHJob{ID: model.NewToken(), Action: in.Action, Version: in.Version, Preview: true, Parallel: in.Parallel}
+	routes, err := sshlink.Routes(s.Engine.DataDir)
+	if err != nil || in.Revision != "" && in.Revision != routes.Revision {
+		writeErr(w, 409, "SSH 清单已更改或不可用，请刷新后重新选择")
+		return
+	}
+	job := &SSHJob{inventory: routes.Revision, ID: model.NewToken(), Action: in.Action, Version: in.Version, Preview: true, Parallel: in.Parallel}
 	seen := map[string]bool{}
 	for _, host := range in.Hosts {
 		if seen[host] || sshlink.Allowed(s.Engine.DataDir, host) != nil {
@@ -135,7 +141,7 @@ func (s *Server) planUpdates(job *SSHJob) {
 		wg.Add(1)
 		go func(i int) {
 			defer func() { <-slots; wg.Done() }()
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+			ctx, cancel := context.WithTimeout(sshlink.PinInventory(context.Background(), job.inventory), 4*time.Minute)
 			defer cancel()
 			row := &job.Items[i]
 			q.Lock()
@@ -206,6 +212,14 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	if prev == nil || !prev.Preview || !prev.CanApply || !prev.Done || prev.ID != r.PathValue("id") || approval == nil || !time.Now().Before(approval.expires) {
 		q.Unlock()
 		writeErr(w, 409, "预览已过期、未通过或已执行，请重新检查")
+		return
+	}
+	routes, err := sshlink.Routes(s.Engine.DataDir)
+	if err != nil || prev.inventory != routes.Revision {
+		q.approval = nil
+		prev.CanApply = false
+		q.Unlock()
+		writeErr(w, 409, "SSH 主机资料或授权已经变化，请重新预览")
 		return
 	}
 	job := copyRollout(prev)

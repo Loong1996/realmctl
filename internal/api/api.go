@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"realmctl/internal/access"
+	"realmctl/internal/console"
 	"realmctl/internal/engine"
 	"realmctl/internal/firewall"
 	"realmctl/internal/integration"
@@ -27,24 +28,27 @@ import (
 )
 
 type Server struct {
-	feed        eventWindow
-	routeHealth *healthRuntime
-	workSignal  chan struct{}
-	writes      writeLimiter
-	flows       *workflow.DB
-	flowWrite   workLocks
-	invalidApps access.Failures
-	metrics     *meter.Collector
-	alarms      *alarmBook
-	fleetCache  fleetCache
-	background  sync.Mutex
-	checks      chan struct{}
-	Engine      *engine.Engine
-	Peers       *peers.Manager
-	deployments deploymentQueue
-	packages    packageQueue
-	apps        *integration.DB
-	portal      *appRuntime
+	services      localServices
+	APIController console.APIController
+	sshChecks     sshGate
+	feed          eventWindow
+	routeHealth   *healthRuntime
+	workSignal    chan struct{}
+	writes        writeLimiter
+	flows         *workflow.DB
+	flowWrite     workLocks
+	invalidApps   access.Failures
+	metrics       *meter.Collector
+	alarms        *alarmBook
+	fleetCache    fleetCache
+	background    sync.Mutex
+	checks        chan struct{}
+	Engine        *engine.Engine
+	Peers         *peers.Manager
+	deployments   deploymentQueue
+	packages      packageQueue
+	apps          *integration.DB
+	portal        *appRuntime
 }
 
 func New(eng *engine.Engine) *Server {
@@ -71,6 +75,7 @@ func New(eng *engine.Engine) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.mountOperators(mux)
+	s.mountServices(mux)
 	mux.HandleFunc("GET /api/doctor", s.auth(s.doctor))
 	mux.HandleFunc("GET /api/doctor/job", s.auth(s.doctor))
 	mux.HandleFunc("POST /api/doctor/install", s.auth(s.doctor))

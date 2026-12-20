@@ -216,3 +216,31 @@ func TestStorageUnknownAndArchiveConflict(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestServiceMetadataStorage(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{"panel-account/owner.json", "panel-mfa/factors.json", "ssh-profiles/profiles.json", "ssh-profiles/master.key", "api-listener.disabled.json", "panel-https.pem"} {
+		file := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v := Inspect(dir); v.StateBytes != 42 {
+		t.Fatal(v)
+	}
+	os.Remove(filepath.Join(dir, "panel-mfa", "factors.json"))
+	os.Remove(filepath.Join(dir, "panel-mfa"))
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "factors.json"), []byte("ignored"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(dir, "panel-mfa")); err != nil {
+		t.Skip("no symlinks")
+	}
+	if v := Inspect(dir); v.StateBytes != 35 || !v.Incomplete {
+		t.Fatal("followed a symlink", v)
+	}
+}

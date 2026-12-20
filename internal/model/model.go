@@ -67,6 +67,9 @@ type Controller struct {
 }
 
 type Settings struct {
+	PanelCert  string `json:"panel_cert,omitempty"`
+	PanelKey   string `json:"panel_key,omitempty"`
+	PanelName  string `json:"panel_tls_name,omitempty"`
 	ReloadMode string `json:"reload_mode,omitempty"`
 	Monitor    bool   `json:"monitor,omitempty"`
 	Metering   bool   `json:"metering,omitempty"`

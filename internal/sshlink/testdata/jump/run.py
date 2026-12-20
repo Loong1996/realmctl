@@ -14,9 +14,16 @@ if not __debug__:
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", required=True)
 parser.add_argument("--candidate", type=Path, required=True)
-parser.add_argument("--previous", type=Path, help="optional v0.3.0 arm64 binary")
+parser.add_argument("--previous", type=Path, help="optional previous arm64 binary")
+parser.add_argument(
+    "--password",
+    action="store_true",
+    help="use isolated password accounts and test systemd management",
+)
 parser.add_argument("--realm-archive", type=Path, required=True)
 args = parser.parse_args()
+if args.previous and args.password:
+    parser.error("Test legacy upgrades and password login separately.")
 if args.realm_archive.name != "realm-aarch64-unknown-linux-musl.tar.gz":
     raise SystemExit("expected official Realm arm64 archive")
 prefix = "rctl-ix-" + secrets.token_hex(6)
@@ -61,7 +68,7 @@ def wait_for(probe, title, timeout=120):
     raise RuntimeError("Timed out: " + title)
 
 
-def ssh(script, ok=True):
+def ssh(script, ok=True, timeout=45):
     return command(
         "ssh",
         "-oBatchMode=yes",
@@ -71,7 +78,7 @@ def ssh(script, ok=True):
         "ix",
         script,
         ok=ok,
-        timeout=40,
+        timeout=timeout,
     )
 
 
@@ -107,7 +114,7 @@ def manager(binary):
     )
 
 
-def cli(*args, ok=True):
+def cli(*args, ok=True, password=None):
     r = command(
         "/tmp/realmctl",
         "--data",
@@ -115,6 +122,7 @@ def cli(*args, ok=True):
         "--json",
         "ssh",
         *args,
+        stdin=password,
         ok=False,
         timeout=420,
     )
@@ -139,13 +147,17 @@ def boot(path):
         (args.realm_archive, args.realm_archive.name),
         (root / "boot.sh", "boot.sh"),
         (root / "manage.py", "manage.py"),
+        (root.parents[3] / "install.sh", "install.sh"),
     ]:
         shutil.copyfile(source, path / name)
     if args.previous:
         shutil.copyfile(args.previous, path / "old")
+        (path / "old").chmod(0o755)
     for node in (hub, front):
         opts = ["--cap-drop", "ALL", "-e", "REALMCTL_QEMU_FIXTURE=isolated"]
         if node == front:
+            if args.password:
+                opts += ["-e", "REALMCTL_LAB_PASSWORD=1"]
             for cap in [
                 "CHOWN",
                 "DAC_OVERRIDE",
@@ -269,6 +281,116 @@ assert s.recv(100)==b"realmctl-offline"
 s.close()'""")
 
 
+def password_jump():
+    def add(name, target, via=None):
+        public = (
+            "/tmp/front-host.pub"
+            if name == "front"
+            else "/guest/etc/ssh/ssh_host_ed25519_key.pub"
+        )
+        expected = relay("ssh-keygen", "-lf", public).stdout.split()[1]
+        extra = ["--via", via] if via else []
+        pin = json.loads(cli("fingerprint", *extra, target).stdout)["fingerprint"]
+        assert pin == expected
+        cred = relay("cat", "/tmp/" + name + "-login").stdout
+        assert len(cred) == 48
+        out = cli(
+            "allow",
+            name,
+            target,
+            *extra,
+            "--password-stdin",
+            "--fingerprint",
+            pin,
+            password=cred + "\n",
+        )
+        assert cred not in out.stdout + out.stderr
+        saved = command("cat", "/tmp/ctl/ssh-profiles/profiles.json").stdout
+        assert cred not in saved
+        cli("test", name)
+
+    add("front", "node@front-lab:2222")
+    add("ix", "root@127.0.0.1:2223", "front")
+    cli("check", "ix")
+    assert sorted(json.loads(cli("list").stdout)) == ["front", "ix"]
+    msg(
+        "both SSH password logins verified independently, protected inventory, offline IX checked"
+    )
+
+
+def exercise_services():
+    def on():
+        return (
+            ssh(
+                "test -s /run/realmctl-panel/login && systemctl is-active --quiet realmctl-panel",
+                ok=False,
+            ).returncode
+            == 0
+        )
+
+    # This guest cannot reach GitHub. Pin the exact pre-installed binary,
+    # and exercise the actual release installer, service flags and re-run.
+    command(
+        "sh",
+        "-ec",
+        "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -J node@front:2222 ix 'umask 077; cat >/root/installer.sh' </lab/install.sh",
+    )
+    installer = """set -eu
+cd /opt/realmctl
+export REALMCTL_VERSION="$(./realmctl version)"
+export REALMCTL_SHA256="$(sha256sum realmctl|cut -d ' ' -f1)"
+export REALMCTL_INSTALL_PANEL=1 REALMCTL_PANEL_LISTEN=127.0.0.1:9866 REALMCTL_ENABLE_API=1
+export REALMCTL_API_LISTEN=127.0.0.1:9943 REALMCTL_API_ORIGIN=https://gateway.example.org
+export REALMCTL_COMPLETION=0 REALMCTL_HOME=/opt/realmctl
+sh /root/installer.sh"""
+    ssh(installer)
+    assert on(), "systemd start returned before bootstrap was available"
+    ssh(
+        "test $(stat -c %a /run/realmctl-panel/login) = 600 && systemctl is-enabled --quiet realmctl-panel"
+    )
+    main_pid = "systemctl show realmctl realmctl-panel --property=MainPID"
+    before = ssh(main_pid).stdout
+    ssh(installer)
+    assert ssh(main_pid).stdout == before
+    msg(
+        "one-click opt-in activated systemd panel and API, repeat retained both processes"
+    )
+    ssh("cd /opt/realmctl && ./realmctl api disable && ./realmctl api enable")
+    ssh(
+        "cd /opt/realmctl && python3 - <<'PY'\n"
+        + (root / "web_service.py").read_text()
+        + "\nPY",
+        timeout=100,
+    )
+    msg(
+        "managed panel bootstrap private, persistent owner, live dedicated API and full control isolation"
+    )
+    ssh("cd /opt/realmctl && ./realmctl panel restart")
+    wait_for(
+        lambda: (
+            ssh(
+                "systemctl is-active --quiet realmctl-panel && test ! -e /run/realmctl-panel/login && python3 -c 'import urllib.request;assert urllib.request.urlopen(\"http://127.0.0.1:9866/\").status==200'",
+                ok=False,
+            ).returncode
+            == 0
+        ),
+        "persistent owner after restart",
+        55,
+    )
+    ssh(
+        "cd /opt/realmctl && ./realmctl api disable && ./realmctl panel disable && ! systemctl is-enabled --quiet realmctl-panel"
+    )
+    ssh(
+        "cd /opt/realmctl && ./realmctl panel enable && ./realmctl panel stop && ./realmctl panel start"
+    )
+    ssh(
+        "cd /opt/realmctl && ./realmctl panel uninstall && test ! -e /etc/systemd/system/realmctl-panel.service && systemctl is-active --quiet realmctl"
+    )
+    msg(
+        "panel restart, boot toggle, stop/start and uninstall retained core and forwarding"
+    )
+
+
 def lifecycle():
     if args.previous:
         configure(True)
@@ -276,6 +398,8 @@ def lifecycle():
     if args.previous:
         cli("allow", "node@front:2222", "ix")
         cli("check", "ix")
+    elif args.password:
+        password_jump()
     else:
         prepare_jump()
     cli("install", "--manage", "--meter", "ix")
@@ -318,13 +442,28 @@ socketserver.TCPServer(("127.0.0.1",19145),Echo).serve_forever()'""")
         msg("IX upgraded offline, same identity/rules/quota, TCP live")
         cli("rollback", "--dry-run", "ix")
         cli("rollback", "ix")
-        assert ssh("cd /opt/realmctl && ./realmctl version").stdout.strip() == "v0.3.0"
+        assert (
+            ssh("cd /opt/realmctl && ./realmctl version").stdout.strip()
+            == command("/lab/old", "version").stdout.strip()
+        )
         manage("read")
         echo()
         msg("manual rollback via managed jump retained business and pairing")
     manage("disable")
     manage("enable")
     echo()
+    if args.password:
+        exercise_services()
+        echo()
+        cli("remove", "front")
+        manage("denied")
+        msg("jump revocation did not attempt direct IX access")
+        cli("allow", "node@front:2222")
+        cli("jump", "ix", "node@front:2222")
+        cli("test", "ix")
+        manage("read")
+        msg("password target via verified OpenSSH key jump restored mTLS management")
+        return
     cli("remove", "node@front:2222")
     manage("denied")
     cli("allow", "node@front:2222")

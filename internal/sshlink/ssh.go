@@ -69,9 +69,8 @@ func arguments(target string) ([]string, error) {
 	return append(args, host), nil
 }
 
-// Inventory is written only from the local CLI. Knowing the panel password
-// does not grant access to arbitrary destinations using the daemon's SSH key.
-func Inventory(dir string) ([]string, error) {
+// Legacy entries are system OpenSSH hosts authorized in ssh_hosts.
+func legacyInventory(dir string) ([]string, error) {
 	p := filepath.Join(dir, inventory)
 	info, err := os.Lstat(p)
 	if errors.Is(err, os.ErrNotExist) {
@@ -103,16 +102,55 @@ func Inventory(dir string) ([]string, error) {
 	return out, nil
 }
 
+func Inventory(dir string) ([]string, error) {
+	v, err := Routes(dir)
+	return v.Hosts, err
+}
+
 func UpdateInventory(dir string, hosts []string, remove bool) error {
+	return UpdateInventoryAt(dir, hosts, remove, "")
+}
+
+func UpdateInventoryAt(dir string, hosts []string, remove bool, revision string) error {
 	if len(hosts) == 0 {
 		return errors.New("请指定至少一台 SSH 主机")
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	prev, err := Inventory(dir)
+	lock, err := inventoryLock(dir)
 	if err != nil {
 		return err
+	}
+	defer lock.Close()
+	v, err := Routes(dir)
+	if err != nil {
+		return err
+	}
+	if revision != "" && revision != v.Revision {
+		return ErrChanged
+	}
+	prev, err := legacyInventory(dir)
+	if err != nil {
+		return err
+	}
+	managed := false
+	for _, host := range hosts {
+		if _, err := arguments(host); err != nil {
+			return err
+		}
+		if _, ok := v.profiles[host]; ok {
+			if !remove {
+				return ErrDuplicate
+			}
+			managed = true
+		}
+	}
+	if managed {
+		for _, host := range hosts {
+			if !remove || v.profiles[host].Name == "" {
+				return errors.New("请将托管主机与系统 SSH 清单分开移除")
+			}
+			delete(v.profiles, host)
+		}
+		return saveProfiles(dir, v.profiles)
 	}
 	set := map[string]bool{}
 	for _, target := range prev {
@@ -157,23 +195,30 @@ func Allowed(dir, target string) error {
 	return err
 }
 
-func command(ctx context.Context, dir, target, forward, script string) (*exec.Cmd, error) {
-	via, err := Route(dir, target)
+func managementPort(forward string) bool {
+	host, port, err := net.SplitHostPort(forward)
+	n, e := strconv.Atoi(port)
+	return err == nil && e == nil && n > 0 && n <= 65535 && n != 8687 && n != 22 && (host == "127.0.0.1" || host == "::1")
+}
+
+func (v InventoryView) systemCommand(ctx context.Context, dir, target, forward, script string, viaTunnel bool) (*exec.Cmd, error) {
+	via, err := v.route(dir, target)
 	if err != nil {
 		return nil, err
 	}
-	args, err := arguments(target)
+	if v.profiles[target].native() {
+		return nil, errRoute
+	}
+	args, err := arguments(v.endpoint(target))
 	if err != nil {
 		return nil, err
 	}
 	if forward != "" {
-		host, port, err := net.SplitHostPort(forward)
-		n, e := strconv.Atoi(port)
-		if err != nil || e != nil || n < 1 || n > 65535 || n == 8687 || n == 22 || (host != "127.0.0.1" && host != "::1") {
+		if !viaTunnel && !managementPort(forward) {
 			return nil, errors.New("SSH 隧道只能连接对端回环地址上的 realmctl 管理端口")
 		}
 		dest := args[len(args)-1]
-		args = append(args[:len(args)-1], "-W", net.JoinHostPort(host, strconv.Itoa(n)), dest)
+		args = append(args[:len(args)-1], "-W", forward, dest)
 	} else if script != "" {
 		args = append(args, script)
 	} else {
@@ -181,7 +226,7 @@ func command(ctx context.Context, dir, target, forward, script string) (*exec.Cm
 	}
 	if via != "" {
 		// Keep the filename constant even when the data path contains spaces.
-		args = append([]string{"-F", jumpConfigName, "-J", via}, args...)
+		args = append([]string{"-F", jumpConfigName, "-J", v.endpoint(via)}, args...)
 	}
 	cmd := exec.CommandContext(ctx, "ssh", args...)
 	if via != "" {
@@ -209,7 +254,24 @@ func Dial(ctx context.Context, dir, target, forward string) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	cmd, err := command(context.Background(), dir, target, forward, "")
+	if !managementPort(forward) {
+		return nil, errors.New("SSH 隧道只能连接对端回环地址上的 realmctl 管理端口")
+	}
+	v, err := Routes(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkRevision(ctx, v); err != nil {
+		return nil, err
+	}
+	if v.profiles[target].native() {
+		return v.dialManaged(ctx, dir, target, forward)
+	}
+	return v.systemPipe(dir, target, forward, false)
+}
+
+func (v InventoryView) systemPipe(dir, target, forward string, viaTunnel bool) (net.Conn, error) {
+	cmd, err := v.systemCommand(context.Background(), dir, target, forward, "", viaTunnel)
 	if err != nil {
 		return nil, err
 	}
@@ -246,15 +308,35 @@ func (c *capped) Write(p []byte) (int, error) {
 type rejected struct{ error }
 
 func run(ctx context.Context, dir, host, script string, in io.Reader) ([]byte, error) {
-	cmd, err := command(ctx, dir, host, "", script)
+	v, err := Routes(dir)
 	if err != nil {
 		return nil, err
 	}
+	if err = checkRevision(ctx, v); err != nil {
+		return nil, err
+	}
 	var out, diagnostic capped
-	cmd.Stdout = &out
-	cmd.Stderr = &diagnostic
-	cmd.Stdin = in
-	if err = cmd.Run(); err != nil {
+	var status int
+	if v.profiles[host].native() {
+		status, err = v.executeManaged(ctx, dir, host, script, in, &out, &diagnostic)
+		if err != nil && status == 0 {
+			return nil, err
+		}
+	} else {
+		cmd, e := v.systemCommand(ctx, dir, host, "", script, false)
+		if e != nil {
+			return nil, e
+		}
+		cmd.Stdout = &out
+		cmd.Stderr = &diagnostic
+		cmd.Stdin = in
+		err = cmd.Run()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			status = exit.ExitCode()
+		}
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("SSH 操作超时或已取消，请核对目标机状态")
 		}
@@ -267,9 +349,8 @@ func run(ctx context.Context, dir, host, script string, in io.Reader) ([]byte, e
 		case strings.Contains(msg, "sudo:"):
 			return nil, errors.New("安装需要 root 或已配置的免交互 sudo 权限")
 		}
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			switch exit.ExitCode() {
+		if status != 0 {
+			switch status {
 			case 53:
 				return nil, &rejected{errors.New("传送的升级程序不可运行，请核对目标架构和管理端离线包")}
 			case 49:

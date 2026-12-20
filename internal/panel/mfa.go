@@ -53,7 +53,7 @@ func factorRecords(dir string) (map[string]Factor, error) {
 	if os.IsNotExist(err) {
 		return out, nil
 	}
-	if err != nil || !fi.IsDir() {
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("无法读取面板验证设置")
 	}
 	fi, err = os.Lstat(path)
@@ -152,6 +152,40 @@ func HasFactor(dir, id string) (bool, error) {
 	_, on := items[id]
 	return on, e
 }
+func (f *factors) subject(secret string) string {
+	st, err := readState(f.dir)
+	if err != nil {
+		return ""
+	}
+	hash := integration.Digest(secret)
+	for _, u := range st.Operators {
+		if integration.Equal(u.Hash, hash) {
+			return u.ID
+		}
+	}
+	return ""
+}
+
+func disableWithCode(dir, id, code string) error {
+	if _, err := factorRecords(dir); err != nil {
+		return err
+	}
+	l, err := paths.Lock(factorFolder(dir))
+	if err != nil {
+		return errors.New("暂时无法修改动态验证码，请稍后再试")
+	}
+	defer l.Close()
+	rows, err := factorRecords(dir)
+	if err != nil {
+		return err
+	}
+	if _, ok := accepted(rows[id], code, time.Now()); !ok {
+		return errors.New("请输入一枚尚未使用的动态验证码")
+	}
+	delete(rows, id)
+	return writeFactors(dir, rows)
+}
+
 func (f *factors) allow(w http.ResponseWriter, r *http.Request, password, code string, personal, login bool) bool {
 	if f == nil {
 		return true
@@ -166,16 +200,7 @@ func (f *factors) allow(w http.ResponseWriter, r *http.Request, password, code s
 	}
 	id := "owner"
 	if personal {
-		id = ""
-		st, e := readState(f.dir)
-		if e == nil {
-			for _, u := range st.Operators {
-				if integration.Equal(u.Hash, integration.Digest(password)) {
-					id = u.ID
-					break
-				}
-			}
-		}
+		id = f.subject(password)
 		if id == "" {
 			writeJSON(w, 401, map[string]string{"error": "登录凭据无效"})
 			return false

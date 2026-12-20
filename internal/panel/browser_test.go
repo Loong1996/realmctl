@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -105,13 +104,7 @@ func browserNode(t *testing.T, https bool, seed func(*model.State)) (string, *ap
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	direct := proxy.Director
-	token := st.Snapshot().Settings.Token
-	proxy.Director = func(r *http.Request) {
-		direct(r)
-		authorizeUpstream(r, token)
-	}
+	proxy := controlProxy(target, st.Snapshot().Settings.Token)
 	panel := httptest.NewUnstartedServer(handlerWithFactors("test-panel", proxy, newFactors(dir)))
 	if https {
 		panel.TLS, err = (Options{HTTPS: true}).secure(dir, "127.0.0.1:8686")

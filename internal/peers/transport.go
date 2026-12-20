@@ -207,7 +207,7 @@ func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, pat
 	}
 	var via string
 	if peer.SSH != "" {
-		if via, err = sshlink.Route(m.store.Dir(), peer.SSH); err != nil {
+		if ctx, via, err = sshlink.PinRoute(ctx, m.store.Dir(), peer.SSH); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -236,7 +236,7 @@ func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, pat
 			return 0, nil, errors.New("服务器证书与配对记录不符或已过期，请核对后重新配对")
 		}
 		if peer.SSH != "" {
-			return 0, nil, errors.New("SSH 管理隧道不可用，请核对已知主机、密钥、SSH 端口转发权限和回环管理地址")
+			return 0, nil, errors.New("SSH 管理隧道不可用，请核对主机指纹、登录凭据、端口转发权限和回环管理地址")
 		}
 		return 0, nil, errors.New("无法连接被控端，请检查管理地址、网络和监听状态")
 	}

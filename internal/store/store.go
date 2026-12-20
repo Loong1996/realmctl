@@ -128,3 +128,16 @@ func WritePrivate(path string, data []byte) error {
 	}
 	return nil
 }
+
+// ConfigureListener atomically validates a new runtime-only reservation
+// against current rules while the caller commits its separate config file.
+// There is no need to rewrite state.json or advance rule history.
+func (s *Store) ConfigureListener(port int, publish func(model.State) error) error {
+	s.lock()
+	defer s.unlock()
+	if err := publish(model.Clone(s.st)); err != nil {
+		return err
+	}
+	s.st.IntegrationPort = port
+	return nil
+}

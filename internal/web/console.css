@@ -1,0 +1,98 @@
+/* Host selection and local service control share the panel's glass sheets. */
+.login .account-row:not([hidden]) + .password { margin-top: 12px; }
+.login .login-mode { padding-inline: 8px; margin-top: 13px; }
+.services-sheet.work-sheet, .ssh-editor.work-sheet { width: min(640px, 95vw); }
+.service-tabs.segment {
+  width: 100%; grid-auto-columns: minmax(0, 1fr); gap: 2px;
+}
+.service-tabs.segment button { min-height: 38px; padding: 0 3px; white-space: nowrap; }
+.service-pane, .service-pane .group, .ssh-host-section, .ssh-hosts, .ssh-editor .work-form { min-width: 0; }
+.service-table .service-cell {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto 16px;
+  gap: 12px; width: 100%; align-items: center; padding: 16px;
+  text-align: start; font-size: 15px; color: var(--ink); white-space: normal;
+}
+.service-cell + .service-cell { border-top: 1px solid var(--line); }
+.service-cell > .icon-next { color: var(--muted); }
+.service-cell small, .ssh-hosts .check small {
+  display: block; font-size: 13px; line-height: 1.45; margin-top: 3px;
+  color: var(--muted); overflow-wrap: anywhere;
+}
+.service-icon {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+  color: var(--blue); display: grid; width: 40px; height: 40px;
+  align-items: center; justify-items: center; border-radius: 13px;
+}
+.service-block, .ssh-verify, .ssh-host-section {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+}
+.service-block, .ssh-verify { padding: 16px 18px; }
+.service-block .tool-line, .ssh-host-section > .tool-line { justify-content: space-between; }
+.service-pane .hint, .ssh-verify .hint, .ssh-host-section .hint { margin: 0; }
+.service-note, .host-tested, .host-failed {
+  display: flex; gap: 8px; align-items: flex-start; color: var(--muted);
+  font-size: 13px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.service-note .icon, .host-tested .icon { flex-shrink: 0; margin-top: 2px; }
+.service-pane .state-mark, .ssh-method { white-space: nowrap; }
+.service-pane .check { display: flex; gap: 9px; align-items: center; }
+.service-pane .work-help summary { color: var(--red); }
+.service-pane fieldset.work-form { padding: 0; margin: 0; }
+.service-pane .btn.link, .ssh-hosts .btn.link { min-height: 35px; padding-inline: 5px; }
+.host-and-port { display: grid; grid-template-columns: minmax(0, 1fr) minmax(76px, 26%); gap: 12px; }
+.ssh-list-row {
+  display: grid; align-items: center; gap: 12px; min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto auto; padding: 10px 0;
+}
+.ssh-list-row + .ssh-list-row { border-top: 1px solid var(--line); }
+.ssh-list-row .check { min-width: 0; flex: 1; }
+.ssh-list-row .check span { min-width: 0; overflow-wrap: anywhere; }
+.ssh-hosts .check small { font-family: var(--mono); font-size: 12px; }
+.ssh-row-actions { display: flex; align-items: center; gap: 2px; }
+.ssh-method { color: var(--muted); font-size: 12px; }
+.ssh-hosts .icon-btn { width: 35px; min-height: 36px; }
+.ssh-verify strong { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; }
+.ssh-verify strong .icon, .ssh-first .icon { color: var(--blue); }
+.ssh-trust bdi { display: block; margin-top: 4px; }
+.factor-sheet bdi, .ssh-trust bdi { overflow-wrap: anywhere; font-family: var(--mono); }
+.ssh-first { display: flex; align-items: flex-start; padding: 19px; gap: 13px; }
+.ssh-first .hint { margin-top: 4px; }
+.ssh-first > .icon { flex-shrink: 0; }
+.ssh-report:empty { display: none; }
+.host-tested { color: var(--green); }
+.host-failed { color: var(--red); }
+.ssh-editor input[type="file"] { padding: 7px; max-width: 100%; font-size: 13px; }
+.ssh-editor textarea { resize: vertical; width: 100%; min-height: 88px; max-height: 180px; padding: 10px; background: var(--field); border: 1px solid var(--line); border-radius: 12px; font: 13px/1.5 var(--mono); }
+@media (hover: hover) {
+  .service-table button.service-cell:hover { background: var(--hover); }
+}
+@media (max-width: 570px) {
+  .service-table .service-cell { padding: 13px; grid-template-columns: 34px minmax(0, 1fr) auto 13px; gap: 8px; }
+  .service-cell small { font-size: 12px; }
+  .service-icon { width: 34px; height: 34px; border-radius: 11px; }
+  .service-pane .state-mark { font-size: 12px; }
+  .service-tabs.segment button { font-size: 12px; padding-inline: 0; }
+  .service-block, .ssh-verify { padding: 13px; }
+  .ssh-list-row { gap: 3px 6px; grid-template-columns: minmax(0,1fr) auto; }
+  .ssh-list-row .check { grid-column: 1 / -1; }
+  .ssh-method { padding-left: 30px; }
+  .ssh-hosts .icon-btn { width: 41px; min-height: 40px; }
+  .ssh-host-section .tool-line { gap: 7px; }
+  .ssh-host-section .btn { padding-inline: 9px; }
+  .ssh-editor .work-fields { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+  .ssh-editor .work-form { gap: 10px; }
+  .ssh-editor .field :is(input,select) { padding-inline: 9px; }
+  .ssh-verify { gap: 8px; }
+  .ssh-verify .tool-line { justify-content: space-between; gap: 6px; }
+  .ssh-verify .btn { font-size: 13px; padding-inline: 8px; }
+  .bootstrap-password .sheet-actions .btn { padding-inline: 8px; font-size: 13px; }
+  .ssh-editor .sheet-actions .btn { min-width: 0; padding-inline: 10px; }
+  .ssh-editor .sheet-actions .btn:first-child { min-width: 0; }
+  .work-sheet.ssh-editor .sheet-actions .primary .icon { display: none; }
+}
+@media(max-width:369px) {
+  .service-table .service-cell { grid-template-columns: 1fr auto 13px; padding: 12px; }
+  .service-cell .service-icon { display: none; }
+  .ssh-editor .sheet-actions .btn, .deploy-sheet .sheet-actions .btn { padding-inline: 8px; font-size: 13px; }
+  .deploy-sheet .sheet-actions .btn .icon { display: none; }
+}

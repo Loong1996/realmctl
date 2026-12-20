@@ -19,6 +19,7 @@ SOURCES = (
     "README.md",
     "Makefile",
     "go.mod",
+    "go.sum",
     "install.sh",
     "cmd",
     "docs",

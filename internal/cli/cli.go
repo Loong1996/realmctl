@@ -81,6 +81,8 @@ func (a *app) run(args []string) error {
 		return a.serve(args[1:])
 	case "panel":
 		return a.panel(args[1:])
+	case "api":
+		return a.publicAPI(args[1:])
 	case "status":
 		return a.status()
 	case "reload":
@@ -141,6 +143,17 @@ func (a *app) serve(args []string) error {
 }
 
 func (a *app) panel(args []string) error {
+	if len(args) > 0 {
+		if args[0] == "account" {
+			return a.ownerAccount(args[1:])
+		}
+		if args[0] == "password" && len(args) == 1 {
+			return a.panelPassword()
+		}
+		if !strings.HasPrefix(args[0], "-") {
+			return a.panelService(args)
+		}
+	}
 	fs := flag.NewFlagSet("panel", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	listen := fs.String("listen", "", "面板监听地址")
@@ -156,7 +169,7 @@ func (a *app) panel(args []string) error {
 }
 
 func (a *app) token() error {
-	fmt.Fprintln(os.Stderr, "面板密码只在执行 realmctl panel 时打印一次。关掉面板后那次密码就失效。")
+	fmt.Fprintln(os.Stderr, "临时面板口令在启动时打印。常驻面板可执行 realmctl panel password，固定账号可用 realmctl panel account set 重置。")
 	return fmt.Errorf("没有可重复查看的面板密码")
 }
 
@@ -184,7 +197,7 @@ func (a *app) status() error {
 		if out["panel_https"] == true {
 			scheme = "https"
 		}
-		fmt.Printf("面板配置地址 %s://%s（需单独执行 realmctl panel）\n", scheme, out["listen"])
+		fmt.Printf("面板配置地址 %s://%s（用 realmctl panel status 查看常驻状态）\n", scheme, out["listen"])
 		fmt.Printf("数据 %s\n", out["data_dir"])
 		running, _ := out["realm_running"].(bool)
 		if running {
@@ -741,13 +754,15 @@ func wantRestart(answer string) bool {
 
 func (a *app) service(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：realmctl service install|uninstall")
+		return fmt.Errorf("用法：realmctl service install|ensure|uninstall")
 	}
 	exe, err := paths.ExePath()
 	if err != nil {
 		return err
 	}
 	switch args[0] {
+	case "ensure":
+		return a.ensureCore(exe, args[1:])
 	case "install":
 		if err := install.InstallService(exe, a.dataDir); err != nil {
 			return err
@@ -761,7 +776,7 @@ func (a *app) service(args []string) error {
 		fmt.Println("已停用 systemd 服务。数据还在", a.dataDir)
 		return nil
 	default:
-		return fmt.Errorf("用法：realmctl service install|uninstall")
+		return fmt.Errorf("用法：realmctl service install|ensure|uninstall")
 	}
 }
 
@@ -983,6 +998,10 @@ const usage = `用法
       一直跑转发、域名解析和防火墙。不打开网页。
   realmctl panel [--listen 127.0.0.1:8686] [--https] [--tls-name 域名] [--cert 文件 --key 文件]
       手动打开面板。终端打印这次的地址和随机密码。Ctrl+C 关掉，密码同时失效。
+  realmctl panel install|configure [--listen 127.0.0.1:8686] [--https] [--tls-name 域名 | --cert 证书 --key 私钥]
+  realmctl panel start|stop|restart|status|enable|disable|uninstall|password
+  realmctl panel account status|set 账号 [--password-stdin]|disable
+  realmctl api status|disable|enable [--listen IP:端口 --origin https://域名 --cert 证书 --key 私钥]
   realmctl mfa status|enable|disable [owner|账号 ID]
       配置临时面板的 TOTP 登录验证，密钥只在本机交互终端显示。
   realmctl app list | grant | update | pause | resume | rotate | revoke | webhook | audit | pending | approve | deny
@@ -1041,9 +1060,15 @@ const usage = `用法
       查看磁盘剩余空间、日志和历史数据占用。
   realmctl doctor [--install] [--json]
       检查系统、转发工具及计量能力。指定 --install 后才安装所缺依赖。
-  realmctl ssh allow 主机别名 [用户@主机:端口 …]
-  realmctl ssh list | remove 主机别名
+  realmctl ssh allow [--name] 别名 用户@主机:端口 [--password | --password-stdin | --identity-file 文件 | --system] [--via 跳板] [--replace]
+    也可使用 别名=用户@主机:端口。自动化需 --fingerprint SHA256:…，加密私钥请指定 --passphrase。
+  realmctl ssh allow --alias 别名 --host 地址 [--user 账号] [--port 端口] [--password]
+  realmctl ssh allow --batch 主机别名 [用户@主机:端口 …]
+  realmctl ssh fingerprint [--via 跳板] 用户@主机:端口
+      --password 在本机安全提示中输入。管道使用 --password-stdin --fingerprint SHA256:…，不要把密码放进命令行。
+  realmctl ssh list [--details] | remove 主机别名
   realmctl ssh jump [目标机 前置机] | direct 目标机
+  realmctl ssh test 主机别名
   realmctl ssh check 主机别名 …
   realmctl ssh upgrade [--dry-run] [--version current|latest|vX.Y.Z] [--parallel 1-3] 主机别名 …
   realmctl ssh rollback [--dry-run] [--parallel 1-3] 主机别名 …
@@ -1055,6 +1080,8 @@ const usage = `用法
       下载官方 realm 到程序旁边的 realm 文件。
   realmctl service install
       把 realmctl serve 写成开机自启。不移动程序，也不打开面板。
+  realmctl service ensure [--restart]
+      检查路径并启用相同的核心服务，不覆盖其他安装。
   realmctl service uninstall
       取消开机自启并停掉转发服务。data/ 里的规则还在。
   realmctl update

@@ -1,3 +1,4 @@
+import { openServices } from "./services.js";
 import { workPage, clearDrafts } from "./work.js";
 import { showApps } from "./integrations.js";
 import { authenticated, login, logout, request } from "./api.js";
@@ -57,11 +58,30 @@ function showLogin(expired) {
   document.getElementById("toast").replaceChildren();
   document.title = "登录 · realmctl " + buildVersion;
   const error = errorLine();
-  if (expired) error.textContent = "本次登录已失效，请使用终端中的新密码。";
+  if (expired) error.textContent = "本次登录已失效，请重新登录。";
   const password = h("input", {
     name: "password", type: "password", required: true, placeholder: "面板密码或个人访问码",
     "aria-label": "面板密码", autocomplete: "current-password", autocapitalize: "none", spellcheck: "false",
   });
+  const username = h("input", {name:"username",type:"text",placeholder:"管理员账号","aria-label":"管理员账号",autocomplete:"username",autocapitalize:"none",maxlength:48,spellcheck:"false"});
+  const accountRow = h("div", {class:"password account-row",hidden:true},icon("team",19),username);
+  const loginNote = h("p",{class:"login-note"},"使用本次面板口令或个人访问码登录。");
+  const changeLogin = button("使用个人访问码",null,()=>setNamed(accountRow.hidden),"link login-mode");
+  changeLogin.hidden = true;
+  function setNamed(named) {
+    accountRow.hidden = !named;
+    username.required = named;
+    username.disabled = !named;
+    password.placeholder = named ? "管理员密码" : "个人访问码";
+    changeLogin.hidden = false;
+    changeLogin.textContent = named?"使用个人访问码":"使用管理员账号";
+    loginNote.hidden = true;
+    if (!expired) error.textContent = "";
+    second.hidden = true;
+    otp.required = false;
+    otp.value = password.value = "";
+    (named ? username : password).focus();
+  }
   const otp = h("input", { type: "text", name: "otp", inputmode: "numeric", placeholder: "6 位动态验证码",
     "aria-label": "动态验证码", autocomplete: "one-time-code", maxlength: 6, pattern: "[0-9]{6}" });
   const second = h("div", { class: "password login-factor", hidden: true }, icon("shield", 19), otp);
@@ -79,7 +99,10 @@ function showLogin(expired) {
     error.textContent = "";
     busy(submit, true);
     try {
-      await login(password.value.trim(), otp.value || undefined);
+      const named = !accountRow.hidden;
+      if (named && !username.value.trim()) throw new Error("请输入管理员账号。");
+      if (named && !window.isSecureContext && location.protocol !== "https:") throw new Error("账号登录请使用 HTTPS 或 SSH 本地转发。");
+      await login(named ? password.value : password.value.trim(), otp.value || undefined, named ? username.value.trim() : undefined);
       password.value = "";
       await load();
     } catch (e) {
@@ -101,12 +124,16 @@ function showLogin(expired) {
     h("div", { class: "login-tools glass" }, themeSwitch()),
     h("form", { class: "login glass", onsubmit: signIn },
       logo(86), h("h1", {}, "realmctl"), h("p", { class: "login-title" }, "端口转发控制台"),
-      h("div", { class: "password" }, icon("lock", 19), password, reveal), second, error, submit,
-      h("p", { class: "login-note" }, "使用终端中的本次密码，", h("br"), "或管理员分配的个人访问码。"),
+      accountRow,h("div", { class: "password" }, icon("lock", 19), password, reveal), second, error, submit, changeLogin, loginNote,
       !window.isSecureContext && location.protocol === "http:" &&
         h("p", { class: "connection-note" }, "此 HTTP 连接未加密，建议通过 SSH 隧道或 HTTPS 访问。"),
       h("span", { class: "ver" }, buildVersion))));
   lens(app.querySelector(".login"));
+  request("/api/panel/mode").then(mode=>{
+    if (!accountRow.isConnected || !mode.named) return;
+    if (!password.value) setNamed(true);
+    else {changeLogin.hidden = false; changeLogin.textContent = "使用管理员账号";}
+  }).catch(()=>{});
 }
 
 // Keep the navigation surface in place across page changes.
@@ -132,10 +159,11 @@ function sidebar() {
   const version = h("span", { class: "ver", title: "面板版本 " + buildVersion });
   const picker = h("div", { class: "desktop-picker" });
   const brand = h("a", { class: "brand", href: "#/" }, logo(40), h("span", {}, "realmctl", version));
+  const services = button("服务与登录", "settings", () => openServices(active), "servers-entry");
   const apps = button("应用接入", "code", () => showApps(active), "servers-entry");
   const admin = button("账号管理", "team", () => showTeam(active), "servers-entry");
   const node = h("aside", { class: "side glass" }, brand, picker, nav,
-    h("div", { class: "side-foot" }, apps, admin,
+    h("div", { class: "side-foot" }, services, apps, admin,
       button("服务器管理", "network", () => active?.servers(), "servers-entry"),
       h("div", { class: "appearance" }, themeSwitch(), iconButton("退出登录", "logout", signOut))));
   function update(ctx) {
@@ -148,6 +176,8 @@ function sidebar() {
       links = build(extra ? { ...fleetPages, "/work": pages["/work"] } : ctx.global ? fleetPages : devicePages);
     }
     version.textContent = buildVersion;
+    services.hidden = !!ctx.user?.legacy;
+    services.lastChild.textContent = ctx.owner ? "服务与登录" : "登录安全";
     admin.hidden = !ctx.admin;
     apps.hidden = !!ctx.user?.legacy;
     brand.href = ctx.link("/");

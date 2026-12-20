@@ -230,7 +230,7 @@ func privateDestinations(c workflow.Catalog) map[string]bool {
 // Construct one exclusion set per list read. Snapshot clones the entire
 // server state, so constructing it once per point is prohibitively expensive.
 func (s *Server) pointExclusions(c workflow.Catalog) map[string]bool {
-	hosts, err := sshlink.Inventory(s.Engine.DataDir)
+	hosts, err := sshlink.Identities(s.Engine.DataDir)
 	if err != nil {
 		return nil
 	}
@@ -251,7 +251,7 @@ func (s *Server) pointExclusions(c workflow.Catalog) map[string]bool {
 	for _, addr := range hosts {
 		exclude(addr)
 	}
-	if api, err := url.Parse(s.portal.origin); err == nil {
+	if api, err := url.Parse(s.apiOrigin()); err == nil {
 		exclude(api.Hostname())
 	}
 	state := s.Engine.Store.Snapshot()

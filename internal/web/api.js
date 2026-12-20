@@ -32,9 +32,10 @@ export function logout(expired = false) {
   window.dispatchEvent(new CustomEvent("signed-out", { detail: { expired } }));
 }
 
-export async function login(password, otp) {
-  await request("/api/login", "POST", { token: password, otp });
-  setToken(password);
+export async function login(password, otp, username) {
+  const result = await request("/api/login", "POST", { token: password, otp, username });
+  if (username && !result.session) throw new Error("请更新面板到支持账号登录的版本。");
+  setToken(username ? result.session : password);
 }
 
 export async function request(path, method = "GET", body, signal, revision, options = {}) {
@@ -61,7 +62,7 @@ export async function request(path, method = "GET", body, signal, revision, opti
         throw challenge;
       }
       if (session && session === token) logout(true);
-      throw new Error("密码不正确，请核对面板密码或个人访问码。");
+      throw new Error("账号或密码不正确，请核对登录凭据。");
     }
     if (options.file && response.ok) return response.blob();
     const data = await response.json().catch(() => null);

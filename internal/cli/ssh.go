@@ -19,6 +19,10 @@ func (a *app) ssh(args []string) error {
 	if len(args) == 0 {
 		args = []string{"list"}
 	}
+	switch args[0] {
+	case "allow", "remove", "list", "fingerprint", "test":
+		return a.sshProfiles(args[0], args[1:])
+	}
 	var dryRun, refresh bool
 	version, parallel := "current", 1
 	fs := flag.NewFlagSet("ssh", flag.ContinueOnError)
@@ -59,23 +63,6 @@ func (a *app) ssh(args []string) error {
 		}
 	}
 	switch args[0] {
-	case "allow", "remove":
-		if err := sshlink.UpdateInventory(a.dataDir, hosts, args[0] == "remove"); err != nil {
-			return err
-		}
-		fallthrough
-	case "list":
-		rows, err := sshlink.Inventory(a.dataDir)
-		if err != nil {
-			return err
-		}
-		if a.json {
-			return printJSON(rows)
-		}
-		for _, h := range rows {
-			fmt.Println(h)
-		}
-		return nil
 	case "jump", "direct":
 		clear := args[0] == "direct"
 		if clear && len(hosts) != 1 || !clear && len(hosts) != 0 && len(hosts) != 2 {

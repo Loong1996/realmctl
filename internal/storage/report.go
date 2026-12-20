@@ -161,12 +161,24 @@ func Inspect(dir string) Report {
 	r.TrafficLimit = TrafficMaxBytes
 	r.TrafficOversize = base > TrafficSnapshotBytes || delta > TrafficDeltaBytes
 	r.StateBytes = size("state.json") + size("integrations.json") + size("alerts.json") + size("ssh-upgrade.json") + size("ssh_jumps.json") + size("ssh_jump_v1.conf") + size("ssh_hosts")
+	r.StateBytes += size("api-listener.json") + size("api-listener.disabled.json") + size("panel-https.pem")
+	for folder, files := range map[string][]string{
+		"ssh-profiles":  {"profiles.json", "master.key"},
+		"panel-account": {"owner.json"},
+		"panel-mfa":     {"factors.json"},
+	} {
+		if isDir(folder) {
+			for _, file := range files {
+				r.StateBytes += size(filepath.Join(folder, file))
+			}
+		}
+	}
 	return r
 }
 
 // Match only CreateTemp patterns used by this service. User exports,
 // upgrades, arbitrary dotfiles and the authoritative data files never match.
-var staleData = regexp.MustCompile(`^\.(state\.json|traffic\.json|traffic\.recent\.json|integrations\.json|ssh-upgrade\.json|alerts\.json|ssh_jumps\.json|ssh_jump_v1\.conf|ssh-hosts)-[0-9]{1,10}$`)
+var staleData = regexp.MustCompile(`^\.(state\.json|traffic\.json|traffic\.recent\.json|integrations\.json|ssh-upgrade\.json|alerts\.json|ssh_jumps\.json|api-listener(\.disabled)?\.json|panel-https\.pem|ssh_jump_v1\.conf|ssh-hosts)-[0-9]{1,10}$`)
 var staleFlow = regexp.MustCompile(`^\.(catalog|health|limits|[a-f0-9]{32})\.json-[0-9]{1,10}$`)
 
 func StagingFile(folder, name string) bool {

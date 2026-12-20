@@ -223,7 +223,7 @@ func (s *Server) manageApps(w http.ResponseWriter, r *http.Request) {
 			items = append(items, view)
 		}
 		sort.Slice(items, func(i, j int) bool { return items[i].Created.After(items[j].Created) })
-		writeJSON(w, 200, map[string]any{"items": items, "origin": s.portal.origin, "scopes": integration.AllScopes, "webhook_events": hookTypes})
+		writeJSON(w, 200, map[string]any{"items": items, "origin": s.apiOrigin(), "scopes": integration.AllScopes, "webhook_events": hookTypes})
 		return
 	}
 	id := r.PathValue("id")

@@ -26,6 +26,16 @@ PermitTTY no
 MaxSessions 0
 UseDNS no
 CFG
+# Optional isolated test only. Each VM starts with independent random
+# credentials. No password is passed on a command line or written to a log.
+if test "${REALMCTL_LAB_PASSWORD:-0}" = 1; then
+    node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))' > /tmp/front-login
+    node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))' > /tmp/ix-login
+    { printf 'node:'; cat /tmp/front-login; printf '\n'; } | chpasswd
+    { printf 'root:'; cat /tmp/ix-login; printf '\n'; } | chroot /guest /usr/sbin/chpasswd
+    sed -i 's/^PasswordAuthentication no/PasswordAuthentication yes/' /tmp/sshd-front.conf
+    printf 'PasswordAuthentication yes\nPermitRootLogin yes\n' >/guest/etc/ssh/sshd_config.d/00-test.conf
+fi
 /usr/sbin/sshd -f /tmp/sshd-front.conf
 truncate -s 2400M /tmp/disk.ext4
 mkfs.ext4 -Fq -L LAB -d /guest /tmp/disk.ext4

@@ -134,6 +134,17 @@ node sdk/typescript/example.ts ./dashboard.key
 
 ### 独立 HTTPS 入口
 
+v0.5.0 起，本机所有者在「服务与登录 → 第三方 API」填写监听 IP、端口、对外 HTTPS 地址和服务器端证书路径。可以直接切换或暂停监听，不必重启转发服务。也可在管理机执行下面的命令。
+
+```sh
+sudo ./realmctl api enable --listen 10.0.0.5:9443 --origin https://api.example.org:9443   --cert /etc/realmctl/fullchain.pem --key /etc/realmctl/privkey.pem
+sudo ./realmctl api status
+```
+
+使用 `sudo ./realmctl api disable` 关闭独立入口，`sudo ./realmctl api enable` 沿用上次配置。配置变更会中断独立 API 连接。客户端应重新连接，并在对外源改变后核对 OAuth 授权。详见[管理面板说明](console.md#第三方-api)。
+
+![第三方接口设置，隔离环境](images/console-api.webp)
+
 以下例子适用于前台启动。对外地址必须使用 HTTPS，使用客户端信任的证书。绑定地址和防火墙规则由运维人员自行选择。请只允许确有需要的来源访问。
 
 ```sh
@@ -143,7 +154,7 @@ node sdk/typescript/example.ts ./dashboard.key
   --api-key /etc/realmctl/privkey.pem
 ```
 
-systemd 服务可在数据目录新建 `api-listener.json`，由服务用户所有并限制写权限。重启 `realmctl.service` 后生效。已指定任意接口启动参数时，使用命令行中完整的一组配置。证书更新后需重启服务加载新文件。
+systemd 服务可在数据目录新建 `api-listener.json`，由服务用户所有并限制写权限。手动编辑文件后请在维护窗口重启 `realmctl.service`。面板或 CLI 停用接口后，文件转存至 `api-listener.disabled.json`。已指定接口启动参数时，使用命令行中完整的一组配置，此时禁止在线改写。更新证书后，使用持久化配置的实例可在面板重新应用，也可执行 `api enable` 重新加载。
 
 ```json
 {
@@ -154,9 +165,9 @@ systemd 服务可在数据目录新建 `api-listener.json`，由服务用户所�
 }
 ```
 
-独立入口只提供 `/api/v1/`、`/oauth/` 和 `/.well-known/oauth-authorization-server`。它和临时 Web 面板、服务器间的 mTLS 分开运行。若已有 HTTPS 反向代理，可将独立入口监听于 `127.0.0.1:9443`，省略证书和私钥，在代理处终止 TLS，`origin` 填外部 HTTPS 源。代理应关闭 SSE 缓冲，避免记录查询中的授权信息，并保留条件头和身份头。
+独立入口只提供 `/api/v1/`、`/oauth/` 和 `/.well-known/oauth-authorization-server`。它和 Web 面板、服务器间的 mTLS 分开运行。若已有 HTTPS 反向代理，可将独立入口监听于 `127.0.0.1:9443`，省略证书和私钥，在代理处终止 TLS，`origin` 填外部 HTTPS 源。代理应关闭 SSE 缓冲，避免记录查询中的授权信息，并保留条件头和身份头。
 
-非回环监听缺少证书、端口冲突或文件无效时，本次启动会报错。先验证配置再重启生产服务。取消命令行参数和配置文件后重启即可恢复默认模式。管理端也不能被主动访问时，可用[出站连接器](integration-protocol.md#出站连接器)。
+非回环监听缺少证书、端口冲突或文件无效时，面板会拒绝新配置。启动时若持久化配置无效，核心服务会暂停该独立入口并报告异常。显式传入无效的 `serve --api-*` 参数时启动失败。取消命令行参数和配置文件后重启即可恢复默认模式。管理端也不能被主动访问时，可用[出站连接器](integration-protocol.md#出站连接器)。
 
 ## 安全与运行
 

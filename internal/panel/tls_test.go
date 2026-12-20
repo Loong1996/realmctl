@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -34,16 +33,14 @@ func TestPanelTLSAndOperatorForwarding(t *testing.T) {
 	}
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer rctl_personal" || r.Header.Get("X-Realmctl-Operator") != "" {
-			http.Error(w, "not a user", 403)
+			http.Error(w, "not a user", http.StatusForbidden)
 			return
 		}
 		w.WriteHeader(200)
 	}))
 	defer origin.Close()
 	addr, _ := url.Parse(origin.URL)
-	proxy := httputil.NewSingleHostReverseProxy(addr)
-	direct := proxy.Director
-	proxy.Director = func(r *http.Request) { direct(r); authorizeUpstream(r, "owner-secret") }
+	proxy := controlProxy(addr, "owner-secret")
 	ts := httptest.NewUnstartedServer(handler("one-time", proxy))
 	ts.TLS = config
 	ts.StartTLS()
@@ -70,5 +67,27 @@ func TestPanelTLSAndOperatorForwarding(t *testing.T) {
 		if res.TLS == nil || res.TLS.Version != tls.VersionTLS13 || res.StatusCode != 200 {
 			t.Fatal(p, res.Status)
 		}
+	}
+}
+
+func TestSelfSignedRenewalOnlyForManagedPanel(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{HTTPS: true, Name: "old.example.org"}
+	a, err := opts.certificate(dir, "127.0.0.1:8686")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Name = "new.example.org"
+	if _, err := opts.certificate(dir, "127.0.0.1:8686"); err == nil {
+		t.Fatal("manual renewal should be explicit")
+	}
+	opts.renewManaged = true
+	b, err := opts.certificate(dir, "127.0.0.1:8686")
+	if err != nil || bytes.Equal(a.Certificate[0], b.Certificate[0]) {
+		t.Fatal("managed certificate not renewed", err)
+	}
+	c, err := opts.certificate(dir, "127.0.0.1:8686")
+	if err != nil || !bytes.Equal(b.Certificate[0], c.Certificate[0]) {
+		t.Fatal("new certificate not persisted", err)
 	}
 }

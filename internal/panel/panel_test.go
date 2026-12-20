@@ -102,3 +102,7 @@ func TestPanelHTMLOnlyRunsItsOwnScripts(t *testing.T) {
 		prev = token
 	}
 }
+
+func handlerWithFactors(password string, proxy *httputil.ReverseProxy, f *factors) http.Handler {
+	return panelHandler(newPanelAuth(password, f, false), proxy)
+}

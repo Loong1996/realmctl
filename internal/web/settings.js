@@ -1,3 +1,4 @@
+import { openServices } from "./services.js";
 import { openUpdates } from "./updates.js";
 import { openDoctor } from "./doctor.js";
 import { showApps } from "./integrations.js";
@@ -95,6 +96,7 @@ export function settingsView(ctx) {
       row("后台离线监测", toggle("monitor"), "面板关闭后，每 30 秒检查一次已连接的服务器。"),
       h("div", { class: "setting" }, "统计与限制", button("网卡与流量配额", "traffic", () => ctx.go("/traffic"), "link"))),
     section("monitor", "面板",
+      !ctx.user.legacy && !ctx.server && h("div",{class:"setting"},h("span",{},ctx.owner?"服务与登录":"登录安全",h("span",{class:"hint"},ctx.owner?"常驻面板、第三方 API、账号和验证器":"管理自己的动态验证码")),button("打开","settings",()=>openServices(ctx),"secondary")),
       cfg.panel_https !== undefined && row("HTTPS", toggle("panel_https"), "下次启动面板时生效。默认使用独立自签名证书，也可用 --cert 和 --key 指定证书。"),
       row("监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。只允许本机访问可填 127.0.0.1:8686。")),
     h("div", { class: "settings-actions" }, revert));
@@ -175,5 +177,5 @@ export function settingsView(ctx) {
       h("strong", {}, ov.hostname || "本机"), h("p", { class: "hint" },
         "面板 " + buildVersion + "　服务 " + (ov.version || "未知"),
         ov.realm_pid > 0 && "　PID " + ov.realm_pid)), exit),
-    h("p", { class: "footnote" }, "退出只会清除此标签页的登录信息。要关闭面板，请在启动它的终端按 Ctrl+C。"));
+    h("p", { class: "footnote" }, "退出不会停止转发。临时面板可在终端按 Ctrl+C 关闭，常驻面板可通过服务设置管理。"));
 }

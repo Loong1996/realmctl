@@ -33,7 +33,7 @@ export function openUpdates(ctx) {
   body.tabIndex = 0;
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", "SSH 更新任务");
-  let hosts = [], selected = [], action = "upgrade", version = "current", tag = "", parallel = "1", pilot = "";
+  let revision, hosts = [], selected = [], action = "upgrade", version = "current", tag = "", parallel = "1", pilot = "";
   let timer, expires, latest, lastCheck;
   const stop = () => { clearTimeout(timer); clearTimeout(expires); };
   dlg.addEventListener("close", stop, { once: true });
@@ -66,7 +66,7 @@ export function openUpdates(ctx) {
       }
       const ordered = [pilot, ...selected.filter(host => host !== pilot)];
       const v = action === "rollback" ? "current" : version === "custom" ? tag : version;
-      const job = await request(url, "POST", { action, version: v, parallel: Number(parallel), hosts: ordered }, signal);
+      const job = await request(url, "POST", { action, version: v, parallel: Number(parallel), hosts: ordered, revision }, signal);
       show(job);
     }, null, true), "primary");
     function adjust() {
@@ -165,6 +165,7 @@ export function openUpdates(ctx) {
         return;
       }
       hosts = data.hosts || [];
+      revision = data.revision;
       const job = data.job;
       if (job && !job.done && !job.action) {
         body.replaceChildren(hint("已有 SSH 安装或检查任务在运行，请稍后重试。"));
