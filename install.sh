@@ -1,6 +1,6 @@
 #!/bin/sh
 # Linux installer for Loong1996/realmctl. It never starts or restarts a service.
-# Optional REALMCTL_VERSION=vX.Y.Z, REALMCTL_HOME, REALMCTL_MIRROR,
+# Optional REALMCTL_CHECK_ONLY=1, REALMCTL_VERSION=vX.Y.Z, REALMCTL_HOME, REALMCTL_MIRROR,
 # REALMCTL_SHA256 (with a pinned version), REALMCTL_INSTALL_DEPS=1,
 # REALMCTL_INSTALL_REALM=auto|always|never, REALMCTL_COMPLETION=0.
 set -eu
@@ -13,6 +13,7 @@ digest=${REALMCTL_SHA256:-}
 engine=${REALMCTL_INSTALL_REALM:-auto}
 deps=${REALMCTL_INSTALL_DEPS:-0}
 completion=${REALMCTL_COMPLETION:-1}
+check_only=${REALMCTL_CHECK_ONLY:-0}
 
 say() { printf '%s\n' "$*"; }
 fail() { say "$*" >&2; exit 1; }
@@ -26,6 +27,7 @@ case "$(uname -m)" in
   *) fail "未支持的 CPU 架构 $(uname -m)" ;;
 esac
 case "$engine" in auto|always|never) ;; *) fail 'REALMCTL_INSTALL_REALM 应为 auto、always 或 never。' ;; esac
+case "$check_only" in 0|1) ;; *) fail 'REALMCTL_CHECK_ONLY 应为 0 或 1。' ;; esac
 case "$deps:$completion" in 0:0|0:1|1:0|1:1) ;; *) fail '安装依赖和补全的开关应为 0 或 1。' ;; esac
 case "$mirror" in
   direct|off|github|auto) ;;
@@ -36,7 +38,7 @@ for tool in sha256sum mktemp awk grep; do
   have "$tool" || fail "缺少 $tool，请先安装系统基础工具。"
 done
 have curl || have wget || fail '请先安装 curl 或 wget。'
-if [ "$deps" = 1 ] && [ "$(id -u)" != 0 ]; then
+if [ "$check_only" = 0 ] && [ "$deps" = 1 ] && [ "$(id -u)" != 0 ]; then
   fail '安装系统依赖需要 root。也可先完成安装，再执行 sudo ./realmctl doctor --install。'
 fi
 valid_version() {
@@ -59,21 +61,42 @@ else
 fi
 if [ -n "$digest" ]; then valid_digest "$digest" || fail '指定的 SHA-256 无效。'; fi
 case "$dest" in /*) ;; *) dest="$PWD/$dest" ;; esac
+while [ "$dest" != / ] && [ "${dest%/}" != "$dest" ]; do dest=${dest%/}; done
 [ ! -L "$dest" ] || fail '安装目录不能是符号链接，请直接指定真实路径。'
-mkdir -p "$dest"
-dest=$(CDPATH='' cd "$dest" && pwd -P)
+if [ "$check_only" = 0 ]; then mkdir -p "$dest"; fi
+if [ -e "$dest" ]; then
+  [ -d "$dest" ] || fail '安装路径不是目录。'
+  dest=$(CDPATH='' cd "$dest" && pwd -P)
+fi
 [ "$dest" != / ] || fail '请指定独立安装目录。'
 for file in realmctl realm; do
   if [ -L "$dest/$file" ] || { [ -e "$dest/$file" ] && [ ! -f "$dest/$file" ]; }; then
     fail "发现非普通文件 $dest/$file，未覆盖。"
   fi
 done
-# Stage on the destination filesystem. Never truncate a running executable.
-if have flock; then
-  exec 9<"$dest"
-  flock -n 9 || fail '另一个安装进程正在使用此目录，或文件系统不支持锁。'
+if [ "$check_only" = 1 ]; then
+  # Preview can fetch a manifest, but must not create or lock the install directory.
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/realmctl-check.XXXXXXXX")
+else
+  # Stage on the destination filesystem. Never truncate a running executable.
+  if have flock; then
+    exec 9<"$dest"
+    flock -n 9 || fail '另一个安装进程正在使用此目录，或文件系统不支持锁。'
+  fi
+  if [ -f "$dest/.ssh-managed" ]; then
+    # Coordinate with the independent SSH activation and rollback worker.
+    have flock || fail 'SSH 托管目录需要 flock 才能与批量升级互斥。'
+    updates="$dest/.upgrades"
+    if [ -L "$updates" ] || [ -L "$updates/.lock" ]; then
+      fail '升级目录或锁文件不能是符号链接。'
+    fi
+    mkdir -p "$updates"
+    [ ! -e "$updates/.lock" ] || [ -f "$updates/.lock" ] || fail '升级锁文件异常。'
+    exec 8>>"$updates/.lock"
+    flock -n 8 || fail '目标机正在进行 SSH 升级或回滚，请等任务结束后再试。'
+  fi
+  stage=$(mktemp -d "$dest/.realmctl-install.XXXXXXXX")
 fi
-stage=$(mktemp -d "$dest/.realmctl-install.XXXXXXXX")
 replacing=0
 cleanup() {
   result=$?
@@ -119,7 +142,9 @@ if [ -z "$digest" ]; then
   valid_digest "$digest" || fail '官方校验文件格式错误。'
   # Pin the download to the release whose checksum was retrieved, even if a
   # new latest release appears between requests. Also accept older manifests.
-  tagged=$(awk 'NR==1 && $1=="#" && $2=="realmctl" {print $3}' "$stage/SHA256SUMS")
+  tagged=$(awk 'NR==1 && $1=="#" && $2=="realmctl" {
+    if(NF!=3) exit 1; print $3
+  }' "$stage/SHA256SUMS") || fail '校验文件中的版本声明无效。'
   if [ -n "$tagged" ]; then
     valid_version "$tagged" || fail '校验文件中的版本号无效。'
     [ "$version" = latest ] || [ "$tagged" = "$version" ] || fail '发行版与指定版本不一致。'
@@ -148,20 +173,64 @@ download() {
   esac
   fetch_binary "$base/$asset" 'GitHub'
 }
-download || fail '下载未完成，原程序与数据已保留。'
-chmod 0755 "$stage/realmctl"
+same=0
+if [ -x "$dest/realmctl" ] && printf '%s  realmctl\n' "$digest" |
+   (cd "$dest" && sha256sum -c - >/dev/null 2>&1); then
+  same=1
+fi
+need_realm=0
+if [ "$engine" = always ] || { [ "$engine" = auto ] && [ ! -x "$dest/realm" ]; }; then
+  need_realm=1
+fi
+say "目标版本 $version · $asset · 目录 $dest"
+if [ "$check_only" = 1 ]; then
+  if [ "$same" = 1 ]; then
+    say 'realmctl 已匹配目标构建，无需替换。'
+  elif [ -f "$dest/realmctl" ]; then
+    say '将替换现有 realmctl，保留数据目录。'
+  else
+    say '将新安装 realmctl。'
+  fi
+  if [ "$need_realm" = 1 ]; then
+    say '将安装配套 Realm。'
+  elif [ -x "$dest/realm" ]; then
+    say '将保留现有 Realm。'
+  else
+    say '已选择跳过 Realm 安装。'
+  fi
+  if [ "$deps" = 1 ]; then say '将检查并按需安装系统依赖，需要 root。'; fi
+  if [ "$completion" = 1 ]; then say '将安装或更新 Bash 补全。'; fi
+  say '仅检查，未安装或重启服务。'
+  exit 0
+fi
+
+program="$stage/realmctl"
+if [ "$same" = 1 ]; then
+  # Replacing an identical binary would make a healthy systemd service
+  # appear to be running a different build during SSH upgrade checks.
+  if [ "$need_realm" = 1 ]; then
+    # realm install writes next to its executable. Keep that action staged.
+    cp "$dest/realmctl" "$program"
+    chmod 0755 "$program"
+  else
+    program="$dest/realmctl"
+  fi
+else
+  download || fail '下载未完成，原程序与数据已保留。'
+  chmod 0755 "$program"
+fi
 case "$version" in
   v0.1.[0-4]) installed=$version ;; # These releases predate the version command.
-  *) installed=$("$stage/realmctl" version) || fail '无法运行下载的程序，请检查架构和目录执行权限。' ;;
+  *) installed=$("$program" version) || fail '无法运行校验过的程序，请检查架构和目录执行权限。' ;;
 esac
 if [ "$version" != latest ] && [ "$installed" != "$version" ]; then
   fail "程序版本 $installed 与指定版本 $version 不一致。"
 fi
 
 if [ "$deps" = 1 ]; then
-  "$stage/realmctl" --data "${REALMCTL_DATA:-$dest/data}" doctor --install
+  "$program" --data "${REALMCTL_DATA:-$dest/data}" doctor --install </dev/null
 fi
-if [ "$engine" = always ] || { [ "$engine" = auto ] && [ ! -x "$dest/realm" ]; }; then
+if [ "$need_realm" = 1 ]; then
   say '正在准备校验过的配套 Realm…'
   "$stage/realmctl" realm install || fail 'Realm 下载失败，原程序未替换。'
   [ -x "$stage/realm" ] || fail '未找到配套 Realm。'
@@ -173,12 +242,22 @@ if [ -f "$stage/realm" ]; then
   replacing=1
   mv -f "$stage/realm" "$dest/realm"
 fi
-mv -f "$stage/realmctl" "$dest/realmctl" || fail '无法替换 realmctl，原控制程序已保留。'
+if [ "$same" = 0 ]; then
+  mv -f "$stage/realmctl" "$dest/realmctl" || fail '无法替换 realmctl，原控制程序已保留。'
+fi
 replacing=0
-say "已安装 realmctl $installed 到 $dest"
+if [ "$same" = 1 ]; then
+  say "realmctl $installed 已匹配目标构建，未替换程序。"
+else
+  say "已安装 realmctl $installed 到 $dest"
+fi
 if [ "$completion" = 1 ] && ! "$dest/realmctl" completion install; then
   say '命令补全可稍后使用 ./realmctl completion install 安装。' >&2
 fi
 say '首次使用可在安装目录执行 sudo ./realmctl doctor，然后运行 sudo ./realmctl serve。'
 say '开机自启可使用 sudo ./realmctl service install。已有服务请在合适时间重启以加载新版。'
+if [ "$installed" = v0.3.0 ]; then
+  say '新版服务启动后，使用 sudo ./realmctl reload 查看更新方式，使用 sudo ./realmctl storage 查看存储占用。'
+  say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。'
+fi
 say '本机面板使用 sudo ./realmctl panel --listen 127.0.0.1:8686，远程访问建议通过 SSH 隧道。'

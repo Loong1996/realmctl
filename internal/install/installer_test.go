@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"realmctl/internal/paths"
 )
 
 // No network or service actions. The release is an isolated executable
@@ -41,8 +43,9 @@ case "$1" in -s) echo Linux;; -m) echo arm64;; *) exit 1;; esac
 `)
 	const fixture = `#!/bin/sh
 set -eu
+echo "$1" >>"$HOME/executions"
 case "$1" in
- version) echo v0.2.0;;
+ version) echo v0.3.0;;
  realm)
     if [ "$FAIL_REALM" = yes ]; then exit 5; fi
     printf engine > "$(dirname "$0")/realm"
@@ -53,7 +56,7 @@ esac
 `
 	write("verified", fixture)
 	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(fixture)))
-	manifest := "# realmctl v0.2.0\n" + sum + "  realmctl-linux-arm64\n"
+	manifest := "# realmctl v0.3.0\n" + sum + "  realmctl-linux-arm64\n"
 	write("sums", manifest)
 	write("curl", `#!/bin/sh
 set -eu
@@ -66,7 +69,7 @@ case "$url" in
    if [ "$NO_SUMS" = yes ];then exit 1;fi
    cp "$HOME/sums" "$out";;
  https://mirror.example/*) printf bad >"$out";;
- https://github.com/Loong1996/realmctl/releases/download/v0.2.0/realmctl-linux-arm64)
+ https://github.com/Loong1996/realmctl/releases/download/v0.3.0/realmctl-linux-arm64)
    if [ "$BAD" = yes ];then printf bad >"$out";else cp "$HOME/verified" "$out";fi;;
  *) exit 2;;
 esac
@@ -87,26 +90,68 @@ case "$2" in
 esac
 exec /bin/mv "$@"
 `)
-	run := func(ok bool, args ...string) {
+	run := func(ok bool, args ...string) string {
 		t.Helper()
 		cmd := exec.Command("sh", script)
 		cmd.Dir = tmp
-		cmd.Env = append([]string{"PATH=" + tmp + ":" + os.Getenv("PATH"), "HOME=" + tmp, "REALMCTL_HOME=" + dest, "REALMCTL_COMPLETION=0", "FAIL_REALM=no", "NO_SUMS=no", "BAD=no", "SWITCH=normal"}, args...)
+		cmd.Env = append([]string{"PATH=" + tmp + ":" + os.Getenv("PATH"), "TMPDIR=" + tmp, "HOME=" + tmp, "REALMCTL_HOME=" + dest, "REALMCTL_COMPLETION=0", "FAIL_REALM=no", "NO_SUMS=no", "BAD=no", "SWITCH=normal"}, args...)
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != ok {
 			t.Fatalf("%v: %v %s", args, err, out)
 		}
 		leftovers, _ := filepath.Glob(filepath.Join(dest, ".realmctl-install.*"))
-		if len(leftovers) > 0 {
+		previews, _ := filepath.Glob(filepath.Join(tmp, "realmctl-check.*"))
+		if len(leftovers)+len(previews) > 0 {
 			t.Fatal("incomplete cleanup")
 		}
+		return string(out)
 	}
+	preview := run(true, "REALMCTL_CHECK_ONLY=1", "REALMCTL_INSTALL_DEPS=1", "REALMCTL_COMPLETION=1")
+	if !strings.Contains(preview, "v0.3.0") || !strings.Contains(preview, "将新安装") || !strings.Contains(preview, "仅检查") {
+		t.Fatal(preview)
+	}
+	if _, err = os.Lstat(dest); !os.IsNotExist(err) {
+		t.Fatal("preview created the destination")
+	}
+	if _, err = os.Lstat(filepath.Join(tmp, "executions")); !os.IsNotExist(err) {
+		t.Fatal("preview ran an executable")
+	}
+	if got := read("urls"); got != "https://github.com/Loong1996/realmctl/releases/latest/download/SHA256SUMS\n" {
+		t.Fatal(got)
+	}
+	run(false, "REALMCTL_CHECK_ONLY=2")
+	write("urls", "")
 	run(true)
-	if got := read("urls"); !strings.Contains(got, "releases/latest/download/SHA256SUMS") || !strings.Contains(got, "download/v0.2.0/realmctl-linux-arm64") {
+	if got := read("urls"); !strings.Contains(got, "releases/latest/download/SHA256SUMS") || !strings.Contains(got, "download/v0.3.0/realmctl-linux-arm64") {
 		t.Fatal(got)
 	}
 	if read("test install/realmctl") != fixture || read("test install/realm") != "engine" {
 		t.Fatal("fresh install failed")
+	}
+	// A repeat installation must not replace the inode used by systemd.
+	current := filepath.Join(dest, "realmctl")
+	before, err := os.Stat(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("executions", "")
+	write("urls", "")
+	if got := run(true, "REALMCTL_CHECK_ONLY=1"); !strings.Contains(got, "无需替换") || read("executions") != "" {
+		t.Fatal(got)
+	}
+	run(true, "BAD=yes")
+	write("test install/realm", "custom")
+	run(false, "REALMCTL_INSTALL_REALM=always", "FAIL_REALM=yes")
+	if read("test install/realm") != "custom" {
+		t.Fatal("failed Realm refresh overwrote the prior engine")
+	}
+	run(true, "REALMCTL_INSTALL_REALM=always", "BAD=yes")
+	if read("test install/realm") != "engine" {
+		t.Fatal("explicit Realm refresh was skipped")
+	}
+	after, err := os.Stat(current)
+	if err != nil || !os.SameFile(before, after) || strings.Contains(read("urls"), "realmctl-linux-") {
+		t.Fatal("identical binary downloaded or replaced")
 	}
 	if err := os.Mkdir(filepath.Join(dest, "data"), 0700); err != nil {
 		t.Fatal(err)
@@ -120,6 +165,16 @@ exec /bin/mv "$@"
 			t.Fatal("failed rollback", mode)
 		}
 	}
+	write("executions", "")
+	if out := run(true, "REALMCTL_CHECK_ONLY=1"); !strings.Contains(out, "将替换") || !strings.Contains(out, "保留现有 Realm") || read("executions") != "" {
+		t.Fatal(out)
+	}
+	run(false, "REALMCTL_VERSION=v0.2.0")
+	for _, hdr := range []string{"# realmctl", "# realmctl v0.3.0 extra", "# realmctl not-a-version"} {
+		write("sums", strings.Replace(manifest, "# realmctl v0.3.0", hdr, 1))
+		run(false)
+	}
+	write("sums", manifest)
 	run(false, "BAD=yes")
 	run(false, "FAIL_REALM=yes", "REALMCTL_INSTALL_REALM=always")
 	run(false, "REALMCTL_MIRROR=https://mirror.example", "NO_SUMS=yes")
@@ -133,12 +188,12 @@ exec /bin/mv "$@"
 		t.Fatal("failed download modified existing installation")
 	}
 	write("urls", "")
-	run(true, "REALMCTL_MIRROR=https://mirror.example", "REALMCTL_VERSION=0.2.0")
+	run(true, "REALMCTL_MIRROR=https://mirror.example", "REALMCTL_VERSION=0.3.0")
 	urls := strings.Split(strings.TrimSpace(read("urls")), "\n")
-	if len(urls) != 3 || !strings.HasSuffix(urls[0], "v0.2.0/SHA256SUMS") || !strings.HasPrefix(urls[1], "https://mirror.example/") || !strings.HasPrefix(urls[2], "https://github.com/") {
+	if len(urls) != 3 || !strings.HasSuffix(urls[0], "v0.3.0/SHA256SUMS") || !strings.HasPrefix(urls[1], "https://mirror.example/") || !strings.HasPrefix(urls[2], "https://github.com/") {
 		t.Fatal(urls)
 	}
-	run(true, "REALMCTL_SHA256="+sum, "REALMCTL_VERSION=v0.2.0", "NO_SUMS=yes")
+	run(true, "REALMCTL_SHA256="+sum, "REALMCTL_VERSION=v0.3.0", "NO_SUMS=yes")
 	if read("test install/realmctl") != fixture || read("test install/realm") != "custom" || read("test install/data/state.json") != "keep" {
 		t.Fatal("upgrade changed data or custom engine")
 	}
@@ -146,4 +201,34 @@ exec /bin/mv "$@"
 		t.Fatal(err)
 	}
 	run(false, "REALMCTL_HOME="+filepath.Join(tmp, "link"))
+	run(false, "REALMCTL_HOME="+filepath.Join(tmp, "link")+"/")
+	write("test install/.ssh-managed", "")
+	if _, err := exec.LookPath("flock"); err == nil {
+		// Take the exact lock held by the SSH activation worker. Preview
+		// remains available, but the installer may not change any files.
+		lockDir := filepath.Join(dest, ".upgrades")
+		lock, err := paths.Lock(lockDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			defer lock.Close()
+			write("urls", "")
+			if got := run(false); !strings.Contains(got, "正在进行 SSH 升级") || read("urls") != "" {
+				t.Fatal(got)
+			}
+			run(true, "REALMCTL_CHECK_ONLY=1")
+		}()
+		run(true)
+		if err := os.Rename(lockDir, lockDir+".saved"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(tmp, filepath.Join(dest, ".upgrades")); err != nil {
+		t.Fatal(err)
+	}
+	run(false)
+	if _, err := os.Stat(filepath.Join(tmp, ".lock")); !os.IsNotExist(err) {
+		t.Fatal("followed an unsafe lock path")
+	}
 }

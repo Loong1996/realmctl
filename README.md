@@ -8,7 +8,7 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.2.0 升级说明](docs/releases/v0.2.0.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.3.0 升级说明](docs/releases/v0.3.0.md)
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript SDK](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
@@ -51,7 +51,7 @@ sudo ./realmctl ssh install --manage --group 内网 edge-b ops@edge-c.example.or
 
 如果需要在被控端开启端口计量，可在 `ssh install` 后加 `--meter`。再加 `--deps` 可从目标机的软件源安装缺少的系统工具。已备齐依赖的离线部署可省略 `--deps`。
 
-使用本仓库新版管理端时，在「全局总览 → 批量升级」预览版本和顺序。也可在 A 执行 `sudo ./realmctl ssh upgrade --dry-run edge-b ops@edge-c.example.org:2222`，确认后去掉 `--dry-run`。首台通过自检后才继续。仅更新 SSH 托管的 realmctl 程序，失败时尝试恢复该机原版本。[适用条件、手动回滚和中断恢复](docs/fleet.md#批量升级与回滚)。
+从 v0.3.0 起，在「全局总览 → 批量升级」预览版本和顺序。也可在 A 执行 `sudo ./realmctl ssh upgrade --dry-run edge-b ops@edge-c.example.org:2222`，确认后去掉 `--dry-run`。首台通过自检后才继续。仅更新 SSH 托管的 realmctl 程序，失败时尝试恢复该机原版本。[适用条件、手动回滚和中断恢复](docs/fleet.md#批量升级与回滚)。
 
 ## 流量与配额
 
@@ -81,7 +81,7 @@ sudo ./realmctl traffic quota list
 - 匹配的来源集合为空时，该端口拒绝外部新连接
 - SSH（22）、面板端口、本机控制端口 8687、已配置的服务器管理端口和运行中的独立应用接口端口不能用于转发
 
-下一跳可以是 IP 或域名。域名交给 realm 自己解析。来源域名的变化只改防火墙，不重启 realm。转发配置改变时会重写 `realm.toml`。本仓库新版在 Linux 上默认按端口更新，改动下一跳会重启对应端口，其他端口保持运行。自动模式超过 64 条启用规则时会切换至单进程。请用 `./realmctl reload` 查看实际模式，参阅[更新方式和断流范围](docs/operations.md#规则热更新)。
+下一跳可以是 IP 或域名。域名交给 realm 自己解析。来源域名的变化只改防火墙，不重启 realm。转发配置改变时会重写 `realm.toml`。从 v0.3.0 起，Linux 默认按端口更新，改动下一跳会重启对应端口，其他端口保持运行。自动模式超过 64 条启用规则时会切换至单进程。请用 `./realmctl reload` 查看实际模式，参阅[更新方式和断流范围](docs/operations.md#规则热更新)。
 
 ## 一键安装
 
@@ -93,16 +93,23 @@ cd ~/realmctl
 sudo ./realmctl doctor
 ```
 
-如需先审阅脚本或固定版本，使用以下命令。检查后再执行最后一行。升级时 `REALMCTL_HOME` 应指向现有程序目录。
+**升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.3.0。把 `install_dir` 改为实际安装目录，检查结果后再执行最后一行。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.2.0/install.sh -o install.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.3.0/install.sh -o install.sh
 less install.sh
-REALMCTL_VERSION=v0.2.0 REALMCTL_HOME="$HOME/realmctl" sh install.sh
+install_dir="$HOME/realmctl"
+REALMCTL_HOME="$install_dir" REALMCTL_VERSION=v0.3.0 REALMCTL_CHECK_ONLY=1 sh install.sh
+REALMCTL_HOME="$install_dir" REALMCTL_VERSION=v0.3.0 sh install.sh
 ```
+
+脚本核对本机程序的 SHA-256。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
 
 | 选项 | 含义 |
 |---|---|
+| `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
+| `REALMCTL_VERSION=v0.3.0` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
 | `REALMCTL_INSTALL_DEPS=1` | 使用本机软件源补齐缺失的系统工具，需 root。默认关闭，也可在安装后执行 `sudo ./realmctl doctor --install` |
 | `REALMCTL_COMPLETION=0` | 跳过 Bash 补全安装 |
