@@ -1,26 +1,47 @@
-import { pasteEndpoint } from "./endpoints.js";
+import { accessMode, accessDefaults, publicAddress, accessEndpoints, isLoopback, splitListen } from "./api-access.js";
+import { address } from "./ports.js";
+import { pasteEndpoint, usable } from "./endpoints.js";
 import { request, logout } from "./api.js";
 import { icon } from "./icons.js";
 import { h, button, segment, confirmAction, toast, copyText } from "./ui.js";
-import { badge, field, hint, line, pick, check, validateInputs, workSheet } from "./shared.js";
+import { badge, field, hint, line, pick, validateInputs, workSheet } from "./shared.js";
 import { input, grid, numeric, secondary } from "./work-parts.js";
 
-const address = (title, current) => {
-  const pos = current.lastIndexOf(":");
-  const host = input(title + "监听 IP", current.slice(0, pos).replace(/^\[|\]$/g, ""), "127.0.0.1", {
-    required: true,
-    autocapitalize: "none",
-  });
-  const port = numeric(title + "端口", +current.slice(pos + 1), 1);
-  pasteEndpoint(host,port);
+function revealInvalid(form) {
+  form.addEventListener(
+    "invalid",
+    (event) => {
+      const closed = event.target.closest("details");
+      if (closed) closed.open = true;
+    },
+    true,
+  );
+}
+
+function advanced(title, ...children) {
+  return h(
+    "details",
+    { class: "service-more" },
+    h("summary", {}, icon("next", 16), title, h("small")),
+    h("div", { class: "work-form" }, children),
+  );
+}
+
+function addressRow() {
+  const label = h("span", { class: "hint" });
+  const value = h("bdi", { dir: "ltr" });
+  const copy = button("复制", "copy", () => copyText(value.textContent, copy), "link");
   return {
-    el: h("div", { class: "host-and-port" }, field("监听 IP", host), field("端口", port)),
-    value() {
-      const addr = host.value.trim().replace(/^\[|\]$/g, "");
-      return (addr.includes(":") ? "[" + addr + "]" : addr) + ":" + port.value;
+    el: h("div", { class: "service-address" }, label, copy, value),
+    show(title, url, placeholder = "输入域名或 IP 后自动生成") {
+      label.textContent = title;
+      value.textContent = url || placeholder;
+      copy.hidden = !url;
+      copy.setAttribute("aria-label", "复制" + title);
     },
   };
-};
+}
+
 const text = (name, value, placeholder) =>
   input(name, value || "", placeholder, { autocapitalize: "none", maxlength: 4096 });
 const group = (...children) => h("section", { class: "group service-block" }, children);
@@ -53,8 +74,13 @@ function certificateFields(config) {
   const key = text("私钥文件", config.key, "/etc/realmctl/privkey.pem");
   return {
     el: grid(field("证书文件", cert), field("私钥文件", key)),
+    fill(source) {
+      cert.value = source.cert;
+      key.value = source.key;
+    },
     get() {
-      if (!cert.value.trim() || !key.value.trim()) throw new Error("请同时填写服务端证书和私钥的绝对路径。");
+      if (!cert.value.trim().startsWith("/") || !key.value.trim().startsWith("/"))
+        throw new Error("请填写管理机上的证书和私钥文件路径，均以 / 开头。");
       return { cert: cert.value.trim(), key: key.value.trim() };
     },
   };
@@ -130,7 +156,7 @@ export function openServices(ctx, initial = "status") {
         entry(
           "code",
           "第三方 API",
-          api.config.listen || "仅保留本机接口",
+          api.active ? api.config.origin : "仅本机调用",
           api.problem ? badge("failure", "待处理") : status(api.active, "运行中", "未启用"),
           "api",
         ),
@@ -195,11 +221,15 @@ export function openServices(ctx, initial = "status") {
   }
   function webform() {
     const { web, panel, core } = view;
-    const listen = address("面板", web.listen);
+    const bind = splitListen(web.listen);
+    const ip = text("面板监听 IP", bind.ip, "127.0.0.1");
+    const port = numeric("面板端口", bind.port, 1);
+    ip.required = true;
+    pasteEndpoint(ip, port);
     const tls = pick(
       "面板连接方式",
       [
-        ["local", "HTTP · 仅本机"],
+        ["local", "仅本机 · HTTP"],
         ["self", "HTTPS · 自签名"],
         ["files", "HTTPS · 指定证书"],
       ],
@@ -207,23 +237,46 @@ export function openServices(ctx, initial = "status") {
     );
     const files = certificateFields(web);
     const name = text("证书名称", web.tls_name, "可选，访问域名或 IP");
-    const nameField = field(
-      "证书名称",
-      name,
-      "常驻面板在证书过期或名称不匹配时会在重启时重新签发，请重新核对指纹。",
+    const nameField = field("自签名证书名称", name, "更改名称后，重启常驻面板会重新签发证书，请核对指纹。");
+    const more = advanced(
+      "监听范围",
+      field("监听 IP", ip),
+      nameField,
+      hint("127.0.0.1 仅本机可访问。允许远程访问时，可选择 HTTPS 并填写指定网卡 IP 或 0.0.0.0。"),
     );
     const form = h(
       "form",
       { class: "work-form", onsubmit: (e) => e.preventDefault() },
-      listen.el,
-      field("面板连接方式", tls),
+      h("div", { class: "host-and-port" }, field("面板连接方式", tls), field("面板端口", port)),
       files.el,
-      nameField,
+      more,
     );
+    revealInvalid(form);
+    const showBind = () => {
+      const value = ip.value.trim();
+      more.querySelector("small").textContent = isLoopback(value)
+        ? "仅本机"
+        : value === "0.0.0.0" || value === "::"
+          ? "所有网卡"
+          : value;
+    };
+    let previous = tls.value;
+    let tlsIP;
+    ip.oninput = showBind;
     tls.onchange = () => {
+      if (tls.value === "local" && previous !== "local") {
+        tlsIP = ip.value;
+        if (!isLoopback(tlsIP)) ip.value = "127.0.0.1";
+      } else if (previous === "local" && tlsIP !== undefined) {
+        ip.value = tlsIP;
+        tlsIP = undefined;
+      }
+      previous = tls.value;
       files.el.hidden = tls.value !== "files";
       nameField.hidden = tls.value !== "self";
+      showBind();
     };
+    more.open = !web.https && !isLoopback(ip.value);
     tls.onchange();
     const state = panel.active
       ? badge("ready", "运行中")
@@ -251,12 +304,7 @@ export function openServices(ctx, initial = "status") {
         ),
       );
     }
-    host.append(
-      block,
-      line(h("strong", {}, "访问设置")),
-      form,
-      instructions("保存后重启面板生效。未保存的表单不会用于服务操作。核心服务不会随之重启。"),
-    );
+    host.append(block, line(h("strong", {}, "访问设置")), form, instructions("保存后重启面板生效，不影响现有转发。"));
     if (view.problem) host.append(hint(view.problem));
     const save = button(
       "保存面板设置",
@@ -265,8 +313,12 @@ export function openServices(ctx, initial = "status") {
         run(
           async () => {
             if (!validateInputs(form)) return;
+            if (tls.value === "local" && !isLoopback(ip.value)) {
+              more.open = true;
+              throw new Error("面板使用 HTTP 时请监听 127.0.0.1 或 ::1。要直接远程访问，请选择 HTTPS。");
+            }
             const config = {
-              listen: listen.value(),
+              listen: address(ip.value.trim(), port.value),
               https: tls.value !== "local",
               ...(tls.value === "files" ? files.get() : tls.value === "self" ? { tls_name: name.value.trim() } : {}),
             };
@@ -297,59 +349,196 @@ export function openServices(ctx, initial = "status") {
   }
   function apiform() {
     const { config, active, problem, from_flags } = view.api;
-    const enabled = check("启用独立的第三方 API", "enable", active || (!config.disabled && !!config.listen));
-    const listen = address("API", config.listen || "127.0.0.1:9443");
-    const origin = text("对外 HTTPS 地址", config.origin, "https://api.example.org:9443");
-    const tls = pick(
-      "API 证书方式",
+    const drafts = accessDefaults(config);
+    let mode;
+    const modes = segment(
+      "API 访问方式",
       [
-        ["proxy", "回环 HTTP · 由反向代理提供 HTTPS"],
-        ["files", "HTTPS · 指定证书"],
+        ["direct", "直接对外访问"],
+        ["proxy", "反向代理"],
+        ["local", "仅本机"],
       ],
-      config.cert ? "files" : "proxy",
+      accessMode(config),
+      selectMode,
+      "access-modes",
     );
+    const actual = problem
+      ? badge("failure", "入口异常")
+      : status(active, config.cert ? "当前直接对外访问" : "当前通过反向代理", "当前仅本机");
+    const domain = text("API 域名或 IP", drafts.host, "api.example.com");
+    domain.required = true;
+    domain.inputMode = "url";
+    const port = numeric("API 对外端口", "", 1);
+    const ip = text("API 监听 IP", "", "");
+    ip.required = true;
+    const bindPort = numeric("API 监听端口", "", 1);
+    pasteEndpoint(ip, bindPort);
     const files = certificateFields(config);
-    const inputs = h(
+    const paths = h("fieldset", { class: "work-form" }, files.el);
+    const web = view.web;
+    if (web.cert && web.key) {
+      const reuse = button(
+        "使用面板证书路径",
+        "copy",
+        () => {
+          files.fill(web);
+          w.error.textContent = "";
+        },
+        "link",
+      );
+      paths.append(line(reuse));
+    }
+    const custom = advanced(
+      "高级设置",
+      h("div", { class: "host-and-port" }, field("监听 IP", ip), field("监听端口", bindPort)),
+    );
+    const guidance = hint();
+    custom.append(guidance);
+    const online = h(
       "fieldset",
       { class: "work-form" },
-      listen.el,
-      field("对外 HTTPS 地址", origin, "仅含协议、域名和可选端口。变更后 OAuth 客户端需要重新授权。"),
-      field("证书方式", tls),
-      files.el,
+      h("div", { class: "host-and-port" }, field("域名或 IP", domain), field("对外端口", port)),
+      paths,
+      custom,
     );
+    const localHost = ctx.global
+      ? ctx.data.servers?.find((s) => s.id === "local")?.entry_host
+      : !ctx.server && ctx.ov?.entry_host;
+    const suggested = [location.hostname, localHost].find(usable);
+    if (suggested && !config.origin) {
+      const use = button(
+        "使用 " + suggested,
+        "globe",
+        () => {
+          domain.value = suggested;
+          preview();
+        },
+        "link",
+      );
+      const row = line(use);
+      row.classList.add("api-suggestion");
+      online.firstChild.after(row);
+      const toggle = () => (row.hidden = !!domain.value);
+      domain.addEventListener("input", toggle);
+      use.addEventListener("click", toggle);
+    }
+    const url = addressRow(),
+      upstream = addressRow();
+    const note = instructions("");
     const form = h(
       "form",
-      { class: "work-form", onsubmit: (e) => e.preventDefault() },
-      group(
-        line(enabled, status(active, "运行中", "未启用")),
-        hint("决定外部系统从哪里连接 realmctl。仅使用自带面板、SSH 管理或本机脚本时，可以保持关闭。"),
-      ),
-      inputs,
+      { class: "work-form access-editor", onsubmit: (e) => e.preventDefault() },
+      h("div", { class: "access-status" }, actual, button("管理应用授权", "code", ctx.apps, "link")),
+      h("fieldset", { class: "work-form", disabled: from_flags }, modes, online),
+      group(url.el, upstream.el),
+      note,
     );
+    revealInvalid(form);
     host.append(form);
+
+    function normalize() {
+      try {
+        const parsed = publicAddress(domain.value);
+        domain.value = parsed.host;
+        if (parsed.port) port.value = parsed.port;
+      } catch {
+        // Leave unfinished input in place. Validate before confirmation.
+      }
+    }
+    function fields() {
+      return { host: domain.value, port: port.value, ip: ip.value, listenPort: bindPort.value };
+    }
+    function preview() {
+      const direct = mode === "direct",
+        local = mode === "local";
+      const listen = address(ip.value.trim(), bindPort.value || (direct ? port.value : ""));
+      custom.querySelector("small").textContent =
+        direct && ip.value === "0.0.0.0" && !bindPort.value ? "监听所有网卡" : "监听 " + listen;
+      upstream.el.hidden = mode !== "proxy";
+      if (!upstream.el.hidden) {
+        const valid = isLoopback(ip.value) && bindPort.validity.valid;
+        upstream.show("反向代理上游", valid && "http://" + listen, "请填写本机回环 IP 和监听端口");
+      }
+      if (local) {
+        url.show("本机调用地址", "http://" + view.control + "/api/v1");
+        note.lastChild.textContent = "只供管理机上的应用使用，请勿将本机控制端口转发到公网。";
+        return;
+      }
+      let proposed;
+      try {
+        proposed = accessEndpoints(fields(), config.origin);
+      } catch {
+        // Only a complete, valid address can be copied.
+      }
+      const live =
+        active &&
+        proposed &&
+        proposed.origin === config.origin &&
+        proposed.listen === config.listen &&
+        direct === !!config.cert;
+      url.show(live ? "调用地址" : "调用地址预览", proposed && proposed.origin.replace(/\/$/, "") + "/api/v1");
+      note.lastChild.textContent = direct
+        ? "填写管理机上的证书和私钥路径。请只放行可信来源。"
+        : "由反向代理提供 HTTPS，转发到本机上游。无需在这里填写证书。";
+    }
+    function selectMode(next) {
+      if (drafts[mode]) drafts[mode] = fields();
+      mode = next;
+      const local = mode === "local";
+      online.hidden = online.disabled = local;
+      paths.hidden = paths.disabled = mode !== "direct";
+      if (!local) {
+        const draft = drafts[mode];
+        ip.value = draft.ip;
+        port.value = draft.port;
+        bindPort.required = mode === "proxy";
+        bindPort.placeholder = mode === "direct" ? "同对外端口" : "9443";
+        bindPort.value = draft.listenPort;
+        guidance.textContent =
+          mode === "direct"
+            ? "留空监听端口时跟随对外端口。端口映射或绑定指定网卡时才需修改。"
+            : "上游只允许本机回环 IP，例如 127.0.0.1 或 ::1。";
+      }
+      save.lastChild.textContent = local ? "切换为仅本机" : active ? "应用 API 设置" : "启用第三方 API";
+      save.hidden = local && !active && !problem;
+      save.disabled = from_flags || save.hidden;
+      w.error.textContent = "";
+      preview();
+    }
     const save = button(
       "应用 API 设置",
       "check",
       () =>
         run(
           async () => {
+            const local = mode === "local";
+            if (!local) normalize();
             if (!validateInputs(form)) return;
-            const on = enabled.firstChild.checked;
-            const next = on
-              ? {
-                  listen: listen.value(),
-                  origin: origin.value.trim(),
-                  ...(tls.value === "files" ? files.get() : {}),
-                }
-              : { disabled: true };
+            if (mode === "proxy" && !isLoopback(ip.value)) {
+              custom.open = true;
+              throw new Error("反向代理上游只允许本机回环 IP，例如 127.0.0.1 或 ::1。");
+            }
+            const next = local
+              ? { disabled: true }
+              : {
+                  ...accessEndpoints(fields(), config.origin),
+                  ...(mode === "direct" ? files.get() : {}),
+                };
+            const message = local
+              ? "关闭独立入口，断开外部应用连接。保留应用授权、上次配置和现有转发。"
+              : (mode === "direct" ? "直接提供 HTTPS 服务，监听 " : "本机 HTTP 上游监听 ") +
+                next.listen +
+                "。对外地址为 " +
+                next.origin +
+                "。" +
+                (active ? "现有 API 连接将断开。" : "") +
+                (active && config.origin !== next.origin ? "OAuth 客户端需要重新授权。" : "");
             if (
               !(await confirmAction(
-                on ? "应用第三方 API 设置？" : "关闭第三方 API？",
-                on
-                  ? next.origin + " 将使用 " + next.listen + "。切换会断开已有 API 连接，请让客户端重连。"
-                  : "现有跨机应用连接将断开，已生效的转发不受影响。",
-                on ? "确认应用" : "关闭接口",
-                !on,
+                local ? "切换为仅本机？" : "应用第三方 API 设置？",
+                message,
+                local ? "关闭接口" : "确认应用",
+                local,
               ))
             )
               return;
@@ -359,30 +548,25 @@ export function openServices(ctx, initial = "status") {
               confirm: true,
             });
             draw(current);
-            toast(on ? "第三方 API 设置已生效" : "独立 API 已关闭");
+            toast(local ? "已切换为仅本机" : "第三方 API 设置已生效");
           },
           save,
           true,
         ),
       "primary",
     );
-    function sync() {
-      const on = enabled.firstChild.checked;
-      inputs.hidden = !on;
-      inputs.disabled = !on || from_flags;
-      files.el.hidden = tls.value !== "files";
-      enabled.firstChild.disabled = from_flags;
-      save.disabled = from_flags || (!on && !active && !problem);
-    }
-    tls.onchange = enabled.onchange = sync;
-    sync();
-    if (from_flags) host.append(hint("当前监听由 serve 参数指定，请移除命令行覆盖并重启核心服务后再从这里管理。"));
+    form.addEventListener("input", () => {
+      w.error.textContent = "";
+      preview();
+    });
+    domain.addEventListener("change", () => {
+      normalize();
+      preview();
+    });
+    selectMode(accessMode(config));
+    if (from_flags) host.append(hint("当前由 serve 参数指定，请移除命令行覆盖并重启核心服务后再从这里管理。"));
     if (problem) host.append(h("p", { class: "host-failed" }, problem));
-    inputs.append(instructions("仅回环监听可省略证书。公网接入请限制来源，使用有效的 HTTPS 证书。"));
-    host.append(h("section",{class:"connection-guide group"},
-      h("div",{},h("strong",{},"应用接入"),hint("在这里为其他面板、脚本或机器人创建独立密钥，选择可访问的服务器和操作权限。开启 API 不会自动授予权限。"),
-        button("管理应用授权","code",ctx.apps,"link"))));
-    actions(save);
+    actions(!from_flags && save);
   }
   function accountForm() {
     const { account, mfa } = security;
@@ -402,7 +586,12 @@ export function openServices(ctx, initial = "status") {
         grid(field("新密码", pw), field("确认新密码", twice)),
         hint("至少 12 个字符。保存后旧口令和本机所有者的旧会话会失效，请重新登录。"),
       );
-      host.append(line(h("strong", {}, "本机所有者"), status(account.enabled, "已设置账号", "临时口令")), form);
+      const edit = account.enabled && advanced("修改账号或密码", form);
+      if (edit) {
+        host.append(group(line(h("strong", {}, account.username), badge("ready", "本机所有者")), edit));
+      } else {
+        host.append(line(h("strong", {}, "本机所有者"), badge("unknown", "临时口令")), form);
+      }
       const save = button(
         account.enabled ? "更新登录凭据" : "设置固定账号",
         "check",
@@ -438,7 +627,15 @@ export function openServices(ctx, initial = "status") {
           ),
         "primary",
       );
-      actions(save);
+      if (edit) {
+        edit.ontoggle = () => {
+          actions(edit.open && save);
+          if (!edit.open) {
+            form.reset();
+            w.error.textContent = "";
+          }
+        };
+      } else actions(save);
     }
     if (ctx.owner && account.enabled) {
       const revert = button("切回临时口令", null, () => resetLogin(account, security.managed), "link remove");

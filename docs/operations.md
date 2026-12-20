@@ -27,7 +27,7 @@ sudo ./realmctl ssh install --manage --meter ops@b.example.org:2222
 
 ## 规则热更新
 
-在「设置 → Realm 转发 → 规则更新方式」选择，或在对应服务器执行以下命令。修改方式仅限本机所有者。旧管理端需先更新正在运行的 `serve`。
+在「设置 → 高级设置 → Realm 转发 → 规则更新方式」选择，或在对应服务器执行以下命令。修改方式仅限本机所有者。旧管理端需先更新正在运行的 `serve`。
 
 ```sh
 ./realmctl reload              # 查看配置、实际模式、进程数和上次同步变化

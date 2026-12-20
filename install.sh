@@ -402,7 +402,11 @@ if version_at_least "$installed" v0.4.0; then
 fi
 if version_at_least "$installed" v0.5.0; then
   say '常驻面板可用 sudo ./realmctl panel install 安装，使用 sudo ./realmctl panel account set admin 设置账号。'
-  say '可从面板「服务与登录」查看状态、配置证书和第三方 API。'
+  if version_at_least "$installed" v0.7.1; then
+    say '「设置 → 第三方 API」首次预选直接对外访问，确认启用后才会监听。「设置 → 高级设置」可调整 DNS、日志和超时。'
+  else
+    say '可从面板「服务与登录」查看状态、配置证书和第三方 API。'
+  fi
 fi
 if version_at_least "$installed" v0.7.0; then
   say '在「全局总览 → 添加服务器」连接新机或预览接管。「全部规则 → 添加转发」可选择转发服务器和下一跳。'

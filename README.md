@@ -8,7 +8,7 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.7.0 发布说明](docs/releases/v0.7.0.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.7.1 发布说明](docs/releases/v0.7.1.md)
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript / PHP 客户端](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
@@ -34,7 +34,7 @@
 
 ## 用自己的应用管理转发
 
-只使用 realmctl 自带面板时，无需启用第三方接口或创建应用。「服务与登录 → 第三方 API」配置外部程序的连接入口。「应用接入」签发独立凭据并限制每个应用可访问的服务器和操作。新建应用默认有效 30 天，也可选择「永久有效」。命令行创建或更新应用时可使用 `--permanent`。
+只使用 realmctl 自带面板时，无需启用第三方接口或创建应用。在管理机的[「设置 → 第三方 API」](docs/console.md#第三方-api)选择直接对外访问、反向代理或仅本机。首次配置预选直接对外访问，确认启用前保持仅本机。「应用接入」签发独立凭据并限制每个应用可访问的服务器和操作。新建应用默认有效 30 天，也可选择「永久有效」。命令行创建或更新应用时可使用 `--permanent`。
 
 `serve` 常驻提供 Open API v1。面板关闭时，运维平台、脚本和机器人仍可通过应用密钥调用。第三方只连接管理端 A，A 沿用已经配好的 mTLS、SSH 或反向连接管理 B。B 和 C 的授权彼此独立。
 
@@ -61,7 +61,7 @@ python3 sdk/python/example.py --key-file ./dashboard.key --server local
 
 **已接管但提示「配对未完成」？** 先升级管理端 A。用本机所有者账号打开「全局总览 → 批量升级 → 继续配对」。核对主机、权限和目录后确认，A 会通过已保存的 SSH 登录信息更新 B 并配对。若没有待配对记录，选择「接管」并勾选 B 即可。[查看恢复步骤](docs/adoption.md#继续上次未完成的配对)
 
-**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.7.0。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
+**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.7.1。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
 
 ![接管目标机前核对原程序和数据目录，示例数据](docs/images/adopt-review.webp)
 
@@ -145,15 +145,15 @@ sudo ./realmctl panel account set admin
 
 **已经有 `update` 命令**时，在原程序目录备份程序和数据，执行 `sudo ./realmctl update`。从 v0.6.0 首次升级，如需镜像加速，执行 `sudo env REALMCTL_MIRROR=auto ./realmctl update`。按提示重启核心服务，重新打开面板。重启可能中断现有连接。
 
-**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.7.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
+**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.7.1。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.7.0/install.sh -o install-v0.7.0.sh
-less install-v0.7.0.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.7.1/install.sh -o install-v0.7.1.sh
+less install-v0.7.1.sh
 install_dir="$HOME/realmctl"
 data_dir="$install_dir/data"
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.0 REALMCTL_CHECK_ONLY=1 sh install-v0.7.0.sh
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.0 sh install-v0.7.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.1 REALMCTL_CHECK_ONLY=1 sh install-v0.7.1.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.1 sh install-v0.7.1.sh
 ```
 
 脚本核对本机程序的 SHA-256。如果提示流量主文件超过 112 MiB 或近期增量超过 16 MiB，请先阅读[升级与恢复](docs/releases/v0.4.0-upgrade.md)，核对计量历史。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
@@ -161,7 +161,7 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.7.0 s
 | 选项 | 含义 |
 |---|---|
 | `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
-| `REALMCTL_VERSION=v0.7.0` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_VERSION=v0.7.1` | 选择指定版本。省略时使用最新正式版 |
 | `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
 | `REALMCTL_DATA=/var/lib/realmctl` | 指定数据目录，默认使用安装目录下的 `data/`。显式安装服务时将此路径传给服务，不迁移数据 |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
@@ -282,7 +282,7 @@ ssh -N -L 127.0.0.1:8686:127.0.0.1:8686 user@server
 - **白名单** 支持 IP、网段和来源域名。域名解析失败时可查看上次成功的时间和地址。放行全部来源、移除最后一个有效来源等操作会提示影响。
 - **事件记录** 支持按级别和关键词筛选最近 200 条事件。时间按浏览器所在时区显示。
 - **服务与登录** 查看核心、面板和独立 API 状态，配置开机自启、监听端口、证书、账号及动态验证码。[桌面界面](docs/images/console-services.webp) · [深色手机版](docs/images/console-dark.webp) · [SSH 账号密码](docs/images/console-ssh-mobile.webp)
-- **设置** 可调整 DNS、超时、日志、防火墙和程序路径。面板监听地址下次启动面板时生效。主题和玻璃浓度仅保存在本浏览器。
+- **设置** 可调整对外访问地址、防火墙、流量计量和离线监测。在「高级设置」中调整 DNS、规则更新方式、程序路径、日志和超时。面板监听范围在「服务与登录 → 面板」修改，重启面板生效。主题和玻璃浓度仅保存在本浏览器。
 
 在「设置 → 网络与防火墙」可选填一次[对外访问地址](docs/servers.md#对外访问地址)。例如填 `edge.example.com` 后，这台服务器的所有规则都会用该域名和各自的监听端口生成可复制的地址。留空也能正常转发。允许哪些客户端连接由白名单和防火墙决定。
 

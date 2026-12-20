@@ -322,6 +322,18 @@ exec /bin/mv "$@"
 	if read("test install/realmctl") != currentRelease || read("test install/data/state.json") != "keep" || read("external data/traffic.recent.json") != "first bytes" {
 		t.Fatal("v0.7.0 upgrade did not preserve user files")
 	}
+	if strings.Contains(out, "直接对外访问") {
+		t.Fatal("v0.7.0 must not advertise the newer API editor")
+	}
+	patch := strings.Replace(fixture, "v0.3.0", "v0.7.1", 1)
+	write("verified", patch)
+	write("sums", fmt.Sprintf("# realmctl v0.7.1\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(patch))))
+	out = run(true, "MIRROR_TEST=healthy", custom)
+	for _, term := range []string{"设置 → 第三方 API", "直接对外访问", "高级设置", "自动镜像"} {
+		if !strings.Contains(out, term) {
+			t.Fatal("v0.7.1 install guidance missing", term, out)
+		}
+	}
 	if err := os.Symlink(dest, filepath.Join(tmp, "link")); err != nil {
 		t.Fatal(err)
 	}

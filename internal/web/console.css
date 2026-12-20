@@ -97,6 +97,54 @@
   .deploy-sheet .sheet-actions .btn .icon { display: none; }
 }
 
+/* The external address, the bound socket and the current state have different roles. */
+.service-more { min-width: 0; }
+.service-more summary, .access-status {
+  display: flex; align-items: center; gap: 8px; justify-content: space-between;
+}
+.service-more summary {
+  min-height: 38px; font-size: 14px; list-style: none; color: var(--blue);
+}
+.service-more summary::-webkit-details-marker { display: none; }
+.service-more[open] summary .icon { transform: rotate(90deg); }
+.service-more[open] .work-form { margin-top: 8px; }
+.service-more small {
+  margin-inline-start: auto; font-size: 13px; text-align: end; color: var(--muted);
+  overflow-wrap: anywhere; min-width: 0; max-width: 62%;
+}
+.access-status { flex-wrap: wrap; gap: 0 6px; }
+.access-status .btn.link { padding-inline: 0; }
+.access-editor .access-status + fieldset { margin-top: -6px; }
+.access-modes.segment {
+  width: 100%; gap: 2px; grid-auto-columns: minmax(0, 1fr);
+  border-radius: 15px; background: var(--field);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.access-modes.segment::before { background: var(--primary); border-radius: 12px; }
+.access-modes.segment button { min-height: 37px; padding-inline: 1px; border-radius: 12px; }
+.access-modes.segment button[aria-pressed="true"] { color: white; }
+.service-address {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;
+  gap: 4px; min-width: 0;
+}
+.service-address .btn.link { margin-block: -6px; padding-inline: 2px; }
+.service-address bdi { grid-column: 1/-1; color: var(--ink); user-select: text; }
+.service-address + .service-address { padding-top: 12px; border-top: 1px solid var(--line); }
+.access-editor .api-suggestion { margin-block: -6px; }
+.api-suggestion .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+@media (max-width: 570px) {
+  .access-modes.segment button { font-size: 13px; }
+  .service-address bdi { font-size: 12.5px; }
+  .access-editor .work-fields { gap: 10px; }
+  .service-pane .host-and-port { gap: 9px; }
+  .service-pane .field :is(select,input) { padding-inline: 9px; }
+}
+@media (max-width: 369px) {
+  .access-modes.segment button, .access-status .btn.link { font-size: 12px; }
+  .access-status .btn.link .icon { display: none; }
+  .services-sheet .sheet-actions .btn { padding-inline: 10px; }
+}
+
 /* Reuse the upgrade sheet so a failed preflight keeps the selected hosts. */
 .ssh-existing {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;

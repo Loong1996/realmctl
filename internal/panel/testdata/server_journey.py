@@ -167,8 +167,12 @@ def exercise(browser, address):
     check("apps", apps)
     click(apps, "配置 API 入口")
     service = page.locator(".services-sheet[open]")
-    expect(service).to_contain_text("可以保持关闭")
-    expect(service.get_by_label("启用独立的第三方 API")).not_to_be_checked()
+    # This limited manager deliberately has no optional listener controller.
+    expect(service).to_contain_text("当前运行环境未提供独立监听控制")
+    assert not api("/services")["api"]["active"]
+    expect(service.get_by_role("button", name="直接对外访问")).to_have_attribute(
+        "aria-pressed", "true"
+    )
     check("api", service)
     click(service, "管理应用授权")
     click(apps, "返回 API 设置")

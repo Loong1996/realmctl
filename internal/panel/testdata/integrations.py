@@ -116,6 +116,11 @@ def exercise(browser, panel, origin, callback):
         )
 
     add("值班机器人")
+    tenant = sheet.get_by_label("租户标识")
+    expect(tenant).to_be_hidden()
+    sheet.get_by_text("高级设置 · 租户", exact=True).click()
+    expect(tenant).to_have_value("default")
+    sheet.get_by_text("高级设置 · 租户", exact=True).click()
     lifetime = sheet.get_by_label("有效期", exact=True)
     expect(lifetime).to_have_value("30")
     lifetime.select_option(label="永久有效")

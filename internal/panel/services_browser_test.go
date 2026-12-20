@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -85,7 +86,8 @@ func TestConsoleBrowser(t *testing.T) {
 	listener.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "testdata/console.py", address, engine, port, pin, apiPort)
+	pair := filepath.Join(service.Engine.Store.(*store.Store).Dir(), "panel-https.pem")
+	cmd := exec.CommandContext(ctx, "python3", "testdata/console.py", address, engine, port, pin, apiPort, pair)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v\n%s", engine, err, out)
 	}

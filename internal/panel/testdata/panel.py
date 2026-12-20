@@ -164,12 +164,38 @@ def check(page, url):
     expect(page.get_by_role("heading", name="总览", exact=True)).to_be_visible()
     expect(page.locator(".source-addresses")).to_have_count(0)
     navigate("设置")
+    advanced = page.locator("#settings .settings-advanced summary")
+    expect(field("dns_interval_sec")).to_be_hidden()
+    expect(field("api_listen")).to_have_count(0)
+    expect(page.locator(".settings-quick").get_by_role("button", name="第三方 API")).to_be_visible()
+    original = field("monitor").is_checked()
+    field("monitor").click()
+    expect(page.locator("#save")).to_be_enabled()
+    click("还原更改")
+    expect(page.locator("#save")).to_be_disabled()
+    assert field("monitor").is_checked() == original
+    for expected in (not original, original):
+        field("monitor").click()
+        with page.expect_request(lambda r: r.method == "PUT" and r.url.endswith("/settings")) as monitor_change:
+            click("保存设置")
+        assert monitor_change.value.post_data_json == {"monitor": expected}
+        expect(page.locator("#save")).to_be_disabled()
+        expect(field("monitor")).to_be_checked(checked=expected)
+    advanced.click()
+    field("dns_interval_sec").fill("0")
+    advanced.click()
+    click("保存设置")
+    expect(field("dns_interval_sec")).to_be_visible()
     field("nameservers").fill("1.1.1.1，8.8.8.8")
     field("dns_interval_sec").fill("90")
+    advanced.click()
+    expect(advanced).to_contain_text("2 项未保存")
     page.get_by_role("navigation").get_by_text("总览").click()
     click("取消", confirm)
     expect(field("dns_interval_sec")).to_have_value("90")
-    click("保存设置")
+    with page.expect_request(lambda r: r.method == "PUT" and r.url.endswith("/settings")) as pending_change:
+        click("保存设置")
+    assert pending_change.value.post_data_json == {"nameservers": ["1.1.1.1", "8.8.8.8"], "dns_interval_sec": 90}
     expect(page.locator("#toast")).to_contain_text("设置已保存")
     expect(field("dns_interval_sec")).to_have_value("90")
     expect(field("nameservers")).to_have_value("1.1.1.1:53 8.8.8.8:53")
@@ -360,6 +386,14 @@ def check_managed(context, local_url, remote_url, listen):
 
 
 def check_legacy(page, url):
+    # v0.4 has sessions, but no /api/services or dedicated panel editor.
+    def old_core(route):
+        response = route.fetch()
+        payload = response.json()
+        payload["version"] = "v0.4.0"
+        route.fulfill(response=response, json=payload)
+
+    page.route("**/api/overview", old_core)
     page.set_default_timeout(5500)
     page.goto(url, wait_until="networkidle")
     page.locator("[name=password]").fill("test-panel")
@@ -370,6 +404,10 @@ def check_legacy(page, url):
     field = page.locator("[name=entry_host]")
     expect(field).to_have_value("")
     expect(page.locator("#previous-addresses option")).to_have_count(2)
+    expect(page.locator(".settings-quick")).to_have_count(0)
+    page.locator("#settings .settings-advanced summary").click()
+    expect(page.locator("[name=api_listen]")).to_be_enabled()
+    expect(page.locator("[name=panel_https]")).to_be_visible()
     page.get_by_role("button", name="清除旧地址").click()
     page.locator("dialog.confirm").get_by_text("取消").click()
     field.fill("shared.example.org")

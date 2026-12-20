@@ -284,8 +284,11 @@ export function showApps(ctx) {
     };
     kind.onchange = explain; explain();
     const grant = grantEditor(directory, app?.grants || [], signal);
-    page(app ? "编辑权限" : "新增应用", h("div", { class: "grant-fields" }, field("应用名称", name), field("接入方式", kind)), desc,
-      h("div", { class: "grant-fields" }, field("租户标识", tenant), field("有效期", duration)), lifetime, oauth, connector, grant.element,
+    const extra = h("details", { class: "work-help", open: tenant.value !== "default" },
+      h("summary", {}, "高级设置 · 租户"), field("租户标识", tenant, "同一应用需要区分多个租户时使用。"));
+    page(app ? "编辑权限" : "新增应用", field("应用名称", name),
+      h("div", { class: "grant-fields" }, field("接入方式", kind), field("有效期", duration)),
+      desc, lifetime, oauth, connector, grant.element, extra,
       app && hint("修改授权会清空该应用旧的待发事件，并使已有 OAuth 会话失效。"));
     name.focus();
     actions(back(), change(app ? "保存权限" : "创建应用", "check", async () => {

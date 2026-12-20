@@ -2,7 +2,6 @@ import { addressChoices } from "./server-address.js";
 import { openServices } from "./services.js";
 import { openUpdates } from "./updates.js";
 import { openDoctor } from "./doctor.js";
-import { showApps } from "./integrations.js";
 import { preference } from "./api.js";
 import { showTeam, openDeploy } from "./administration.js";
 import { roles } from "./shared.js";
@@ -36,7 +35,7 @@ function appearance() {
   } });
   return section("system", "外观",
     h("div", { class: "setting theme-setting" }, "界面主题", themeSwitch()),
-    row("玻璃浓度", slider, "仅在本浏览器生效，优先遵循系统辅助功能设置。"));
+    row("玻璃浓度", slider, "仅在本浏览器生效。"));
 }
 
 export function settingsView(ctx) {
@@ -62,8 +61,7 @@ export function settingsView(ctx) {
   reload.disabled = !!ctx.server || !ctx.owner;
   const currentMode = ov.reload?.mode === "ports" ? "按端口" : "单进程";
   const level = select("log_level", [["warn", "警告"], ["info", "信息"], ["debug", "调试"], ["error", "错误"], ["off", "关闭"]]);
-  const toggle = name => h("select", { name, "data-switch": true },
-    h("option", { value: "off", selected: !cfg[name] }, "关闭"), h("option", { value: "on", selected: !!cfg[name] }, "开启"));
+  const toggle = name => h("input", { type: "checkbox", name, role: "switch", class: "switch", checked: !!cfg[name] });
   const entry = text("entry_host", "选填，如 edge.example.com");
   entry.inputMode = "url";
   const legacy = cfg.legacy_entry_hosts || [];
@@ -72,35 +70,47 @@ export function settingsView(ctx) {
   // Old servers ignore unrecognized settings. Never report a successful
   // address change when the selected peer cannot persist it.
   if (cfg.entry_host === undefined) entry.disabled = true;
-  form.append(
-    section("network", "网络与防火墙",
-      row("对外访问地址", entry, entry.disabled ? "升级这台服务器的 realmctl 后可设置。"
-        : "填写客户端访问这台服务器的 IP 或域名。所有规则共用，复制时自动补上端口。"),
-      legacy.length > 0 && h("div", { class: "setting" },
-        h("span", {}, "旧版地址", h("span", { class: "hint" },
-          ctx.readOnly ? "这台服务器仍沿用各组原地址。" : "各组仍沿用原地址。可在上方选择旧地址或填写新地址，保存后统一使用。")),
-        h("datalist", { id: "previous-addresses" }, legacy.map(value => h("option", { value }))), !ctx.readOnly && clearLegacy),
-      row("防火墙", fw, "关闭管理将撤掉 realmctl 的过滤规则。"),
-      row("DNS 服务器", servers, "用于来源和下一跳域名，最多 4 个，用空格或逗号分隔。"),
-      row("解析间隔（秒）", seconds("dns_interval_sec", 15), "每 15 至 86400 秒刷新一次来源域名。")),
-    section("server", "Realm 转发",
+  // The session API predates /api/services. An updated panel can still
+  // be connected to a pre-v0.5 core, which needs the original fields.
+  const oldCore = /^v?0\.[0-4](?:\.|$)/.test(ov.version || "");
+  const localServices = !ctx.user.legacy && !ctx.server && !oldCore;
+  const panelEditor = localServices && ctx.owner && (window.isSecureContext || location.protocol === "https:");
+  const moreLabel = h("span", { class: "hint" });
+  const advanced = h("details", { class: "settings-advanced group", open: !ctx.server && ov.realm_bin_ok === false },
+    h("summary", {}, icon("settings", 19), "高级设置", moreLabel, icon("next", 16)),
+    h("div",{ class: "settings-fields" },
+      h("h3", {}, "DNS 解析"),
+      row("DNS 服务器", servers, "最多 4 个，用空格或逗号分隔。"),
+      row("解析间隔（秒）", seconds("dns_interval_sec", 15), "每 15 至 86400 秒刷新来源域名。"),
+      h("h3", {}, "Realm 转发"),
       cfg.reload_mode && row("规则更新方式", reload,
         (ov.reload?.mode ? "当前" + currentMode + "运行，" + ov.reload.workers + " 个进程。" : "") +
-        (reload.disabled ? "仅本机所有者可更改。" : "Linux 自动模式最多隔离 64 个端口，超出时会重启并转为单进程。")),
-      cfg.reload_mode && h("div", { class: "setting" }, h("span", { class: "hint" },
-        "按端口时，修改目标只重启对应端口。每个启用端口使用一个进程。更改全局参数或切换运行方式可能中断全部连接。")),
-
-      row("程序路径", text("realm_bin", "使用程序目录里的 realm"), "留空时使用与 realmctl 同目录的程序。"),
-      row("日志级别", level), row("TCP 超时（秒）", seconds("tcp_timeout", 1)), row("UDP 超时（秒）", seconds("udp_timeout", 1))),
+        (reload.disabled ? "仅本机所有者可更改。" : "Linux 自动模式超过 64 个端口后转为单进程。")),
+      row("程序路径", text("realm_bin", "与 realmctl 同目录"), "留空使用默认路径。"),
+      row("日志级别", level),
+      row("TCP 超时（秒）", seconds("tcp_timeout", 1)),
+      row("UDP 超时（秒）", seconds("udp_timeout", 1)),
+      !panelEditor && h("h3", {}, "面板访问"),
+      !panelEditor && cfg.panel_https !== undefined && row("面板 HTTPS", toggle("panel_https"), "下次启动面板时生效。"),
+      !panelEditor && row("面板监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。"),
+      h("p", { class: "hint" }, "修改转发参数可能中断现有连接。按端口运行时，修改单条规则的目标只会重启对应端口。")));
+  form.append(
+    section("network", "网络与防火墙",
+      row("对外访问地址", entry, entry.disabled ? "升级这台服务器后可设置。" : "转发规则共用的 IP 或域名，端口自动带入。"),
+      legacy.length > 0 && h("div", { class: "setting" },
+        h("span", {}, "旧版地址", h("span", { class: "hint" },
+          ctx.readOnly ? "这台服务器仍沿用各组原地址。" : "各组仍沿用原地址。可选择旧地址或填写新地址，保存后统一使用。")),
+        h("datalist", { id: "previous-addresses" }, legacy.map(value => h("option", { value }))), !ctx.readOnly && clearLegacy),
+      row("防火墙", fw, "关闭管理会移除 realmctl 的过滤规则。")),
     cfg.metering !== undefined && section("traffic", "流量与告警",
-      row("端口流量计量", toggle("metering"), "使用 nftables 或 iptables 记录客户端侧与下一跳侧流量。"),
-      row("后台离线监测", toggle("monitor"), "面板关闭后，每 30 秒检查一次已连接的服务器。"),
-      h("div", { class: "setting" }, "统计与限制", button("网卡与流量配额", "traffic", () => ctx.go("/traffic"), "link"))),
-    section("monitor", "面板",
-      !ctx.user.legacy && !ctx.server && h("div",{class:"setting"},h("span",{},ctx.owner?"服务与登录":"登录安全",h("span",{class:"hint"},ctx.owner?"常驻面板、第三方 API、账号和验证器":"管理自己的动态验证码")),button("打开","settings",()=>openServices(ctx),"secondary")),
-      cfg.panel_https !== undefined && row("HTTPS", toggle("panel_https"), "下次启动面板时生效。默认使用独立自签名证书，也可用 --cert 和 --key 指定证书。"),
-      row("监听地址", text("api_listen", "127.0.0.1:8686"), "下次启动面板时生效。只允许本机访问可填 127.0.0.1:8686。")),
+      row("端口流量计量", toggle("metering"), "分别统计客户端和下一跳的流量。"),
+      row("后台离线监测", toggle("monitor"), "面板关闭后，仍每 30 秒检查一次服务器。"),
+      h("div", { class: "setting settings-jump" }, button("网卡与流量配额", "traffic", () => ctx.go("/traffic"), "link"))),
+    advanced,
     h("div", { class: "settings-actions" }, revert));
+  form.addEventListener("invalid", event => {
+    if (advanced.contains(event.target)) advanced.open = true;
+  }, true);
   if (!ctx.readOnly && !entry.disabled) {
     const choices=addressChoices(ctx,ctx.peer,entry,ctx.signal);
     entry.closest(".setting").after(choices);
@@ -119,17 +129,23 @@ export function settingsView(ctx) {
     form.elements.realm_bin.closest("label").querySelector(".hint").textContent = "仅本机所有者可以修改执行程序路径。";
   }
   const controls = [...form.elements].filter(item => item.name && !item.disabled);
-  const original = new Map(controls.map(control => [control, control.value]));
-  const changes = () => controls.filter(control => control.value !== original.get(control));
+  const valueOf = control => control.type === "checkbox" ? control.checked : control.value;
+  const original = new Map(controls.map(control => [control, valueOf(control)]));
+  const changes = () => controls.filter(control => valueOf(control) !== original.get(control));
   ctx.dirty = () => changes().length > 0;
   function reflect() {
-    const dirty = ctx.dirty();
-    if (!ctx.readOnly) document.getElementById("save").disabled = !dirty;
+    const pending = changes();
+    const dirty = pending.length > 0;
+    const count = pending.filter(control => advanced.contains(control)).length;
+    moreLabel.textContent = count ? count + " 项未保存" : panelEditor ? "DNS、转发、日志和超时" : "DNS、转发、日志和面板";
+    moreLabel.classList.toggle("pending", count > 0);
+    const save = document.getElementById("save");
+    if (save && !ctx.readOnly) save.disabled = !dirty;
     clearLegacy.hidden = dirty;
     revert.hidden = !dirty;
     error.textContent = "";
   }
-  revert.hidden = true;
+  reflect();
   form.addEventListener("input", reflect);
   form.addEventListener("change", reflect);
   form.addEventListener("reset", () => queueMicrotask(reflect));
@@ -143,7 +159,7 @@ export function settingsView(ctx) {
     for (const control of changes()) {
       const value = control.value.trim();
       if (control.name === "nameservers") body.nameservers = value.split(/[\s,，]+/).filter(Boolean);
-      else if (control.hasAttribute("data-switch")) body[control.name] = value === "on";
+      else if (control.type === "checkbox") body[control.name] = control.checked;
       else body[control.name] = control.type === "number" ? Number(value) : value;
     }
     if (legacy.length && body.entry_host !== undefined && !await confirmAction(
@@ -167,9 +183,13 @@ export function settingsView(ctx) {
     }
   });
   const exit = button("退出登录", "logout", ctx.signOut, "secondary");
-  return h("div", { class: "settings" }, form, appearance(),
+  const shortcuts = localServices && h("div", { class: "settings-quick group" },
+    button(ctx.owner ? "服务与登录" : "登录安全", "lock", () => openServices(ctx), "link"),
+    ctx.owner && button("第三方 API", "globe", ctx.apiSettings, "link"),
+    button("应用接入", "code", ctx.apps, "link"));
+  return h("div", { class: "settings" }, shortcuts, form, appearance(),
     h("div", { class: "settings-links" }, button("服务器管理", "network", ctx.servers, "secondary"),
-      !ctx.user.legacy && button("应用接入", "code", () => showApps(ctx), "secondary"),
+      !ctx.user.legacy && !localServices && button("应用接入", "code", ctx.apps, "secondary"),
       ctx.admin && button("账号管理", "team", () => showTeam(ctx), "secondary")),
     !ctx.user.legacy && h("div", { class: "tool-line settings-extra" },
       (ctx.admin || ctx.user.can_approve) && h("a", { href: "#/work", class: "btn secondary" }, icon("layers", 18), "线路与审批"),
@@ -182,5 +202,5 @@ export function settingsView(ctx) {
       h("strong", {}, ov.hostname || "本机"), h("p", { class: "hint" },
         "面板 " + buildVersion + "　服务 " + (ov.version || "未知"),
         ov.realm_pid > 0 && "　PID " + ov.realm_pid)), exit),
-    h("p", { class: "footnote" }, "退出不会停止转发。临时面板可在终端按 Ctrl+C 关闭，常驻面板可通过服务设置管理。"));
+    h("p", { class: "footnote" }, "退出登录不会停止转发。"));
 }

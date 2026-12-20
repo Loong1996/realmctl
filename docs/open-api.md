@@ -57,7 +57,7 @@ node sdk/typescript/example.ts ./dashboard.key
 
 例如允许值班机器人查看 B 上所有转发，只能启停 B 的 8443 端口，并隐藏目标地址。
 
-1. 新增「服务密钥」应用，填写名称和有效期。选择 B，点击「加入授权范围」。
+1. 新增「服务密钥」应用，填写名称和有效期。选择 B，点击「加入授权范围」。需要区分多个租户时，展开「高级设置 · 租户」。
 2. 规则权限选择「启停规则」，可见范围保留「全部规则」，可操作范围改为「指定规则」。
 3. 勾选监听 8443 的规则，保留「目标地址」未选中。创建应用并保存密钥。
 4. 在详情中展开「核对指定规则」，检查名称、端口和规则 ID。可随时编辑权限、轮换密钥或撤销应用。
@@ -154,7 +154,11 @@ node sdk/typescript/example.ts ./dashboard.key
 
 ### 独立 HTTPS 入口
 
-v0.5.0 起，本机所有者在「服务与登录 → 第三方 API」填写监听 IP、端口、对外 HTTPS 地址和服务器端证书路径。可以直接切换或暂停监听，不必重启转发服务。也可在管理机执行下面的命令。
+在管理机打开「设置 → 第三方 API」。首次配置预选「直接对外访问」。填域名或 IP、端口和证书路径，面板会自动生成 HTTPS 调用地址。若面板已配置证书文件，且证书覆盖 API 域名，可点「使用面板证书路径」。确认启用前不会开放端口。
+
+使用同机 HTTPS 代理时选择「反向代理」，复制显示的 HTTP 上游地址给代理。选择「仅本机」并确认可停用独立入口。自定义监听 IP 和端口映射收在「高级设置」。详见[三种访问方式](console.md#第三方-api)。
+
+也可在管理机执行下面的命令。
 
 ```sh
 sudo ./realmctl api enable --listen 10.0.0.5:9443 --origin https://api.example.org:9443   --cert /etc/realmctl/fullchain.pem --key /etc/realmctl/privkey.pem
@@ -163,7 +167,7 @@ sudo ./realmctl api status
 
 使用 `sudo ./realmctl api disable` 关闭独立入口，`sudo ./realmctl api enable` 沿用上次配置。配置变更会中断独立 API 连接。客户端应重新连接，并在对外源改变后核对 OAuth 授权。详见[管理面板说明](console.md#第三方-api)。
 
-![第三方接口设置，隔离环境](images/console-api.webp)
+![直接对外访问与调用地址预览，隔离环境](images/console-api.webp)
 
 以下例子适用于前台启动。对外地址必须使用 HTTPS，使用客户端信任的证书。绑定地址和防火墙规则由运维人员自行选择。请只允许确有需要的来源访问。
 

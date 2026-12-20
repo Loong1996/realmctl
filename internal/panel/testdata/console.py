@@ -22,7 +22,7 @@ def code(secret, step):
     ).zfill(6)
 
 
-def exercise(browser, panel, ssh_port, pin, api_port):
+def exercise(browser, panel, ssh_port, pin, api_port, pair):
     assert panel.startswith("https://127.0.0.1:")
     ctx = browser.new_context(
         ignore_https_errors=True,
@@ -82,6 +82,37 @@ def exercise(browser, panel, ssh_port, pin, api_port):
     service = page.locator(".services-sheet[open]")
     deploy = page.locator(".deploy-sheet[open]")
     editor = page.locator(".ssh-editor[open]")
+    if os.environ.get("REALMCTL_TEST_SHOTS"):
+        # Documentation must not display the workstation's real hostname.
+        def display_name(route):
+            response = route.fetch()
+            payload = response.json()
+            payload["hostname"] = "edge-01.local"
+            route.fulfill(response=response, json=payload)
+
+        page.route(panel + "/api/overview", display_name)
+
+    page.goto(panel + "/#/settings", wait_until="networkidle")
+    settings = page.locator(".settings")
+    expect(settings).to_be_visible()
+    more_settings = settings.locator(".settings-advanced summary")
+    expect(settings.locator("[name=realm_bin]")).to_be_hidden()
+    capture("settings", settings)
+    more_settings.click()
+    expect(settings.locator("[name=realm_bin]")).to_be_visible()
+    capture("settings-advanced", settings, (375, 1370))
+    more_settings.click()
+    click(settings, "第三方 API")
+    expect(service.get_by_role("button", name="直接对外访问")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    click(service, "使用 hk.example.com")
+    expect(service.get_by_label("API 域名或 IP")).to_have_value("hk.example.com")
+    expect(service).to_contain_text("https://hk.example.com:9443/api/v1")
+    page.keyboard.press("Escape")
+    expect(service).to_have_count(0)
+    page.goto(panel + "/#/fleet", wait_until="networkidle")
+    expect(page.locator(".fleet-server")).to_have_count(3)
     show()
     capture("services", service)
     page.emulate_media(color_scheme="dark")
@@ -89,27 +120,180 @@ def exercise(browser, panel, ssh_port, pin, api_port):
     page.emulate_media(color_scheme="light")
     tab("面板")
     expect(service.get_by_label("面板监听 IP")).to_have_value("127.0.0.1")
-    service.get_by_label("面板连接方式").select_option("self")
+    expect(service.get_by_label("面板监听 IP")).to_be_hidden()
+    capture("panel-options", service)
+    panel_tls = service.get_by_label("面板连接方式")
+    panel_ip = service.get_by_label("面板监听 IP")
+    panel_tls.select_option("self")
+    service.locator(".service-more summary").click()
+    panel_ip.fill("10.0.0.5")
+    panel_tls.select_option("local")
+    expect(panel_ip).to_have_value("127.0.0.1")
+    panel_tls.select_option("self")
+    expect(panel_ip).to_have_value("10.0.0.5")
+    panel_ip.fill("127.0.0.1")
     service.get_by_label("面板端口").fill("9786")
     click(service, "保存面板设置")
     click(confirm, "保存设置")
     expect(service.get_by_label("面板端口")).to_have_value("9786")
     tab("第三方 API")
-    service.get_by_label("启用独立的第三方 API").check()
-    service.get_by_label("对外 HTTPS 地址").fill("https://access.example.org")
-    service.get_by_label("API端口").fill(api_port)
+    direct = service.get_by_role("button", name="直接对外访问", exact=True)
+    proxy = service.get_by_role("button", name="反向代理", exact=True)
+    only_local = service.get_by_role("button", name="仅本机", exact=True)
+    status = service.locator(".state-mark")
+    domain = service.get_by_label("API 域名或 IP")
+    port = service.get_by_label("API 对外端口")
+    bind = service.get_by_label("API 监听 IP")
+    internal = service.get_by_label("API 监听端口")
+    more = service.locator(".service-more summary")
+    cert = service.get_by_label("证书文件")
+    key = service.get_by_label("私钥文件")
+    expect(status).to_have_text("当前仅本机")
+    expect(direct).to_have_attribute("aria-pressed", "true")
+    expect(bind).to_be_hidden()
+    expect(bind).to_have_value("0.0.0.0")
+    expect(port).to_have_value("9443")
+    expect(cert).to_be_visible()
+    capture("api-default", service)
+    domain.fill("http://example.org")
+    click(service, "启用第三方 API")
+    expect(service.get_by_role("alert")).to_contain_text("HTTPS")
+    domain.fill("https://access.example.org:8443/api/v1")
+    domain.blur()
+    expect(domain).to_have_value("access.example.org")
+    expect(port).to_have_value("8443")
+    expect(service).to_contain_text("https://access.example.org:8443/api/v1")
+    click(service, "启用第三方 API")
+    expect(service.get_by_role("alert")).to_contain_text("证书")
+    cert.fill("/etc/realmctl/fullchain.pem")
+    key.fill("/etc/realmctl/privkey.pem")
+    key.blur()
+    expect(service.get_by_role("alert")).to_be_hidden()
+    capture("api-direct", service)
+    page.emulate_media(color_scheme="dark")
+    capture("api-dark", service, (375, 1370))
+    page.emulate_media(color_scheme="light")
+    click(service, "启用第三方 API")
+    expect(confirm).to_contain_text("0.0.0.0:8443")
+    click(confirm, "取消")
+    expect(status).to_have_text("当前仅本机")
+
+    proxy.click()
+    expect(port).to_have_value("443")
+    expect(bind).to_have_value("127.0.0.1")
+    expect(cert).to_be_hidden()
+    expect(service).to_contain_text("http://127.0.0.1:9443")
+    expect(service).to_contain_text("https://access.example.org/api/v1")
+    capture("api-proxy", service)
+    more.click()
+    bind.fill("0.0.0.0")
+    more.click()
+    click(service, "启用第三方 API")
+    expect(service.get_by_role("alert")).to_contain_text("回环 IP")
+    expect(bind).to_be_visible()
+    expect(confirm).to_have_count(0)
+    bind.fill("127.0.0.1")
+    internal.fill(api_port)
+    direct.click()
+    expect(port).to_have_value("8443")
+    expect(key).to_have_value("/etc/realmctl/privkey.pem")
+    expect(bind).to_have_value("0.0.0.0")
+    expect(internal).to_have_value("")
+    proxy.click()
+    expect(internal).to_have_value(api_port)
     await_api = "http://127.0.0.1:" + api_port
-    click(service, "应用 API 设置")
-    click(confirm, "确认应用")
-    expect(service.locator(".state-mark")).to_contain_text("运行中")
+    click(service, "启用第三方 API")
+    with page.expect_request("**/api/services/api") as pending:
+        click(confirm, "确认应用")
+    assert pending.value.post_data_json["config"] == {
+        "listen": "127.0.0.1:" + api_port,
+        "origin": "https://access.example.org",
+    }
+    expect(status).to_have_text("当前通过反向代理")
+    expect(proxy).to_have_attribute("aria-pressed", "true")
     assert ctx.request.get(await_api + "/api/v1/servers").status == 401
     assert ctx.request.get(await_api + "/api/services").status == 404
     capture("api-config", service)
-    service.get_by_label("启用独立的第三方 API").uncheck()
+
+    # Actual TLS listener, always on the isolated fixture's loopback address.
+    direct.click()
+    more.click()
+    bind.fill("127.0.0.1")
+    internal.fill(api_port)
+    port.fill("8443")
+    cert.fill(pair)
+    key.fill(pair + ".missing")
     click(service, "应用 API 设置")
-    click(confirm, "关闭接口")
-    expect(service.locator(".state-mark")).to_contain_text("未启用")
+    expect(confirm).to_contain_text("OAuth")
+    click(confirm, "确认应用")
+    expect(service.get_by_role("alert")).to_contain_text("私钥")
+    assert ctx.request.get(await_api + "/api/v1/servers").status == 401
+    key.fill(pair)
+    click(service, "应用 API 设置")
+    with page.expect_request("**/api/services/api") as pending:
+        click(confirm, "确认应用")
+    assert pending.value.post_data_json["config"] == {
+        "listen": "127.0.0.1:" + api_port,
+        "origin": "https://access.example.org:8443",
+        "cert": pair,
+        "key": pair,
+    }
+    expect(status).to_have_text("当前直接对外访问")
+    tls_url = "https://127.0.0.1:" + api_port
+    assert ctx.request.get(tls_url + "/api/v1/servers").status == 401
+    metadata = ctx.request.get(tls_url + "/.well-known/oauth-authorization-server")
+    assert metadata.json()["issuer"] == "https://access.example.org:8443"
+    tab("状态")
+    expect(service).to_contain_text("https://access.example.org:8443")
+    tab("第三方 API")
+    expect(direct).to_have_attribute("aria-pressed", "true")
+    expect(bind).to_have_value("127.0.0.1")
+    expect(internal).to_have_value(api_port)
+    expect(port).to_have_value("8443")
+    expect(cert).to_have_value(pair)
+    only_local.click()
+    expect(cert).to_be_hidden()
+    expect(domain).to_be_hidden()
+    expect(service).to_contain_text("http://127.0.0.1:8687/api/v1")
+    click(service, "切换为仅本机")
+    with page.expect_request("**/api/services/api") as pending:
+        click(confirm, "关闭接口")
+    assert pending.value.post_data_json["config"] == {"disabled": True}
+    expect(status).to_have_text("当前仅本机")
+    expect(only_local).to_have_attribute("aria-pressed", "true")
+    capture("api-local", service)
+    direct.click()
+    expect(port).to_have_value("8443")
+    expect(cert).to_have_value(pair)
+    expect(bind).to_have_value("127.0.0.1")
+    expect(internal).to_have_value(api_port)
     page.keyboard.press("Escape")
+
+    # Command line overrides are read-only, including both mode and IP.
+    def flag_config(route):
+        response = route.fetch()
+        data = response.json()
+        data["api"].update(
+            from_flags=True,
+            active=True,
+            config={"origin": "https://access.example.org:443", "listen": "[::1]:8443"},
+        )
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/services", flag_config)
+    show()
+    tab("第三方 API")
+    expect(proxy).to_have_attribute("aria-pressed", "true")
+    expect(direct).to_be_disabled()
+    expect(only_local).to_be_disabled()
+    expect(bind).to_be_disabled()
+    expect(port).to_be_disabled()
+    expect(service).to_contain_text("http://[::1]:8443")
+    expect(service).to_contain_text("https://access.example.org:443/api/v1")
+    expect(service.get_by_role("button", name="应用 API 设置")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(service).to_have_count(0)
+    page.unroute("**/api/services", flag_config)
 
     click(page, "SSH 安装")
     click(deploy, "添加主机")
@@ -166,6 +350,14 @@ def exercise(browser, panel, ssh_port, pin, api_port):
     assert pw not in page.evaluate("()=>JSON.stringify([sessionStorage,localStorage])")
     show()
     tab("登录")
+    expect(service.get_by_label("当前密码")).to_be_hidden()
+    edit = service.get_by_text("修改账号或密码", exact=True)
+    edit.click()
+    expect(service.get_by_role("button", name="更新登录凭据")).to_be_visible()
+    service.get_by_label("新密码", exact=True).fill("discarded-test")
+    edit.click()
+    expect(service.get_by_role("button", name="更新登录凭据")).to_be_hidden()
+    expect(service.get_by_label("新密码", exact=True)).to_have_value("")
     click(service, "绑定验证器")
     factor = page.locator(".factor-sheet[open]")
     seed = factor.locator("bdi").inner_text()
