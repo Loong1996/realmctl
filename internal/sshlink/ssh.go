@@ -1,5 +1,5 @@
 // Package sshlink implements the SSH operations available to the server
-// owner: a tunnel to a local realmctl TLS listener, and a fixed installation and update
+// owner: a pinned peer connection, and a fixed installation and update
 // workflow. No panel or peer may select an arbitrary remote command or SSH flag.
 package sshlink
 
@@ -238,8 +238,9 @@ func (v InventoryView) systemCommand(ctx context.Context, dir, target, forward, 
 
 type tunnel struct {
 	net.Conn
-	cmd  *exec.Cmd
-	once sync.Once
+	cmd     *exec.Cmd
+	once    sync.Once
+	failure chan error
 }
 
 func (t *tunnel) Close() error {
@@ -275,6 +276,14 @@ func (v InventoryView) systemPipe(dir, target, forward string, viaTunnel bool) (
 	if err != nil {
 		return nil, err
 	}
+	return commandPipe(cmd, !viaTunnel)
+}
+
+func commandPipe(cmd *exec.Cmd, classify bool) (net.Conn, error) {
+	var diagnostic capped
+	if classify {
+		cmd.Stderr = &diagnostic
+	}
 	local, remote := net.Pipe()
 	cmd.Stdin = remote
 	stdout, err := cmd.StdoutPipe()
@@ -289,8 +298,52 @@ func (v InventoryView) systemPipe(dir, target, forward string, viaTunnel bool) (
 		return nil, err
 	}
 	t := &tunnel{Conn: local, cmd: cmd}
-	go func() { _, _ = io.Copy(remote, stdout); _ = remote.Close(); _ = cmd.Wait() }()
+	if classify {
+		t.failure = make(chan error, 1)
+	}
+	go func() {
+		n, _ := io.Copy(remote, stdout)
+		_ = remote.Close()
+		err := cmd.Wait()
+		if classify {
+			if err != nil && n == 0 {
+				t.failure <- openSSHFailure(diagnostic.buf.String())
+			}
+			close(t.failure)
+		}
+	}()
 	return t, nil
+}
+
+// OpenSSH reports a refused -W on stderr only after the subprocess
+// exits. Never let a failed TLS exchange trigger a second connection.
+func ForwardFailure(c net.Conn, err error) error {
+	t, ok := c.(*tunnel)
+	if !ok || t.failure == nil || !(errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, io.ErrUnexpectedEOF)) {
+		return err
+	}
+	select {
+	case classified := <-t.failure:
+		if classified != nil {
+			return classified
+		}
+	case <-time.After(time.Second):
+	}
+	return err
+}
+
+func openSSHFailure(text string) error {
+	switch {
+	case strings.Contains(text, "Host key verification failed"), strings.Contains(text, "REMOTE HOST IDENTIFICATION HAS CHANGED"):
+		return errHostKey
+	case strings.Contains(text, "Permission denied"):
+		return errAuth
+	case strings.Contains(text, "connect failed:"), strings.Contains(text, "Connection closed by UNKNOWN"), strings.Contains(text, "Connection closed by remote host"):
+		return errConnect
+	case strings.Contains(text, "stdio forwarding failed"):
+		return ErrForwardDenied
+	}
+	return nil
 }
 
 // Never send remote stderr, installation output or one-time codes to a log.

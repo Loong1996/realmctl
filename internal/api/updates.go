@@ -383,7 +383,7 @@ func (s *Server) runUpdates(job *SSHJob, plans []*sshlink.UpdatePlan) {
 		stage := func(name string) { q.Lock(); row.Stage = name; q.Unlock() }
 		result := plans[i].Execute(ctx, dir, row.Host, stage)
 		success := result.State == "succeeded" || result.State == "unchanged"
-		var paired string
+		var paired peers.ServerView
 		if success && plans[i].Request.Pair != "" {
 			stage("原服务已就绪，正在通过 SSH 配对")
 			var err error
@@ -399,8 +399,9 @@ func (s *Server) runUpdates(job *SSHJob, plans []*sshlink.UpdatePlan) {
 			row.Adopted = true
 			if success {
 				row.Outcome, row.Stage = "succeeded", "已接管，保留原授权"
-				if paired != "" {
-					row.Server, row.Linked, row.Stage = paired, true, "已接管并配对"
+				if paired.ID != "" {
+					row.SSHMode = paired.SSHMode
+					row.Server, row.Linked, row.Stage = paired.ID, true, "已接管并配对"
 				}
 			}
 		}
@@ -488,28 +489,28 @@ func (s *Server) refreshUpdate(w http.ResponseWriter, r *http.Request) {
 
 // An adoption may grant a new link, but must not replace an existing one
 // or change the role of any controller already managing the same instance.
-func (s *Server) pairAdopted(ctx context.Context, p *sshlink.UpdatePlan, host string) (string, error) {
+func (s *Server) pairAdopted(ctx context.Context, p *sshlink.UpdatePlan, host string) (peers.ServerView, error) {
 	code, err := p.Invite(ctx, s.Engine.DataDir, host)
 	if err != nil {
-		return "", err
+		return peers.ServerView{}, err
 	}
 	id := peers.InvitationServer(code)
 	if id == "" || (p.Request.Site.Peer != "" && p.Request.Site.Peer != id) {
-		return "", errors.New("证书与预检身份不符")
+		return peers.ServerView{}, errors.New("证书与预检身份不符")
 	}
 	for _, existing := range s.Engine.Store.Snapshot().Servers {
 		if existing.ID == id || existing.SSH == host {
-			return "", errors.New("配对关系已经改变，原授权保留")
+			return peers.ServerView{}, errors.New("配对关系已经改变，原授权保留")
 		}
 	}
 	name := strings.TrimSpace(host)
 	if len([]rune(name)) > 64 {
 		name = ""
 	}
-	remote, err := s.Peers.ConnectSSH(ctx, code, name, host)
+	remote, err := s.Peers.ConnectManagedSSH(ctx, code, name, host)
 	if err != nil {
-		return "", err
+		return peers.ServerView{}, err
 	}
 	s.fleetCache.invalidate(remote.ID)
-	return remote.ID, nil
+	return remote, nil
 }

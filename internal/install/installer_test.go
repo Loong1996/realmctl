@@ -48,6 +48,7 @@ echo "$1" >>"$HOME/executions"
 case "$1" in
  version) echo v0.3.0;;
  realm)
+    echo "$REALMCTL_MIRROR" >"$HOME/engine-source"
     if [ "$FAIL_REALM" = yes ]; then exit 5; fi
     printf engine > "$(dirname "$0")/realm"
     chmod 755 "$(dirname "$0")/realm"
@@ -61,6 +62,7 @@ esac
 	write("sums", manifest)
 	write("curl", `#!/bin/sh
 set -eu
+opts=$*
 while [ "$1" != -o ];do shift;done
 out=$2
 url=$3
@@ -69,6 +71,11 @@ case "$url" in
  https://github.com/Loong1996/realmctl/releases/*/SHA256SUMS)
    if [ "$NO_SUMS" = yes ];then exit 1;fi
    cp "$HOME/sums" "$out";;
+ https://gh-proxy.com/*)
+   case "$opts" in *"--connect-timeout 6 --max-time 300"*"--speed-time 12 --retry 0"*) ;; *) exit 6;; esac
+   if [ "$MIRROR_TEST" = healthy ];then cp "$HOME/verified" "$out";else printf bad >"$out";fi;;
+ https://ghfast.top/*)
+   if [ "$MIRROR_TEST" = corrupt ];then cp "$HOME/verified" "$out";else exit 2;fi;;
  https://mirror.example/*) printf bad >"$out";;
  https://github.com/Loong1996/realmctl/releases/download/v0.3.0/realmctl-linux-arm64|https://github.com/Loong1996/realmctl/releases/download/v0.4.0/realmctl-linux-arm64)
    if [ "$BAD" = yes ];then printf bad >"$out";else cp "$HOME/verified" "$out";fi;;
@@ -95,7 +102,7 @@ exec /bin/mv "$@"
 		t.Helper()
 		cmd := exec.Command("sh", script)
 		cmd.Dir = tmp
-		cmd.Env = append([]string{"PATH=" + tmp + ":" + os.Getenv("PATH"), "TMPDIR=" + tmp, "HOME=" + tmp, "REALMCTL_HOME=" + dest, "REALMCTL_COMPLETION=0", "FAIL_REALM=no", "NO_SUMS=no", "BAD=no", "SWITCH=normal"}, args...)
+		cmd.Env = append([]string{"PATH=" + tmp + ":" + os.Getenv("PATH"), "TMPDIR=" + tmp, "HOME=" + tmp, "REALMCTL_HOME=" + dest, "REALMCTL_COMPLETION=0", "FAIL_REALM=no", "NO_SUMS=no", "BAD=no", "MIRROR_TEST=down", "SWITCH=normal"}, args...)
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != ok {
 			t.Fatalf("%v: %v %s", args, err, out)
@@ -108,7 +115,7 @@ exec /bin/mv "$@"
 		return string(out)
 	}
 	preview := run(true, "REALMCTL_CHECK_ONLY=1", "REALMCTL_INSTALL_DEPS=1", "REALMCTL_COMPLETION=1")
-	if !strings.Contains(preview, "v0.3.0") || !strings.Contains(preview, "将新安装") || !strings.Contains(preview, "仅检查") {
+	if !strings.Contains(preview, "自动镜像") || !strings.Contains(preview, "v0.3.0") || !strings.Contains(preview, "将新安装") || !strings.Contains(preview, "仅检查") {
 		t.Fatal(preview)
 	}
 	if _, err = os.Lstat(dest); !os.IsNotExist(err) {
@@ -126,8 +133,42 @@ exec /bin/mv "$@"
 	if got := read("urls"); !strings.Contains(got, "releases/latest/download/SHA256SUMS") || !strings.Contains(got, "download/v0.3.0/realmctl-linux-arm64") {
 		t.Fatal(got)
 	}
+	sequence := strings.Fields(read("urls"))
+	if len(sequence) != 5 || !strings.HasPrefix(sequence[0], "https://github.com/") || !strings.HasSuffix(sequence[0], "SHA256SUMS") ||
+		!strings.HasPrefix(sequence[1], "https://gh-proxy.com/") || !strings.HasPrefix(sequence[2], "https://ghfast.top/") ||
+		!strings.HasPrefix(sequence[3], "https://api.gitproxy.dev/") || !strings.HasPrefix(sequence[4], "https://github.com/") {
+		t.Fatal("expected official manifest and automatic mirror fallback", sequence)
+	}
 	if read("test install/realmctl") != fixture || read("test install/realm") != "engine" {
 		t.Fatal("fresh install failed")
+	}
+	if read("engine-source") != "auto\n" {
+		t.Fatal("automatic source not propagated to the engine")
+	}
+	run(true, "REALMCTL_MIRROR=direct", "REALMCTL_INSTALL_REALM=always")
+	if read("engine-source") != "direct\n" {
+		t.Fatal("direct mode not propagated to the engine")
+	}
+	for _, tc := range []struct {
+		env, last string
+		count     int
+	}{
+		{"MIRROR_TEST=healthy", "gh-proxy.com", 2},
+		{"MIRROR_TEST=corrupt", "ghfast.top", 3},
+		{"REALMCTL_MIRROR=direct", "github.com", 2},
+	} {
+		write("test install/realmctl", "old")
+		write("urls", "")
+		run(true, tc.env)
+		urls := strings.Fields(read("urls"))
+		if len(urls) != tc.count || !strings.HasPrefix(urls[len(urls)-1], "https://"+tc.last+"/") || read("test install/realmctl") != fixture {
+			t.Fatal(tc.env, urls)
+		}
+	}
+	write("urls", "")
+	run(false, "NO_SUMS=yes", "MIRROR_TEST=healthy")
+	if got := read("urls"); got != "https://github.com/Loong1996/realmctl/releases/latest/download/SHA256SUMS\n" {
+		t.Fatal("missing official manifest must stop all downloads", got)
 	}
 	// A repeat installation must not replace the inode used by systemd.
 	current := filepath.Join(dest, "realmctl")

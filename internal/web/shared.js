@@ -3,6 +3,7 @@ import { h, button, sheet, busy, errorLine, showError } from "./ui.js";
 import { request } from "./api.js";
 
 export const roles = { admin: "管理员", manage: "可管理", operate: "仅启停", read: "只读" };
+export const sshMode = mode => mode === "session" ? "SSH 专用会话" : mode === "forward" ? "SSH 隧道" : "SSH";
 export const keyOf = id => id === "local" ? "" : id;
 export const urlFor = (id, path) => keyOf(id) ? "/api/peers/servers/" + encodeURIComponent(id) + path.slice(4) : path;
 export const call = (id, path, method = "GET", data, revision, signal) => request(urlFor(id, path), method, data, signal, revision);

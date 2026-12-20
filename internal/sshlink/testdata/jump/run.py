@@ -21,6 +21,16 @@ parser.add_argument(
     action="store_true",
     help="use isolated password accounts and test systemd management",
 )
+parser.add_argument(
+    "--no-forward",
+    action="store_true",
+    help="disable AllowTcpForwarding in the disposable target, keep the jump unchanged",
+)
+parser.add_argument(
+    "--retry-pairing",
+    action="store_true",
+    help="reproduce the v0.6.0 pending enrollment before upgrading the manager",
+)
 parser.add_argument("--realm-archive", type=Path, required=True)
 parser.add_argument(
     "--adopt",
@@ -42,12 +52,18 @@ parser.add_argument(
     help="optional local image with Playwright Firefox and node user to exercise actual panel",
 )
 args = parser.parse_args()
+if args.retry_pairing and not (
+    args.adopt and args.password and args.no_forward and not args.fail_once
+):
+    parser.error("Use --retry-pairing with --adopt --password --no-forward and v0.6.0.")
 if args.adopt and not args.previous:
     parser.error("--adopt requires --previous")
 if not args.adopt and (args.fail_once or args.custom_data or args.browser_image):
     parser.error("Use --adopt with these options.")
 if args.previous and args.password and not args.adopt:
     parser.error("Test legacy upgrades and password login separately.")
+if args.no_forward and args.previous and not args.adopt:
+    parser.error("An old manager cannot install with forwarding disabled. Use --adopt.")
 if args.realm_archive.name != "realm-aarch64-unknown-linux-musl.tar.gz":
     raise SystemExit("expected official Realm arm64 archive")
 prefix = "rctl-ix-" + secrets.token_hex(6)
@@ -112,6 +128,10 @@ def manager(binary):
         "-ec",
         f"cp /lab/{binary} /tmp/realmctl && cp /lab/realm-*.tar.gz /tmp/ && chmod 700 /tmp/realmctl",
     )
+    start_manager()
+
+
+def start_manager():
     docker(
         "exec",
         "-d",
@@ -135,6 +155,23 @@ def manager(binary):
         ),
         "manager ready",
         20,
+    )
+
+
+def stop_manager():
+    command("sh", "-ec", 'kill -TERM "$(cat /tmp/pid)"')
+    wait_for(
+        lambda: (
+            command(
+                "sh",
+                "-ec",
+                '! kill -0 "$(cat /tmp/pid)" 2>/dev/null || grep -q zombie /proc/$(cat /tmp/pid)/status',
+                ok=False,
+            ).returncode
+            == 0
+        ),
+        "old manager exit",
+        25,
     )
 
 
@@ -165,6 +202,24 @@ def manage(action):
     command("python3", "/lab/manage.py", action)
 
 
+def verify_mode():
+    peers = json.loads(
+        command("/tmp/realmctl", "--data", "/tmp/ctl", "--json", "peer", "list").stdout
+    )["servers"]
+    mode = "session" if args.no_forward else "forward"
+    assert len(peers) == 1 and peers[0].get("ssh_mode") == mode, "wrong SSH transport"
+    msg("verified paired SSH transport: " + mode)
+
+
+def sshd_state():
+    if args.no_forward:
+        ssh("sshd -T | grep -q '^allowtcpforwarding no$'")
+    return ssh(
+        "sha256sum /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*; "
+        "systemctl show -p MainPID ssh"
+    ).stdout
+
+
 def boot(path):
     for source, name in [
         (args.candidate, "new"),
@@ -180,6 +235,8 @@ def boot(path):
     for node in (hub, front):
         opts = ["--cap-drop", "ALL", "-e", "REALMCTL_QEMU_FIXTURE=isolated"]
         if node == front:
+            if args.no_forward:
+                opts += ["-e", "REALMCTL_LAB_NO_FORWARD=1"]
             if args.password:
                 opts += ["-e", "REALMCTL_LAB_PASSWORD=1"]
             for cap in [
@@ -436,7 +493,7 @@ def real_panel(program_dir, data_dir, mode="adopt"):
         "--password-stdin",
         stdin=key + "\n",
     )
-    if mode == "adopt":
+    if mode in ("adopt", "retry"):
         docker(
             "exec",
             "-d",
@@ -487,12 +544,15 @@ def real_panel(program_dir, data_dir, mode="adopt"):
         program_dir,
         data_dir,
         mode,
+        "session" if args.no_forward else "forward",
         stdin=key + "\n",
         timeout=515,
     )
     assert "PASS actual web panel" in r.stdout
     msg(
-        "Firefox: real failed preflight to preview, permission, adoption and open server"
+        "Firefox: resumed v0.6.0 pairing with original host and permission"
+        if mode == "retry"
+        else "Firefox: real failed preflight to preview, permission, adoption and open server"
         if mode == "adopt"
         else "Firefox: explicit rollback of adopted service"
     )
@@ -501,7 +561,7 @@ def real_panel(program_dir, data_dir, mode="adopt"):
 def adoption():
     if not args.password:
         configure(True)
-    manager("new")
+    manager("old" if args.retry_pairing else "new")
     if args.password:
         password_jump()
     else:
@@ -537,36 +597,76 @@ def adoption():
     wait_for(lambda: ssh(ctl + "status", ok=False).returncode == 0, "manual service")
     msg("existing systemd installation " + location + " with data in " + data)
     ssh(ctl + "rule add --listen 127.0.0.1:19966 --remote 127.0.0.1:19145 >/dev/null")
+    if args.retry_pairing:
+        assert command("/tmp/realmctl", "version").stdout.strip() == "v0.6.0"
+        for port in (19967, 19968):
+            ssh(
+                ctl
+                + f"rule add --listen 127.0.0.1:{port} --remote 127.0.0.1:19145 >/dev/null"
+            )
+        old = cli("adopt", "--pair", "manage", "--confirm", "ix", ok=False)
+        failed = json.loads(old.stdout)["items"][0]
+        assert old.returncode and failed["outcome"] == "pair_failed"
+        assert "SSH 管理隧道不可用" in failed["error"]
+        state = json.loads(ssh(ctl + "peer list --json").stdout)
+        assert state["running"] and not state["controllers"]
+        assert state["listen"] == "127.0.0.1:8688"
+        msg(
+            "reproduced v0.6.0 installed but unpaired, 3 rules, SSH forwarding disabled"
+        )
+        stop_manager()
+        manager("new")
+        assert json.loads(cli("status").stdout)["items"][0]["outcome"] == "pair_failed"
+        msg("manager restart retained password inventory and failed pairing record")
+    # The regular DNS timer refreshes last_resolve even with no domains.
+    # A slow QEMU run may span that tick. Check every other field, including
+    # events, rules, grants and credentials, without printing the state.
+    digest = """import hashlib,json,sys
+state=json.load(sys.stdin)
+state.pop("last_resolve", None)
+print(hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest())"""
     check = (
         cd
-        + "sha256sum realmctl "
-        + data
-        + "/state.json realm;systemctl show -p MainPID realmctl"
+        + "set -e; sha256sum realmctl; python3 -c "
+        + quote(digest)
+        + " <"
+        + quote(data + "/state.json")
+        + "; sha256sum realm; systemctl show -p MainPID realmctl; sha256sum "
+        + quote(data + "/state.json")
     )
     before = ssh(check).stdout
-    for op in [("install", "--manage", "ix"), ("upgrade", "--dry-run", "ix")]:
-        result = cli(*op, ok=False)
+
+    def verify_preserved():
+        current = ssh(check).stdout
+        assert len(current.splitlines()) == 5
+        assert current.splitlines()[:4] == before.splitlines()[:4]
+        if current != before:
+            msg("scheduled DNS heartbeat changed, all other fields and PID preserved")
+
+    if not args.retry_pairing:
+        for op in [("install", "--manage", "ix"), ("upgrade", "--dry-run", "ix")]:
+            result = cli(*op, ok=False)
+            assert (
+                result.returncode
+                and json.loads(result.stdout)["items"][0]["needs_adoption"]
+            )
+        v = json.loads(cli("adopt", "--pair", "manage", "ix").stdout)
+        row = v["items"][0]
         assert (
-            result.returncode
-            and json.loads(result.stdout)["items"][0]["needs_adoption"]
+            v["preview"]
+            and v["can_apply"]
+            and row["directory"] == location
+            and row["data_dir"] == data
         )
-    v = json.loads(cli("adopt", "--pair", "manage", "ix").stdout)
-    row = v["items"][0]
-    assert (
-        v["preview"]
-        and v["can_apply"]
-        and row["directory"] == location
-        and row["data_dir"] == data
-    )
-    assert (
-        row["from"] == command("/lab/old", "version").stdout.strip()
-        and row["rules"] == 1
-    )
-    assert ssh(check).stdout == before
-    ssh(cd + "test ! -e .upgrades && test ! -e " + data + "/peer-identity.pem")
-    msg(
-        "non-managed installation identified, preview retained live files, PID and permissions"
-    )
+        assert (
+            row["from"] == command("/lab/old", "version").stdout.strip()
+            and row["rules"] == 1
+        )
+        verify_preserved()
+        ssh(cd + "test ! -e .upgrades && test ! -e " + data + "/peer-identity.pem")
+        msg(
+            "non-managed installation identified, preview retained live files, PID and permissions"
+        )
     if args.fail_once:
         # Fail *only* this disposable guest's first attempt to run a different
         # executable. systemd must be able to recover the original build.
@@ -603,7 +703,7 @@ c.close()""",
         assert (
             rejected["outcome"] == "failed" and "自预览后发生变化" in rejected["error"]
         ), rejected.get("error")
-        assert ssh(check).stdout == before
+        verify_preserved()
         msg("superseded review refused before any program switch")
         r = cli("adopt", "--pair", "manage", "--confirm", "ix", ok=False)
         row = json.loads(r.stdout)["items"][0]
@@ -623,13 +723,16 @@ c.close()""",
         )
 
     if args.browser_image:
-        real_panel(location, data)
+        real_panel(location, data, "retry" if args.retry_pairing else "adopt")
     else:
         row = json.loads(cli("adopt", "--pair", "manage", "--confirm", "ix").stdout)[
             "items"
         ][0]
         assert row["outcome"] == "succeeded" and row["linked"]
     ssh(ctl + "rule list --json |grep -q 19966")
+    if args.retry_pairing:
+        for port in (19967, 19968):
+            ssh(ctl + f"rule list --json |grep -q {port}")
     ssh(
         cd
         + "test ! -e .ssh-managed && test -f "
@@ -641,6 +744,7 @@ c.close()""",
     msg(
         "upgrade paired, active rule, service paths, permissions and original Realm preserved, private backups available"
     )
+    verify_mode()
     echo_service()
     manage("create")
     echo()
@@ -658,12 +762,24 @@ c.close()""",
     assert ssh("systemctl show -p MainPID realmctl").stdout == before_repeat
     manage("read")
     msg("repeat adoption did not restart or downgrade existing grant")
+    if args.retry_pairing:
+        stop_manager()
+        start_manager()
+        manage("read")
+        verify_mode()
+        msg("dedicated session works after manager restart without re-pairing")
+        return
     if args.browser_image:
         real_panel(location, data, "rollback")
     else:
         cli("rollback", "ix")
     assert before.splitlines()[0] == ssh(cd + "sha256sum realmctl").stdout.strip()
-    manage("read")
+    if args.no_forward:
+        # v0.6.0 has no dedicated session. Its policy still blocks -W.
+        manage("denied")
+        msg("unsupported old version remained inaccessible with forwarding disabled")
+    else:
+        manage("read")
     echo()
     msg(
         "manual rollback restored exact program and preserved subsequent rules, quotas, credentials and links"
@@ -671,6 +787,7 @@ c.close()""",
     cli("upgrade", "ix")
     manage("read")
     echo()
+    verify_mode()
     msg("subsequent normal upgrade works for adopted instance")
 
 
@@ -690,25 +807,14 @@ def lifecycle():
         prepare_jump()
     cli("install", "--manage", "--meter", "ix")
     msg("offline install, managed role, mTLS pair, metering enabled")
+    if not args.previous:
+        verify_mode()
     echo_service()
     manage("create")
     echo()
-    msg("management via loopback tunnel, real TCP echo through Realm and quota set")
+    msg("management via authenticated SSH, real TCP echo through Realm and quota set")
     if args.previous:
-        command("sh", "-ec", 'kill -TERM "$(cat /tmp/pid)"')
-        wait_for(
-            lambda: (
-                command(
-                    "sh",
-                    "-ec",
-                    '! kill -0 "$(cat /tmp/pid)" 2>/dev/null || grep -q zombie /proc/$(cat /tmp/pid)/status',
-                    ok=False,
-                ).returncode
-                == 0
-            ),
-            "old manager exit",
-            25,
-        )
+        stop_manager()
         configure(False)
         manager("new")
         prepare_jump()
@@ -764,7 +870,10 @@ docker("network", "create", "--internal", prefix)
 try:
     with tempfile.TemporaryDirectory(prefix="realmctl-ix-") as temp:
         boot(Path(temp))
+        original_sshd = sshd_state()
         lifecycle()
+        assert sshd_state() == original_sshd, "sshd changed"
+        msg("sshd configuration checksums, policy and PID preserved")
         print("PASS disposable jump lifecycle")
 except BaseException:
     if front in created:

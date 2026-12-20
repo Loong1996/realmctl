@@ -2,7 +2,7 @@ import { readInventory } from "./ssh-hosts.js";
 import { request } from "./api.js";
 import { icon } from "./icons.js";
 import { button, confirmAction, formatTime, h, segment } from "./ui.js";
-import { check, checked, field, hint, line, pick, selection, workSheet } from "./shared.js";
+import { check, checked, sshMode, field, hint, line, pick, selection, workSheet } from "./shared.js";
 
 const url = "/api/ssh/updates";
 const nameOf = action => ({upgrade:"升级",adopt:"接管",rollback:"回滚"})[action] || "更新";
@@ -19,10 +19,12 @@ function serviceDetails(row, job) {
     field("数据目录",h("bdi",{},row.data_dir)),
     field("原有规则",(row.rules || 0) + " 条"),
     job.action==="adopt" && field("SSH 管理",pairing),
-    job.action==="adopt" && field("服务变更", row.same_build ? "相同构建，无需重启" : "备份后原地升级并重启"));
+    row.ssh_mode && field("连接方式", sshMode(row.ssh_mode)),
+    job.action==="adopt" && field("服务变更", row.same_build ? "相同构建，无需重启"
+      : row.outcome === "succeeded" ? "已备份并原地升级" : "备份后原地升级并重启"));
 }
 
-const stateOf = row => row.error ? (["unknown", "skipped", "rolled_back"].includes(row.outcome) ? "attention" : "failure")
+const stateOf = row => row.error ? (["unknown", "skipped", "rolled_back", "pair_failed"].includes(row.outcome) ? "attention" : "failure")
   : ["succeeded", "ready", "unchanged"].includes(row.outcome) ? "ready" : "waiting";
 const symbols = { ready: "check", failure: "warning", attention: "info", waiting: "clock" };
 
@@ -54,7 +56,7 @@ export function openUpdates(ctx, entry = null) {
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", "SSH 更新任务");
   let revision, hosts = [], selected = [], action = "upgrade", version = "current", tag = "", parallel = "1", pilot = "";
-  let timer, expires, latest, lastCheck, adoption = false;
+  let timer, expires, latest, lastCheck, adoption = false, session = false;
   let pair = entry?.pair || "read";
   let requested = entry?.hosts;
   let watching = "";
@@ -69,6 +71,10 @@ export function openUpdates(ctx, entry = null) {
     pilot = selected[0] || "";
     version = "current";
     configure();
+  }
+  function retryPair(job, rows) {
+    pair = job.pair === "manage" ? "manage" : "read";
+    selectAction("adopt", rows.map(row => row.host));
   }
   const stop = () => { clearTimeout(timer); clearTimeout(expires); };
   dlg.addEventListener("close", stop, { once: true });
@@ -95,7 +101,18 @@ export function openUpdates(ctx, entry = null) {
     permission.onchange=()=>{ pair=permission.value; };
     const pairing=h("div",{class:"adopt-form group"},
       field("接管后配对",permission),
-      hint("要修改远端规则请选择「可管理」。已配对的服务器保留原授权。新配对只使用 SSH 回环管理端口。"));
+      hint("要修改远端规则请选择「可管理」。已配对的服务器保留原授权。"),
+      session && hint("目标机禁用端口转发时，自动使用 realmctl 专用 SSH 会话。无需修改 sshd 或开放管理端口。"));
+
+    // A failed v0.6.0 enrollment is persisted across a manager upgrade.
+    // Resume only the failed hosts still in inventory, always via a new preview.
+    const pending = adoption && latest?.done && latest.action === "adopt"
+      ? latest.items.filter(row => row.outcome === "pair_failed" && !row.linked && hosts.includes(row.host)) : [];
+    const resume = pending.length ? h("section", { class: "group resume-pair" },
+      h("span", { class: "resume-icon" }, icon("link", 18)),
+      h("div", {}, h("strong", {}, pending.length === 1 ? pending[0].host + " 待配对" : pending.length + " 台服务器待配对"),
+        hint("沿用 SSH 登录信息，确认版本和权限后再更新配对。")),
+      button("继续配对", null, () => retryPair(latest, pending), "primary")) : null;
 
     const list = selection("更新目标", hosts.map(host => check(host, host, selected.includes(host))));
     const count = h("strong");
@@ -122,6 +139,7 @@ export function openUpdates(ctx, entry = null) {
       version = versions.value;
       versionFields.hidden = action !== "upgrade";
       pairing.hidden = action !== "adopt";
+      if (resume) resume.hidden = action === "adopt";
       custom.closest("label").hidden = version !== "custom";
       selected = checked(list);
       count.textContent = "已选 " + selected.length + " / " + hosts.length + " 台";
@@ -143,11 +161,11 @@ export function openUpdates(ctx, entry = null) {
     const recent = lastCheck && button("查看上次预检", "check", () => show(lastCheck), "link update-history");
     const history = latest && button("最近一次" + nameOf(latest.action) + " · " + latest.items.length + " 台", "history",
       () => show(latest), "link update-history");
-    body.replaceChildren(...[(history || recent) && line(history, recent), ...(!hosts.length ? [
+    body.replaceChildren(...[resume, (history || recent) && line(history, recent), ...(!hosts.length ? [
       hint("SSH 清单为空。请先在管理端授权目标主机，再通过「SSH 安装」部署。"),
       h("pre", { class: "update-example" }, "sudo ./realmctl ssh allow ops@edge-b:2222"),
     ] : [mode, help, versionFields, pairing, line(count, all), list, policy,
-      hint("首次只更新一台。自检通过后继续，任何一台失败都会暂停后续批次。")])].filter(Boolean));
+      hosts.length > 1 && hint("首次只更新一台。自检通过后继续，任何一台失败都会暂停后续批次。")])].filter(Boolean));
     body.scrollTop = 0;
     actions(hosts.length ? preview : button("刷新清单", "reload", load, "primary"));
     adjust();
@@ -218,7 +236,8 @@ export function openUpdates(ctx, entry = null) {
     }, null, true), "primary");
     const claim = done && recovery.length && adoption && button(
       recovery.some(row=>row.needs_adoption) ? "接管已有安装" : "重新检查配对","link",
-      () => selectAction("adopt",recovery.map(row=>row.host)), "primary");
+      () => recovery.some(row => row.outcome === "pair_failed")
+        ? retryPair(job, recovery) : selectAction("adopt",recovery.map(row=>row.host)), "primary");
     actions(done && back, canApply && apply, done && unknown && refresh, claim);
     if (canApply) expires = setTimeout(() => show({ ...job, can_apply: false }),
       Math.min(15 * 60 * 1000, Math.max(0, Date.parse(job.expires) - Date.now())));
@@ -237,6 +256,7 @@ export function openUpdates(ctx, entry = null) {
       w.loading();
       const data = await readInventory(w, load);
       adoption = !!data.supports_adoption;
+      session = !!data.supports_ssh_session;
       if (!data.supports_updates) {
         body.replaceChildren(hint("请先更新本机的 realmctl 服务，启用批量升级。"));
         return;

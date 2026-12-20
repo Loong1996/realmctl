@@ -47,10 +47,14 @@ func (c *forwarded) Close() error {
 	c.done.Do(func() { _ = c.client.Close(); _ = c.Conn.Close() })
 	return nil
 }
-func channel(ctx context.Context, client *ssh.Client, address string) (net.Conn, error) {
+func channel(ctx context.Context, client *ssh.Client, address string, final bool) (net.Conn, error) {
 	ch, err := client.DialContext(ctx, "tcp", address)
 	if err != nil {
 		_ = client.Close()
+		var failure *ssh.OpenChannelError
+		if final && errors.As(err, &failure) && failure.Reason == ssh.Prohibited {
+			return nil, ErrForwardDenied
+		}
 		return nil, errors.New("SSH 登录成功，但无法转发到指定端口，请核对目标监听和 SSH 转发权限")
 	}
 	return &forwarded{Conn: ch, client: client}, nil
@@ -76,7 +80,7 @@ func (v InventoryView) socket(ctx context.Context, dir, address, via string) (ne
 	if err != nil {
 		return nil, err
 	}
-	return channel(ctx, client, address)
+	return channel(ctx, client, address, false)
 }
 
 // A read-only handshake stops at the server key. No login credential for
@@ -176,7 +180,7 @@ func (v InventoryView) dialManaged(ctx context.Context, dir, target, forward str
 	if err != nil {
 		return nil, err
 	}
-	return channel(ctx, client, forward)
+	return channel(ctx, client, forward, true)
 }
 
 func (v InventoryView) executeManaged(ctx context.Context, dir, host, script string, in io.Reader, out, diagnostic io.Writer) (int, error) {

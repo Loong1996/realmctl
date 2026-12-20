@@ -34,10 +34,11 @@ type Manager struct {
 	operations http.Handler
 	mu         sync.Mutex
 	srv        *http.Server
+	session    *http.Server
 	identity   *tls.Certificate
 	lastErr    string
 	invites    map[string]invitation
-	transports map[string]*http.Transport
+	transports map[transportKey]*peerTransport
 	callbacks  map[string]context.CancelFunc
 	queues     map[string]chan dispatch
 	pending    map[string]dispatch
@@ -45,7 +46,7 @@ type Manager struct {
 }
 
 func New(store Store, operations http.Handler) *Manager {
-	return &Manager{store: store, operations: operations, invites: make(map[string]invitation), transports: make(map[string]*http.Transport), callbacks: map[string]context.CancelFunc{}, queues: map[string]chan dispatch{}, pending: map[string]dispatch{}}
+	return &Manager{store: store, operations: operations, invites: make(map[string]invitation), transports: make(map[transportKey]*peerTransport), callbacks: map[string]context.CancelFunc{}, queues: map[string]chan dispatch{}, pending: map[string]dispatch{}}
 }
 
 type callerKey struct{}
@@ -92,6 +93,10 @@ func (m *Manager) Close() {
 
 func (m *Manager) closeLocked() {
 	m.invites = make(map[string]invitation)
+	if m.session != nil {
+		_ = m.session.Close()
+		m.session = nil
+	}
 	if m.srv != nil {
 		_ = m.srv.Close()
 		m.srv = nil
@@ -161,28 +166,48 @@ func (m *Manager) listenLocked(raw string) error {
 	if ln == nil {
 		return nil
 	}
+	m.srv = m.serveLocked(ln, addr, identity, false)
+	// No secondary network port. A missing local socket must never prevent
+	// a normal TCP listener from starting.
+	host, _, _ := net.SplitHostPort(addr)
+	if host == "127.0.0.1" || host == "::1" {
+		selector := sessionSelector(fingerprint(identity.Certificate[0]), addr)
+		if local := listenSession(selector); local != nil {
+			m.session = m.serveLocked(local, addr, identity, true)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) serveLocked(ln net.Listener, addr string, identity *tls.Certificate, session bool) *http.Server {
+	handler := m.servePeer
+	if session {
+		handler = m.serveSession
+	}
 	srv := &http.Server{
-		Addr: addr, Handler: http.HandlerFunc(m.servePeer),
+		Addr: addr, Handler: http.HandlerFunc(handler),
 		ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 20 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 32 << 10,
 	}
-	m.srv = srv
 	go func() {
 		err := srv.Serve(tls.NewListener(ln, serverTLS(identity)))
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			m.mu.Lock()
 			if m.srv == srv {
-				m.srv = nil
+				m.closeLocked()
 				m.lastErr = err.Error()
+			} else if m.session == srv {
+				m.session = nil
 			}
 			m.mu.Unlock()
 		}
 	}()
-	return nil
+	return srv
 }
 
 type ServerView struct {
+	SSHMode string `json:"ssh_mode,omitempty"`
 	SSH     string `json:"ssh,omitempty"`
 	Reverse bool   `json:"reverse,omitempty"`
 	Group   string `json:"group,omitempty"`
@@ -193,8 +218,17 @@ type ServerView struct {
 	Created string `json:"created"`
 }
 
-func view(s model.LinkedServer) ServerView {
-	return ServerView{ID: s.ID, SSH: s.SSH, Reverse: s.Reverse, Group: s.Group, Name: s.Name, Address: s.Address, Role: s.Role, Created: s.Created}
+func (m *Manager) viewLocked(s model.LinkedServer) ServerView {
+	v := ServerView{ID: s.ID, SSH: s.SSH, Reverse: s.Reverse, Group: s.Group, Name: s.Name, Address: s.Address, Role: s.Role, Created: s.Created}
+	if s.SSH != "" {
+		for key, tr := range m.transports {
+			if key.id == s.ID && key.ssh == s.SSH && key.addr == s.Address && key.session == s.SSHSession {
+				v.SSHMode = tr.sshMode()
+				break
+			}
+		}
+	}
+	return v
 }
 
 type Directory struct {
@@ -224,7 +258,7 @@ func (m *Manager) Directory() Directory {
 	st := m.store.Snapshot()
 	servers := make([]ServerView, 0, len(st.Servers))
 	for _, s := range st.Servers {
-		servers = append(servers, view(s))
+		servers = append(servers, m.viewLocked(s))
 	}
 	return Directory{
 		Hostname: host, Listen: st.Settings.PeerListen, Running: m.srv != nil,

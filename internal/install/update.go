@@ -22,6 +22,12 @@ const releaseRepo = "Loong1996/realmctl"
 
 const maxSelf = 40 << 20
 
+var autoMirrors = []string{
+	"https://gh-proxy.com/",
+	"https://ghfast.top/",
+	"https://api.gitproxy.dev/",
+}
+
 type UpdateResult struct {
 	Version string
 	Same    bool
@@ -123,6 +129,9 @@ func fetchChecked(ctx context.Context, rawURL, label string, limit int64, check 
 func fetchFirst(ctx context.Context, urls []string, label string, limit int64, check func([]byte) error) ([]byte, string, error) {
 	var last error
 	for i, u := range urls {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
 		fmt.Fprintf(os.Stderr, "正在下载 %s（%s）…\n", label, mirrorHost(u))
 		buf, version, err := fetchVersioned(ctx, u, label, limit)
 		if err == nil && check != nil {
@@ -145,16 +154,12 @@ func fetchFirst(ctx context.Context, urls []string, label string, limit int64, c
 func releaseCandidates(raw string, mirrorsFirst bool) []string {
 	mode := strings.TrimSpace(os.Getenv("REALMCTL_MIRROR"))
 	switch mode {
-	case "", "direct", "off", "github":
+	case "direct", "off", "github":
 		return []string{raw}
 	}
 	var prefixes []string
-	if mode == "auto" {
-		prefixes = []string{
-			"https://gh-proxy.com/",
-			"https://ghfast.top/",
-			"https://api.gitproxy.dev/",
-		}
+	if mode == "" || mode == "auto" {
+		prefixes = autoMirrors
 	} else {
 		u, err := url.Parse(mode)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -197,7 +202,8 @@ func fetchVersioned(ctx context.Context, rawURL, label string, limit int64) ([]b
 	}
 	req.Header.Set("User-Agent", "realmctl")
 	var version string
-	client := githubClient()
+	client, idle := githubClient(rawURL)
+	defer client.CloseIdleConnections()
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" || req.URL.User != nil {
 			return fmt.Errorf("拒绝非 HTTPS 下载重定向")
@@ -221,7 +227,7 @@ func fetchVersioned(ctx context.Context, rawURL, label string, limit int64) ([]b
 	if version == "" && res.Request != nil && res.Request.URL != nil {
 		version = versionFromURL(res.Request.URL)
 	}
-	src := &idleBody{rc: res.Body, idle: 30 * time.Second}
+	src := &idleBody{rc: res.Body, idle: idle}
 	body := &progressReader{r: src, total: res.ContentLength, label: label, out: os.Stderr}
 	buf, err := readLimited(body, limit)
 	if err != nil {
@@ -324,20 +330,29 @@ func replaceFile(path string, data []byte) error {
 	return nil
 }
 
-func githubClient() *http.Client {
+func githubClient(rawURL string) (*http.Client, time.Duration) {
+	// Don't spend the full deployment window on an unresponsive public
+	// mirror. Leave enough time for an active download on a slow link.
+	connect, header, idle := 20*time.Second, 25*time.Second, 30*time.Second
+	for _, prefix := range autoMirrors {
+		if strings.HasPrefix(rawURL, prefix) {
+			connect, header, idle = 6*time.Second, 10*time.Second, 12*time.Second
+			break
+		}
+	}
 	return &http.Client{
 		Timeout: 10 * time.Minute,
 		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{
-				Timeout:   20 * time.Second,
+				Timeout:   connect,
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
-			TLSHandshakeTimeout:   20 * time.Second,
-			ResponseHeaderTimeout: 25 * time.Second,
+			TLSHandshakeTimeout:   connect,
+			ResponseHeaderTimeout: header,
 			ExpectContinueTimeout: time.Second,
 		},
-	}
+	}, idle
 }
 
 // idleBody fails a read that receives nothing for idle, and closes the body so the blocked read can finish.

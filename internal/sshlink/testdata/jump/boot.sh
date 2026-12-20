@@ -36,6 +36,9 @@ if test "${REALMCTL_LAB_PASSWORD:-0}" = 1; then
     sed -i 's/^PasswordAuthentication no/PasswordAuthentication yes/' /tmp/sshd-front.conf
     printf 'PasswordAuthentication yes\nPermitRootLogin yes\n' >/guest/etc/ssh/sshd_config.d/00-test.conf
 fi
+if test "${REALMCTL_LAB_NO_FORWARD:-0}" = 1; then
+    printf 'AllowTcpForwarding no\n' >/guest/etc/ssh/sshd_config.d/00-block.conf
+fi
 /usr/sbin/sshd -f /tmp/sshd-front.conf
 truncate -s 2400M /tmp/disk.ext4
 mkfs.ext4 -Fq -L LAB -d /guest /tmp/disk.ext4

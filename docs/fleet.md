@@ -10,12 +10,13 @@
 | --- | --- | --- |
 | A 可以登录 B 的 SSH，B 没有安装 realmctl | SSH 批量安装并配对 | B 的 SSH 端口 |
 | B 的旧版 realmctl 通过手动或一键脚本安装，需升级 | [接管已有安装并原地升级](adoption.md) | B 的 SSH 端口 |
-| B 已运行新版 realmctl，A 能登录 B 的 SSH | SSH 隧道加配对码 | B 的 SSH 端口 |
+| B 禁用 SSH 端口转发，账号可执行管理命令 | v0.6.1 起，安装或[接管后自动配对](adoption.md#继续上次未完成的配对) | B 的 SSH 端口 |
+| B 已运行新版 realmctl，允许 SSH 转发到回环管理地址 | SSH 隧道加配对码 | B 的 SSH 端口 |
 | A 只能通过已授权的前置访问内网 IX | [SSH 跳板](#通过前置机管理内网-ix) | 前置机的 SSH，前置能访问 IX 的 SSH |
 | A 有到 B 管理地址的路由 | [直连配对](servers.md#第一次配对) | B 的 mTLS 接口 |
 | 只有 B 能主动访问 A | [反向配对](#被控端主动连接) | A 的 mTLS 接口 |
 
-三种管理方式都检查双向证书和逐台授权。A 和 C 可分别获得 B 的只读或管理权限。需要 A、B 相互管理时，分别建立两个方向的授权。每次操作只作用于选中的服务器。A 故障时，B 上已运行的转发可以独立继续，依赖 A 转发流量的业务仍会受影响。
+所有管理方式都检查双向证书和逐台授权。A 和 C 可分别获得 B 的只读或管理权限。需要 A、B 相互管理时，分别建立两个方向的授权。每次操作只作用于选中的服务器。A 故障时，B 上已运行的转发可以独立继续，依赖 A 转发流量的业务仍会受影响。
 
 **管理连接和业务转发相互独立。** 开启 SSH 管理不会创建任何业务端口。要让业务走 A → B → NAS，仍需分别配置两跳转发及各自允许的来源。
 
@@ -45,7 +46,7 @@ Host ix-a
     BatchMode yes
 ```
 
-在前置机的 sshd 上可针对跳板账号限制 `AllowTcpForwarding local`、`PermitOpen 10.22.0.10:6022`，IX 上允许该管理账号向 `127.0.0.1:8688` 转发。只承担跳板的前置机不需要安装额外的代理服务，也不必允许远程执行 shell。IX 的安装、管理程序升级仍需 root 或可执行对应管理操作的非交互 sudo。可参考 [OpenSSH PermitOpen](https://man.openbsd.org/sshd_config#PermitOpen) 和 [ProxyJump 的逐机配置说明](https://man.openbsd.org/ssh_config#ProxyJump)。
+在前置机的 sshd 上可针对跳板账号限制 `AllowTcpForwarding local`、`PermitOpen 10.22.0.10:6022`。前置机到 IX 的 SSH 转发需要保留，IX 自己可以禁用端口转发。只承担跳板的前置机不需要安装额外的代理服务，也不必允许远程执行 shell。IX 的安装、管理程序升级仍需 root 或可执行对应管理操作的非交互 sudo。可参考 [OpenSSH PermitOpen](https://man.openbsd.org/sshd_config#PermitOpen) 和 [ProxyJump 的逐机配置说明](https://man.openbsd.org/ssh_config#ProxyJump)。
 
 ```sh
 # 在管理端执行。先按下文准备对应架构的离线文件并启动 v0.4.0 或更新版本的服务。
@@ -84,7 +85,7 @@ sudo ./realmctl ssh install --manage edge-b
 
 1. 在 A 上运行新版 `realmctl serve`。已有服务升级时，替换程序后重启服务并重新打开面板。请保留原 `data/`。从旧版升级前先检查[全网段白名单](panel-review.md)是否符合预期。
 2. 选择系统 OpenSSH 时，使用运行 **serve 的系统用户** 配置密钥或别名，核对目标机主机密钥，确保该用户的 `known_hosts` 已信任正确的服务器。systemd 服务通常使用 root 的 SSH 环境。该模式不会提交密码或导入私钥。
-3. 目标机需 Linux amd64、arm64 或 armv7，提供 systemd、tar、sha256sum、mktemp、stat 和标准 Unix 工具。新安装需要 root 或已获非交互 sudo 管理权限的 SSH 账号。SSH 服务端需允许到本机 `127.0.0.1:8688` 的 TCP 转发。可用专用账号并按实际端口限制转发目的地。
+3. 目标机需 Linux amd64、arm64 或 armv7，提供 systemd、tar、sha256sum、mktemp、stat 和标准 Unix 工具。新安装需要 root 或已获非交互 sudo 管理权限的 SSH 账号。目标 SSH 服务支持命令执行时，v0.6.1 起自动配对支持 `AllowTcpForwarding no`。仅允许 SFTP 或限制为其他固定命令的账号无法部署。
 4. 将别名或 `用户@地址:SSH端口` 放进清单。IPv6 加方括号。可在一次命令中加入多台。
 
 ```sh
@@ -114,8 +115,8 @@ sudo ./realmctl ssh check - < hosts.txt
 
 - 一次最多选择 64 台，同时处理 3 台。逐台汇报检查、传包、启动和配对结果。失败的主机可单独重试，已完成的主机保留。
 - 新安装位于 `/opt/realmctl`。程序会先在临时目录校验 SHA-256，再安装 realmctl 与 realm，启动并启用 `realmctl.service`。B 的本机控制接口监听 `127.0.0.1:8687`，管理接口监听 `127.0.0.1:8688`，不启动 B 的网页面板。
-- 同一批任务内相同架构共用一份安装包。连接时使用 SSH 转发通道或 [OpenSSH 标准输入输出转发](https://man.openbsd.org/ssh#W)，把管理请求送到 B 的回环接口，内部仍使用 mTLS。SSH 登录通道只用于固定的检查、安装、配对和程序更新步骤，日常管理只允许 realmctl 的指定操作。
-- 检测到其他安装、已有 systemd 单元或新装需要的本机 TCP 端口 8687、8688 被占用时，程序会停止该主机的安装。之前用此功能安装的同一目录可以重新配对，会保留转发配置，按本次选择更新权限。重试不会自动升级目标机的程序。新安装成功但配对失败时，先检查 SSH 转发权限和回环监听，再重试。
+- 同一批任务内相同架构共用一份安装包。连接时使用 SSH 转发通道或 [OpenSSH 标准输入输出转发](https://man.openbsd.org/ssh#W)，把管理请求送到 B 的回环接口，内部仍使用 mTLS。目标机拒绝转发时，已授权安装或接管的新版服务可自动切换为 [SSH 专用会话](operations.md#只开放-ssh-能否管理)。两种方式均保留证书校验和逐次授权检查。
+- 检测到其他安装、已有 systemd 单元或新装需要的本机 TCP 端口 8687、8688 被占用时，程序会停止该主机的安装。之前用此功能安装的同一目录可以重新配对，会保留转发配置，按本次选择更新权限。重试不会自动升级目标机的程序。旧版 SSH 托管安装可先在「批量升级 → 升级」更新，再回到「SSH 安装」重新配对。已接管但未配对时，在「批量升级」点「继续配对」。
 - 未勾选计量时保留目标机已有设置。勾选后会开启端口计量，支持 nftables 或 iptables。实际可用性由目标机的内核和权限决定。
 - 选择「从目标机系统软件源安装缺少的依赖」或在 `ssh install` 中加入 `--deps`，可按需补齐解包、校验、SSH 客户端、CA 证书和计量工具。系统软件源必须可访问。默认关闭，`ssh check` 不会安装软件。详见[系统自检](traffic.md#系统自检)。
 
@@ -130,7 +131,7 @@ sudo ./realmctl peer list
 
 ### 目标机不能访问 GitHub
 
-所有安装包由 A 准备。A 和 B 同为 Linux 同架构时优先使用 A 正在运行的 realmctl。不同架构请在 A 的程序旁放置相应的 `realmctl-linux-amd64`、`realmctl-linux-arm64` 或 `realmctl-linux-armv7` 和匹配的 `SHA256SUMS`。正式版本还可尝试获取同版本的发布包。升级用旧离线包准备的管理端时，请同步更新各架构的程序、`VERSION`、`COMMIT` 和 `SHA256SUMS`。版本不一致时会停止跨架构部署。请保护程序目录，只允许受信任的管理员写入。
+所有安装包由 A 准备。A 需要联网下载程序包时默认使用 `auto` 镜像，校验清单只从 GitHub 官方取得。给运行 `serve` 的进程设置 `REALMCTL_MIRROR=direct` 可关闭镜像。A 和 B 同为 Linux 同架构时优先使用 A 正在运行的 realmctl。不同架构请在 A 的程序旁放置相应的 `realmctl-linux-amd64`、`realmctl-linux-arm64` 或 `realmctl-linux-armv7` 和匹配的 `SHA256SUMS`。正式版本还可尝试获取同版本的发布包。升级用旧离线包准备的管理端时，请同步更新各架构的程序、`VERSION`、`COMMIT` 和 `SHA256SUMS`。版本不一致时会停止跨架构部署。请保护程序目录，只允许受信任的管理员写入。
 
 配套的 [realm v2.9.6 官方压缩包](https://github.com/zhboner/realm/releases/tag/v2.9.6) 也可预先放在 A 的程序旁。不要解压或改名。管理端按程序中固定的 SHA-256 摘要核对压缩包，缺少文件时才尝试下载。
 
@@ -144,7 +145,7 @@ sudo ./realmctl peer list
 
 **需要更新原程序时**，在新版管理端进入「批量升级 → 接管」，或点击预检失败页中的「接管已有安装」。选择是否自动配对，核对旧目录、数据和版本后确认。操作说明和回滚条件见[接管指南](adoption.md)。
 
-**只需配对时**，可以使用下面的方式。
+**手动输入配对码**需要 B 的 SSH 允许转发到回环管理端口。此方式不会运行管理员命令。若转发已禁用，请使用上述安装或接管流程并选择自动配对。
 
 已有服务只需在 B 端启用一次回环管理并生成一次性配对码。若 B 已有非回环的管理监听，请先核对其他控制端的连接方式，避免更换监听地址时中断管理。
 

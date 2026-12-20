@@ -1,6 +1,6 @@
 import { request } from "./api.js";
 import { openDeploy, receiveServer, reverseConnect } from "./administration.js";
-import { line, pick, roles } from "./shared.js";
+import { line, pick, roles, sshMode } from "./shared.js";
 import { icon } from "./icons.js";
 import { h, button, iconButton, segment, sheet, errorLine, showError, busy, confirmAction, copyText, empty } from "./ui.js";
 
@@ -135,7 +135,7 @@ export function openServers(ctx) {
     }, h("span", { class: "sr-only" }, "切换到 "), peerIcon(local ? "monitor" : "server"),
     h("span", { class: "peer-identity" },
       h("strong", {}, name, current && icon("check", 15)),
-      !local && h("small", {}, [server.group, server.ssh ? "SSH · " + server.ssh : server.address].filter(Boolean).join(" · ")), detail), permission(server), icon("next", 15));
+      !local && h("small", {}, [server.group, server.ssh ? sshMode(server.ssh_mode) + " · " + server.ssh : server.address].filter(Boolean).join(" · ")), detail), permission(server), icon("next", 15));
     const edit = ctx.admin && !local && iconButton("编辑连接 " + name, "more", () => editServerForm(server));
     overview(server).then(ov => {
       const state = ov.realm_error || ov.firewall_error ? "同步异常" :
@@ -252,7 +252,7 @@ export function openServers(ctx) {
     } }, h("h3", {}, "连接服务器"),
     h("p", { class: "hint" }, "在被控端的「谁能管理本机」中生成配对码，或在被控端终端执行 realmctl peer invite。只使用来自可信管理员的配对码。"),
     ctx.owner && !ctx.user.legacy && field("连接方式", route,
-      "SSH 仅连接清单主机的回环地址，请使用 127.0.0.1 管理监听生成的配对码。新主机可直接选「SSH 批量安装」。"),
+      "手动配对码使用 SSH 隧道。目标机禁用端口转发时，请从「SSH 批量安装」安装或接管，自动完成配对。"),
     field("服务器名称", name), field("一次性配对码", code),
     h("div", { class: "peer-actions" }, button("取消", null, render, "secondary"), submit)));
     code.focus();

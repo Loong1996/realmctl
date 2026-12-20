@@ -118,6 +118,7 @@ func (s *Server) visibleDirectory(who account) peers.Directory {
 				server.Role = "read"
 			}
 			server.SSH = ""
+			server.SSHMode = ""
 			clean.Servers = append(clean.Servers, server)
 		}
 	}

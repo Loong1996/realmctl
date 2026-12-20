@@ -11,13 +11,13 @@ import (
 func TestRedactedOfflineStatus(t *testing.T) {
 	st := model.NewState()
 	st.Operators = []model.Operator{{Hash: "account-hash"}}
-	st.Servers = []model.LinkedServer{{SSH: "user@private", Certificate: []byte("example")}}
+	st.Servers = []model.LinkedServer{{SSH: "user@private", SSHSession: true, Certificate: []byte("example")}}
 	st.Callbacks = st.Servers
 	raw, err := json.Marshal(redactStatus(st))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"account-hash", "user@private", "ZXhhbXBsZQ==", st.Settings.Token} {
+	for _, name := range []string{"account-hash", "user@private", "ssh_session", "ZXhhbXBsZQ==", st.Settings.Token} {
 		if bytes.Contains(raw, []byte(name)) {
 			t.Fatal("credential metadata in status")
 		}

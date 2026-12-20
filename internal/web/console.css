@@ -105,6 +105,24 @@
 .ssh-existing .hint { margin: 0; }
 .ssh-existing .btn.link, .update-item .open-adopted { min-height: 36px; padding-inline: 2px; }
 .deploy-sheet .report > .primary { margin-top: 12px; }
+.resume-pair {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.resume-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--blue);
+}
+.resume-pair .hint { margin: 4px 0 0; }
 .adopt-form { padding: 14px 16px; }
 .adopt-form .field { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; }
 .adopt-form .hint { margin: 10px 0 0; }
@@ -123,6 +141,8 @@
   .updates-sheet .sheet-actions .btn { min-width: 0; padding-inline: 10px; font-size: 14px; }
   .updates-sheet .sheet-actions .btn .icon { display: none; }
   .updates-sheet .segment button { font-size: 14px; padding-inline: 5px; }
+  .resume-pair { grid-template-columns: auto minmax(0, 1fr); padding: 12px; align-items: start; }
+  .resume-pair .btn { grid-column: 2; justify-self: start; }
   .adopt-form { padding: 12px; }
   .adopt-form .field { grid-template-columns: minmax(0,1fr); gap: 7px; }
 }

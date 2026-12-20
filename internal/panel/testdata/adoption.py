@@ -26,7 +26,7 @@ def exercise(browser, address):
     axe = os.getenv("REALMCTL_TEST_AXE")
     if axe:
         page.evaluate(Path(axe).read_text())
-    target = "GuGuYunVPS"
+    target = "Edge-VPS"
     hosts = [target, "Paris-Backup"]
     latest = None
     current = None
@@ -49,6 +49,7 @@ def exercise(browser, address):
                     "jumps": {},
                     "revision": "inventory-version",
                     "supports_adoption": True,
+                    "supports_ssh_session": True,
                     "supports_updates": True,
                     "job": current,
                 }
@@ -68,6 +69,7 @@ def exercise(browser, address):
                 "adopted": True,
                 "linked": True,
                 "server": "test",
+                "ssh_mode": "session",
             }
             current = latest = {
                 **current,
@@ -106,8 +108,8 @@ def exercise(browser, address):
             "stage": "检查通过",
             "outcome": "ready",
             "arch": "arm64",
-            "from": "v0.6.0" if rollback else "v0.4.0",
-            "to": "v0.4.0" if rollback else "v0.6.0",
+            "from": "v0.6.1" if rollback else "v0.6.0",
+            "to": "v0.6.0" if rollback else "v0.6.1",
             "digest": "b1179e4d78a0",
             "directory": "/root/realmctl",
             "data_dir": "/var/lib/realmctl/data",
@@ -181,6 +183,7 @@ def exercise(browser, address):
     expect(update.get_by_label(target)).to_be_checked()
     expect(update.get_by_label("Paris-Backup")).not_to_be_checked()
     update.get_by_label("接管后配对").select_option("manage")
+    expect(update).to_contain_text("无需修改 sshd")
     check("adopt-pick", update)
     click(update, "检查并预览")
     expect(update).to_contain_text("待接管 1 台")
@@ -201,6 +204,7 @@ def exercise(browser, address):
     click(confirm, "开始接管")
     expect(update).to_contain_text("已接管并配对")
     expect(update.get_by_role("button", name="打开服务器")).to_be_visible()
+    expect(update).to_contain_text("SSH 专用会话")
     check("adopt-success", update)
     click(update, "预览回滚")
     expect(update.get_by_role("button", name="回滚", exact=True)).to_have_attribute(
@@ -209,6 +213,39 @@ def exercise(browser, address):
     click(update, "检查并预览")
     expect(update).to_contain_text("待回滚 1 台")
     assert messages[-1]["action"] == "rollback" and "pair" not in messages[-1]
+    # A previous manager may have left a successful installation with no
+    # pairing. Recover only the failed hosts, never replay a stale approval.
+    page.keyboard.press("Escape")
+    expect(update).to_be_hidden()
+    pending = {
+        **latest["items"][0],
+        "linked": False,
+        "outcome": "pair_failed",
+        "error": "SSH 管理隧道不可用",
+        "stage": "程序已就绪，配对未完成",
+        "ssh_mode": "",
+    }
+    latest = current = {
+        **latest,
+        "items": [
+            pending,
+            {**pending, "host": "removed-host"},
+            {**latest["items"][0], "host": hosts[1]},
+        ],
+    }
+    sent = len(messages)
+    click(page, "批量升级")
+    expect(update).to_contain_text(target + " 待配对")
+    check("adopt-resume", update)
+    click(update, "继续配对")
+    expect(update.get_by_label(target)).to_be_checked()
+    expect(update.get_by_label(hosts[1])).not_to_be_checked()
+    expect(update.get_by_label("接管后配对")).to_have_value("manage")
+    expect(update.locator(".resume-pair")).to_be_hidden()
+    assert len(messages) == sent
+    click(update, "检查并预览")
+    expect(update).to_contain_text("待接管 1 台")
+    assert len(messages) == sent + 1 and messages[-1]["hosts"] == [target]
     assert not errors, errors
     ctx.close()
 

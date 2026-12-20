@@ -29,6 +29,7 @@ type invitation struct {
 }
 
 type pairingOffer struct {
+	SSHSession  bool   `json:"ssh_session,omitempty"`
 	Address     string `json:"address"`
 	Certificate []byte `json:"certificate"`
 	Secret      string `json:"secret"`
@@ -89,7 +90,10 @@ func (m *Manager) invite(address, role string, reverse bool) (Invitation, error)
 	secret := base64.RawURLEncoding.EncodeToString(raw[:])
 	expires := time.Now().Add(inviteLife)
 	m.invites[secret] = invitation{reverse, role, expires}
-	data, err := json.Marshal(pairingOffer{addr, m.identity.Certificate[0], secret})
+	data, err := json.Marshal(pairingOffer{
+		Address: addr, Certificate: m.identity.Certificate[0], Secret: secret,
+		SSHSession: !reverse && m.session != nil && addr == m.srv.Addr,
+	})
 	if err != nil {
 		return Invitation{}, err
 	}
@@ -152,6 +156,16 @@ func (m *Manager) Connect(ctx context.Context, code, alias string) (ServerView, 
 }
 
 func (m *Manager) ConnectSSH(ctx context.Context, code, alias, ssh string) (ServerView, error) {
+	return m.connect(ctx, code, alias, ssh, false)
+}
+
+// ConnectManagedSSH is only for a local administrator's approved installation
+// or adoption. Pasting an invitation can never authorize running a command.
+func (m *Manager) ConnectManagedSSH(ctx context.Context, code, alias, ssh string) (ServerView, error) {
+	return m.connect(ctx, code, alias, ssh, true)
+}
+
+func (m *Manager) connect(ctx context.Context, code, alias, ssh string, managed bool) (ServerView, error) {
 	alias = strings.TrimSpace(alias)
 	if alias != "" && !validName(alias) {
 		return ServerView{}, errors.New("服务器名称请使用 1 到 64 个字符")
@@ -169,13 +183,20 @@ func (m *Manager) ConnectSSH(ctx context.Context, code, alias, ssh string) (Serv
 	if err != nil {
 		return ServerView{}, err
 	}
-	server := model.LinkedServer{SSH: ssh, ID: fingerprint(offer.Certificate), Address: address, Certificate: offer.Certificate}
+	server := model.LinkedServer{
+		SSH: ssh, ID: fingerprint(offer.Certificate), Address: address, Certificate: offer.Certificate,
+		SSHSession: managed && ssh != "" && offer.SSHSession,
+	}
 	hostname, _ := os.Hostname()
 	if !validName(hostname) {
 		hostname = "realmctl"
 	}
 	payload, _ := json.Marshal(claim{Name: hostname, Secret: offer.Secret})
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	timeout := 12 * time.Second
+	if managed {
+		timeout = 40 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	status, raw, err := m.call(ctx, server, http.MethodPost, "/pair", bytes.NewReader(payload), "")
 	if err != nil {
@@ -209,7 +230,9 @@ func (m *Manager) ConnectSSH(ctx context.Context, code, alias, ssh string) (Serv
 	if err != nil {
 		return ServerView{}, fmt.Errorf("对端授权已建立，本机保存失败，请在对端撤销后重试：%w", err)
 	}
-	return view(server), nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.viewLocked(server), nil
 }
 
 // InvitationServer checks the public identity without redeeming the code.

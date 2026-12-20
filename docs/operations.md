@@ -2,7 +2,16 @@
 
 ## 只开放 SSH 能否管理
 
-可以。假设管理端为 A，目标机为 B。A 登录 B 的 SSH 后，使用内置 SSH 通道或 [OpenSSH 的标准输入输出转发](https://man.openbsd.org/ssh#W)连接 B 上的回环管理端口。连接内仍校验双方的 realmctl 身份。B 无需对外开放 8686、8687 或 8688，A 也可以同时管理多台机器。
+可以。只要管理端 A 能登录 B 的 SSH 并执行获准的管理命令，就能通过「SSH 安装」或「接管」部署和配对。B 无需对外开放 8686、8687 或 8688。A 和 B 都在运行 v0.6.1 或更新版本时，自动配对支持两种连接方式。
+
+| 目标机条件 | 面板显示 | 连接方式 |
+| --- | --- | --- |
+| 允许 SSH 转发到管理监听 | SSH 隧道 | 使用内置 SSH 转发或 [OpenSSH 的 `-W`](https://man.openbsd.org/ssh#W) 连接 B 的回环地址 |
+| [`AllowTcpForwarding no`](https://man.openbsd.org/sshd_config#AllowTcpForwarding) 或目标端拒绝转发，允许管理员命令 | SSH 专用会话 | 通过已验证的 [SSH 命令会话](https://www.rfc-editor.org/rfc/rfc4254.html#section-6.5)启动 B 当前运行版本的 `managed-session`，只与本机 realmctl 管理服务通讯 |
+
+自动选择发生在发送配对码或管理请求前。主机密钥、登录凭据或 TLS 身份校验失败会终止连接。不会因业务请求失败而重发写操作，不会修改 sshd、开放其他端口或切换到公网直连。专用会话使用与现有回环管理监听绑定的 [Linux 本地套接字和进程凭据](https://man7.org/linux/man-pages/man7/unix.7.html)，仅接受 realmctl 配对及授权操作。两种方式均校验双向证书。服务逐次检查授权，降权和撤销适用于现有连接。
+
+新的自动配对只在所有者明确执行安装或接管时启用专用会话。手动粘贴的配对码、原有旧版 SSH 连接仍使用隧道，配对码本身不能授权执行命令。SSH 专用会话需要继续保留合法的管理员 SSH 登录及命令执行权限。若使用跳板，跳板须允许到 B 的 SSH 端口。
 
 可在 A 的[面板或 CLI](console.md#用-ssh-安装目标机)核对 B 的主机指纹后保存密码或独立私钥。选择系统 OpenSSH 时请用运行 `serve` 的系统账号核对 B 的主机密钥并配置密钥登录。目标可写 `ops@b.example.org:2222`、`root@[2001:db8::17]:6022` 或 OpenSSH 别名。新别名缺省端口为 22。原始 OpenSSH 目标可以沿用 SSH 配置中的端口。两种方式都要求核对主机密钥。
 
@@ -12,7 +21,7 @@ sudo ./realmctl ssh check ops@b.example.org:2222
 sudo ./realmctl ssh install --manage --meter ops@b.example.org:2222
 ```
 
-以上最后一行供新机器安装或原 SSH 托管目录重新配对，需 Linux、systemd 和 root 或免交互 sudo 权限。预装工具齐全时可离线传包。还需 B 的 sshd 允许转发到 `127.0.0.1:8688`，可按需使用 [AllowTcpForwarding](https://man.openbsd.org/sshd_config#AllowTcpForwarding) 和 [PermitOpen](https://man.openbsd.org/sshd_config#PermitOpen) 限制目的地。检查命令验证安装前置条件，最终配对成功才证明完整转发路径可用。已有手动安装可用[原地接管升级](adoption.md)，也可仅用[SSH 隧道配对](fleet.md#b-已有-realmctl)。
+以上最后一行供新机器安装或原 SSH 托管目录重新配对，需 Linux、systemd 和 root 或免交互 sudo 权限。预装工具齐全时可离线传包。检查环境只验证安装条件，配对成功后可在服务器列表或 `sudo ./realmctl peer list` 查看最近成功的连接方式。已安装过旧版的目标机可用[原地接管升级](adoption.md)。如果曾经接管成功但配对失败，直接在「批量升级」选择[继续配对](adoption.md#继续上次未完成的配对)。
 
 只开放 SSH 可以执行管理操作。客户端要访问 B 的业务端口，还需要从对应来源到该端口的网络通路。若 B 只接受 A 的业务连接，可在云防火墙和 B 的来源白名单中只放行 A 的实际出口地址。管理隧道不会承载普通客户端的转发流量。使用非标准 SSH 端口时请避免将该端口再用作转发监听。
 
@@ -107,6 +116,20 @@ sudo ./realmctl mfa status owner
 - 管理员登记的业务地址决定转发与检测可达范围。第三方不得提交临时探测目标。面向用户的测试站点应与控制接口和落地目标分域，维护可信 DNS 和出站访问限制。有关域名与受限网络地址的风险可参阅 [OWASP 服务端请求伪造防护指南](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)。
 - 按照 [OWASP REST 接口安全建议](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html)，应保护传输、逐次检查访问权限并谨慎管理令牌。使用第三方应用授权代替共享本机控制令牌。不要把令牌写到 URL、代理访问日志或代码仓库。
 - `state.json`、`integrations.json`、`ssh-profiles/`、`panel-account/`、`panel-mfa/` 和 PEM 文件含敏感材料。[凭据存储与恢复](console.md#凭据放在哪里)中列出了各项用途。按私钥保护整个数据目录及备份。运行高权限服务时，程序、配置与父目录仅应允许可信管理员写入。第三方 API 访问审计与有限的登录保护不能代替系统审计、主机更新和独立安全评估。
+
+## 下载加速与校验
+
+从 v0.6.1 起，`realmctl update`、在线安装脚本和管理端下载所需程序包时，`REALMCTL_MIRROR` 默认值为 `auto`。下载 realmctl 时会先从官方 GitHub Release 获取 `SHA256SUMS` 并确定版本。程序包按 `gh-proxy.com`、`ghfast.top`、`api.gitproxy.dev`、GitHub 的顺序尝试。内置镜像使用较短的等待时间，下载或 SHA-256 校验失败就换源。配套的 Realm 压缩包按程序中固定的版本和摘要校验。版本和摘要匹配时会复用已有程序。
+
+镜像能看到下载者的来源地址以及被请求的公开包名。若环境禁止访问第三方镜像，可显式禁用。为面板发起的批量任务指定下载源时，请在管理端的 `serve` 进程环境中设置。系统软件包的安装源不受这个变量控制。
+
+```sh
+sudo ./realmctl update                            # v0.6.1 及后续版本默认自动换源
+sudo env REALMCTL_MIRROR=auto ./realmctl update    # 从 v0.6.0 首次升级
+sudo env REALMCTL_MIRROR=direct ./realmctl update  # 仅 GitHub
+```
+
+上述命令按实际需要选一条。自动镜像不会替代官方校验清单。完全无法访问 GitHub 时可使用已核对的[离线包](https://github.com/Loong1996/realmctl/releases/latest/download/realmctl-offline-linux.tar.gz)。一键脚本还支持同时指定固定的 `REALMCTL_VERSION` 和独立核对过的 `REALMCTL_SHA256`。
 
 ## 升级、备份与回退
 

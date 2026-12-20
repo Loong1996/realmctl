@@ -170,6 +170,9 @@ func (a *app) showSSH(job api.SSHJob) error {
 			target = row.From + " → " + row.To + " " + row.Digest
 		}
 		fmt.Printf("%s  %s  %s  %s\n", row.Host, target, row.Stage, row.Error)
+		if row.SSHMode != "" {
+			fmt.Println("  连接方式", sshModeLabel(row.SSHMode))
+		}
 		if row.Directory != "" {
 			fmt.Printf("  原目录 %s  数据目录 %s  规则 %d 条\n", row.Directory, row.DataDir, row.Rules)
 			if row.Pair != "" {

@@ -167,7 +167,7 @@ func (a *app) peer(args []string) error {
 	for _, s := range out.Servers {
 		address := s.Address
 		if s.SSH != "" {
-			address = "SSH " + s.SSH + " → " + address
+			address = sshModeLabel(s.SSHMode) + " " + s.SSH + " → " + address
 		}
 		if s.Group != "" {
 			address += " · " + s.Group
@@ -183,4 +183,15 @@ func (a *app) peer(args []string) error {
 		fmt.Printf("  %.12s  %s  %s%s\n", c.ID, c.Name, c.Role, mode)
 	}
 	return nil
+}
+
+func sshModeLabel(mode string) string {
+	switch mode {
+	case "session":
+		return "SSH 专用会话"
+	case "forward":
+		return "SSH 隧道"
+	default:
+		return "SSH"
+	}
 }

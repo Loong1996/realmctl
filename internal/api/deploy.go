@@ -34,6 +34,7 @@ type SSHJob struct {
 }
 
 type SSHJobItem struct {
+	SSHMode       string `json:"ssh_mode,omitempty"`
 	linkRevision  string // stays in the in-memory approval only
 	NeedsAdoption bool   `json:"needs_adoption,omitempty"`
 	Directory     string `json:"directory,omitempty"`
@@ -83,7 +84,7 @@ func (s *Server) sshInventory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("ETag", `"`+routes.Revision+`"`)
-	writeJSON(w, 200, map[string]any{"hosts": routes.Hosts, "profiles": routes.Profiles, "jumps": routes.Jumps, "revision": routes.Revision, "job": s.deployments.snapshot(), "supports_updates": true, "supports_adoption": true})
+	writeJSON(w, 200, map[string]any{"hosts": routes.Hosts, "profiles": routes.Profiles, "jumps": routes.Jumps, "revision": routes.Revision, "job": s.deployments.snapshot(), "supports_updates": true, "supports_adoption": true, "supports_ssh_session": true})
 }
 
 func (s *Server) installStatus(w http.ResponseWriter, r *http.Request) {
@@ -188,10 +189,11 @@ func (s *Server) runInstall(job *SSHJob, manage, metering, deps bool, group stri
 					if len([]rune(name)) > 64 {
 						name = ""
 					}
-					v, err = s.Peers.ConnectSSH(ctx, code, name, item.Host)
+					v, err = s.Peers.ConnectManagedSSH(ctx, code, name, item.Host)
 					if err == nil {
 						q.Lock()
 						item.Server = v.ID
+						item.SSHMode = v.SSHMode
 						item.Stage = "已配对"
 						q.Unlock()
 						if group != "" {

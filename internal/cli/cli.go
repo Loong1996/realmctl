@@ -24,12 +24,23 @@ import (
 	"realmctl/internal/ops"
 	"realmctl/internal/panel"
 	"realmctl/internal/paths"
+	"realmctl/internal/peers"
 	"realmctl/internal/store"
 	"realmctl/internal/upgrade"
 	"realmctl/internal/version"
 )
 
 func Run(args []string) int {
+	if len(args) > 0 && args[0] == "managed-session" {
+		if len(args) != 2 {
+			return 2
+		}
+		if err := peers.RunSession(args[1]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
 	dataFlag, jsonOut, rest := extractGlobal(args)
 	if len(rest) == 0 {
 		fmt.Fprint(os.Stderr, usageText())
@@ -257,6 +268,7 @@ func redactStatus(st model.State) model.State {
 	for i := range st.Servers {
 		st.Servers[i].Certificate = nil
 		st.Servers[i].SSH = ""
+		st.Servers[i].SSHSession = false
 	}
 	return st
 }

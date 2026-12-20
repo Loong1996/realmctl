@@ -1,7 +1,7 @@
 #!/bin/sh
 # Linux installer for Loong1996/realmctl. Services are opt-in only.
 # Optional REALMCTL_CHECK_ONLY=1, REALMCTL_VERSION=vX.Y.Z, REALMCTL_HOME, REALMCTL_DATA,
-# REALMCTL_MIRROR, REALMCTL_SHA256 (with a pinned version), REALMCTL_INSTALL_DEPS=1,
+# REALMCTL_MIRROR (auto by default, direct to skip mirrors), REALMCTL_SHA256 (with a pinned version), REALMCTL_INSTALL_DEPS=1,
 # REALMCTL_INSTALL_REALM=auto|always|never, REALMCTL_COMPLETION=0.
 # REALMCTL_INSTALL_SERVICE=1, REALMCTL_INSTALL_PANEL=1, REALMCTL_ENABLE_API=1.
 # An already running service restarts only with REALMCTL_RESTART_SERVICE=1.
@@ -10,7 +10,7 @@ umask 077
 repo=Loong1996/realmctl
 version=${REALMCTL_VERSION:-latest}
 dest=${REALMCTL_HOME:-${HOME:?请设置 HOME 或 REALMCTL_HOME}/realmctl}
-mirror=${REALMCTL_MIRROR:-direct}
+mirror=${REALMCTL_MIRROR:-auto}
 digest=${REALMCTL_SHA256:-}
 engine=${REALMCTL_INSTALL_REALM:-auto}
 deps=${REALMCTL_INSTALL_DEPS:-0}
@@ -176,11 +176,15 @@ trap 'exit 1' HUP INT TERM
 
 fetch() {
   have curl || have wget || fail '请先安装 curl 或 wget。'
+  connect=12 idle=30 retry=1
+  if [ "${4:-}" = auto ]; then
+    connect=6 idle=12 retry=0
+  fi
   if have curl; then
-    curl -q --proto '=https' --proto-redir '=https' --connect-timeout 12 --max-time "$3" \
-      --speed-limit 1024 --speed-time 30 --retry 1 -fsSL -o "$2" "$1"
+    curl -q --proto '=https' --proto-redir '=https' --connect-timeout "$connect" --max-time "$3" \
+      --max-filesize 41943040 --speed-limit 1024 --speed-time "$idle" --retry "$retry" -fsSL -o "$2" "$1"
   else
-    wget --https-only --timeout=30 --tries=2 -q -O "$2" "$1"
+    wget --https-only --timeout="$idle" --tries="$((retry+1))" -q -O "$2" "$1"
   fi
 }
 
@@ -210,7 +214,7 @@ fi
 
 fetch_binary() {
   say "正在下载 $asset（$2）…"
-  if fetch "$1" "$stage/realmctl" 300 &&
+  if fetch "$1" "$stage/realmctl" 300 "${3:-}" &&
      printf '%s  realmctl\n' "$digest" | (cd "$stage" && sha256sum -c -); then
     return 0
   fi
@@ -222,7 +226,8 @@ download() {
   case "$mirror" in
     auto)
       for prefix in https://gh-proxy.com/ https://ghfast.top/ https://api.gitproxy.dev/; do
-        if fetch_binary "$prefix$base/$asset" '镜像'; then return 0; fi
+        host=${prefix#https://}
+        if fetch_binary "$prefix$base/$asset" "镜像 ${host%/}" auto; then return 0; fi
       done ;;
     https://*) if fetch_binary "$mirror$base/$asset" '自定义镜像'; then return 0; fi ;;
   esac
@@ -259,6 +264,13 @@ check_traffic() {
   esac
 }
 say "目标版本 $version · $asset · 目录 $dest"
+if [ "$same" = 0 ] || [ "$need_realm" = 1 ]; then
+  case "$mirror" in
+    auto) say '程序包默认使用自动镜像，下载或校验失败会换源，最后尝试 GitHub。' ;;
+    direct|off|github) say '程序包仅从 GitHub 下载。' ;;
+    *) say '优先使用指定的 HTTPS 镜像。' ;;
+  esac
+fi
 if [ "$service" = 1 ]; then
   case "$version" in v0.[0-4].*|latest) fail '服务安装选项需要 v0.5.0 或更新的正式版本。' ;; esac
   say '将安装或启用核心服务 realmctl.service。'
@@ -327,7 +339,7 @@ if [ "$deps" = 1 ]; then
 fi
 if [ "$need_realm" = 1 ]; then
   say '正在准备校验过的配套 Realm…'
-  "$stage/realmctl" realm install || fail 'Realm 下载失败，原程序未替换。'
+  REALMCTL_MIRROR="$mirror" "$stage/realmctl" realm install || fail 'Realm 下载失败，原程序未替换。'
   [ -x "$stage/realm" ] || fail '未找到配套 Realm。'
 fi
 # The staging directory contains only verified programs. Keep rollback links
@@ -390,5 +402,9 @@ case "$installed" in
   v0.6.*)
     say '管理已有服务可用「全局总览 → 批量升级 → 接管」。选择目标后先检查并预览，确认后原地更新。'
     say '命令行使用 sudo ./realmctl ssh adopt 主机别名 查看接管预览，未指定 --confirm 时不会执行。' ;;
+esac
+case "$installed" in
+  v0.6.0) ;;
+  v0.6.*) say '目标机禁用 SSH 转发时，安装或接管后可自动使用专用会话。上次配对未完成可在「批量升级」点「继续配对」。' ;;
 esac
 if [ "$panel" = 0 ]; then say '本机面板使用 sudo ./realmctl panel --listen 127.0.0.1:8686，远程访问建议通过 SSH 隧道。'; fi

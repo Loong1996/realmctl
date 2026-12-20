@@ -47,6 +47,7 @@ type State struct {
 // Links are directional. The controller stores the peer's public certificate.
 // The managed host stores the pinned identity and permission of each caller.
 type LinkedServer struct {
+	SSHSession  bool   `json:"ssh_session,omitempty"`
 	SSH         string `json:"ssh,omitempty"`
 	Reverse     bool   `json:"reverse,omitempty"`
 	Group       string `json:"group,omitempty"`

@@ -1,10 +1,14 @@
 package install
 
 import (
+	"context"
+	"errors"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,8 +96,13 @@ func TestReleaseCandidates(t *testing.T) {
 	if len(got) != 1 || got[0] != raw {
 		t.Fatal(got)
 	}
+	t.Setenv("REALMCTL_MIRROR", "")
+	defaults := releaseCandidates(raw, true)
 	t.Setenv("REALMCTL_MIRROR", "auto")
 	got = releaseCandidates(raw, true)
+	if !slices.Equal(defaults, got) {
+		t.Fatal("unset mirror should behave like auto", defaults, got)
+	}
 	if len(got) != 4 || got[len(got)-1] != raw || !strings.HasPrefix(got[0], "https://gh-proxy.com/") {
 		t.Fatal(got)
 	}
@@ -151,10 +160,31 @@ func TestOfficialManifestAndMirrorTrust(t *testing.T) {
 		t.Fatal("mismatch")
 	}
 	raw := releaseURL("v0.2.0", "realmctl-linux-amd64")
-	for _, mode := range []string{"", "direct", "http://mirror.invalid", "https://u@mirror.invalid/"} {
+	for _, mode := range []string{"direct", "off", "github", "http://mirror.invalid", "https://u@mirror.invalid/"} {
 		t.Setenv("REALMCTL_MIRROR", mode)
 		if list := releaseCandidates(raw, true); len(list) != 1 || list[0] != raw {
 			t.Fatal(list)
 		}
+	}
+}
+
+func TestMirrorTimingAndCancellation(t *testing.T) {
+	source := releaseURL("v0.6.1", "realmctl-linux-arm64")
+	official, regular := githubClient(source)
+	custom, other := githubClient("https://mirror.example/" + source)
+	if regular != other || custom.Timeout != official.Timeout {
+		t.Fatal("custom mirror lost normal transfer window")
+	}
+	for _, prefix := range autoMirrors {
+		client, idle := githubClient(prefix + source)
+		transport := client.Transport.(*http.Transport)
+		if client.Timeout != official.Timeout || idle >= regular || transport.ResponseHeaderTimeout >= regular || transport.TLSHandshakeTimeout >= regular {
+			t.Fatal("slow public mirror would delay fallback", prefix)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := fetchFirst(ctx, []string{"invalid URL"}, "", 8, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled request tried another source", err)
 	}
 }

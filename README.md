@@ -1,6 +1,6 @@
 # realmctl
 
-通过面板、命令行或第三方应用管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。支持直接配对、SSH 隧道、被控端主动连接和 SSH 批量安装、升级与失败回滚。
+通过面板、命令行或第三方应用管理本机和已授权服务器上的 realm 转发。每台服务器独立运行、保存和应用自己的配置。支持直接配对、SSH 隧道或专用会话、被控端主动连接和 SSH 批量安装、升级与失败回滚。
 
 ```
 来源 → 这台机器（realmctl + realm）→ 下一跳
@@ -8,7 +8,7 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.6.0 发布说明](docs/releases/v0.6.0.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.6.1 发布说明](docs/releases/v0.6.1.md)
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript / PHP 客户端](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
@@ -34,7 +34,7 @@
 
 ## 用自己的应用管理转发
 
-`serve` 常驻提供 Open API v1。面板关闭时，运维平台、脚本和机器人仍可通过应用密钥调用。第三方只连接管理端 A，A 沿用已经配好的 mTLS、SSH 隧道或反向连接管理 B。B 和 C 的授权彼此独立。
+`serve` 常驻提供 Open API v1。面板关闭时，运维平台、脚本和机器人仍可通过应用密钥调用。第三方只连接管理端 A，A 沿用已经配好的 mTLS、SSH 或反向连接管理 B。B 和 C 的授权彼此独立。
 
 例如，在已运行新版 `serve` 的机器上签发一个本机只读密钥并运行示例。请使用能访问该实例数据目录的系统账号，密钥文件必须是新文件。
 
@@ -49,13 +49,15 @@ python3 sdk/python/example.py --key-file ./dashboard.key --server local
 
 ## 批量接入服务器
 
-**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.6.0。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
+**已接管但提示「配对未完成」？** 先升级管理端 A。用本机所有者账号打开「全局总览 → 批量升级 → 继续配对」。核对主机、权限和目录后确认，A 会通过已保存的 SSH 登录信息更新 B 并配对。若没有待配对记录，选择「接管」并勾选 B 即可。[查看恢复步骤](docs/adoption.md#继续上次未完成的配对)
+
+**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.6.1。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
 
 ![接管目标机前核对原程序和数据目录，示例数据](docs/images/adopt-review.webp)
 
 首次接管使用与 A 相同的版本。确认后在 B 备份原程序、配置和服务单元，沿用原路径。程序切换会重启目标服务，自检失败会尝试恢复旧程序。B 已有配对会保留，后续可直接升级或回滚。仅支持可核实身份、运行于 Linux systemd 的 `realmctl.service`。详见[接管条件、预览和回滚](docs/adoption.md)。
 
-如果 A 已运行本版 `serve`，而 B 和 C 只开放 SSH 和业务端口，可在 A 一次完成安装和配对。目标机需 Linux、systemd、root 或免交互 sudo 权限，并允许 SSH 转发到其回环管理端口。下列地址均为示例。
+如果 A 已运行本版 `serve`，而 B 和 C 只开放 SSH 和业务端口，可在 A 一次完成安装和配对。目标机需 Linux、systemd 和可执行管理命令的 root 或免交互 sudo 账号。两端使用 v0.6.1 或更新版本自动配对时，即使目标机设置了 `AllowTcpForwarding no`，也可使用 realmctl 专用 SSH 会话，无需修改 sshd 或开放公网管理端口。下列地址均为示例。
 
 **直接用 SSH 账号密码**。在「全局视图 → SSH 安装 → 添加主机」填写主机别名、地址、端口和账号，通过目标机控制台核对指纹，输入密码后点「保存并测试」。勾选机器、检查环境，再点「安装并配对」。使用命令行也可以完成这四步。
 
@@ -131,15 +133,17 @@ cd /opt/realmctl
 sudo ./realmctl panel account set admin
 ```
 
-**升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.6.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
+**已经有 `update` 命令**时，在原程序目录备份程序和数据，执行 `sudo ./realmctl update`。从 v0.6.0 首次升级，如需镜像加速，执行 `sudo env REALMCTL_MIRROR=auto ./realmctl update`。按提示重启核心服务，重新打开面板。重启可能中断现有连接。
+
+**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.6.1。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.6.0/install.sh -o install-v0.6.0.sh
-less install-v0.6.0.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.6.1/install.sh -o install-v0.6.1.sh
+less install-v0.6.1.sh
 install_dir="$HOME/realmctl"
 data_dir="$install_dir/data"
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.0 REALMCTL_CHECK_ONLY=1 sh install-v0.6.0.sh
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.0 sh install-v0.6.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.1 REALMCTL_CHECK_ONLY=1 sh install-v0.6.1.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.1 sh install-v0.6.1.sh
 ```
 
 脚本核对本机程序的 SHA-256。如果提示流量主文件超过 112 MiB 或近期增量超过 16 MiB，请先阅读[升级与恢复](docs/releases/v0.4.0-upgrade.md)，核对计量历史。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
@@ -147,7 +151,7 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.0 s
 | 选项 | 含义 |
 |---|---|
 | `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
-| `REALMCTL_VERSION=v0.6.0` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_VERSION=v0.6.1` | 选择指定版本。省略时使用最新正式版 |
 | `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
 | `REALMCTL_DATA=/var/lib/realmctl` | 指定数据目录，默认使用安装目录下的 `data/`。显式安装服务时将此路径传给服务，不迁移数据 |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |
@@ -156,8 +160,10 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.6.0 s
 | `REALMCTL_ENABLE_API=1` | 启用核心与独立应用接口。必填 `REALMCTL_API_ORIGIN=https://api.example.org`。`REALMCTL_API_LISTEN` 默认 `127.0.0.1:9443`，由同机反向代理提供 HTTPS。非回环地址另需 `REALMCTL_API_CERT` 和 `REALMCTL_API_KEY` |
 | `REALMCTL_INSTALL_DEPS=1` | 使用本机软件源补齐缺失的系统工具，需 root。默认关闭，也可在安装后执行 `sudo ./realmctl doctor --install` |
 | `REALMCTL_COMPLETION=0` | 跳过 Bash 补全安装 |
-| `REALMCTL_MIRROR=direct` | 默认直连 GitHub。`auto` 对程序包先尝试内置镜像，或设置单个 HTTPS 镜像前缀。校验文件只从 GitHub 取得 |
+| `REALMCTL_MIRROR=auto` | 默认先尝试内置 HTTPS 镜像，下载或校验失败会换源，最后回到 GitHub。设为 `direct` 仅直连，也可指定单个 HTTPS 镜像前缀 |
 | `REALMCTL_SHA256` | 仅配合指定版本，使用从可信渠道核对的对应架构二进制 SHA-256，跳过清单下载 |
+
+从 v0.6.1 起，`update` 和安装脚本默认使用 `auto`。镜像只能提供公开程序包，会看到下载请求和来源地址。安装脚本本身和官方 `SHA256SUMS` 仍从 GitHub 取得。需要完全直连时，使用 `sudo env REALMCTL_MIRROR=direct ./realmctl update` 或 `REALMCTL_MIRROR=direct sh install.sh`。无法获取官方清单时，请用[离线包](https://github.com/Loong1996/realmctl/releases/latest/download/realmctl-offline-linux.tar.gz)或使用独立核对过的固定版本和摘要。
 
 脚本本身需要 curl 或 wget、sha256sum、awk 和常用系统工具。`realmctl update` 也只信任官方校验清单。`realmctl realm install` 使用程序内固定的上游版本和摘要。跨版本升级请先核对[备份与回退步骤](docs/operations.md#升级备份与回退)。
 
@@ -378,7 +384,7 @@ realmctl service install
 
 `dns set` 换成这台机器能问到的 DNS。来源域名和 realm 的下一跳域名都用这份名单。默认是腾讯 `119.29.29.29` 和阿里 `223.5.5.5`。面板的「设置」里也能改。
 
-`update` 下载最新的 realmctl 并换掉当前这个程序。`data/` 不动。已经装了 systemd 服务时，会询问是否马上重启，直接回车就是重启。没装服务时，前台的 `serve` 要自己重新开。
+`update` 默认从镜像下载最新的 realmctl，核对官方 SHA-256 后换掉当前程序。`data/` 不动。已经装了 systemd 服务时，会询问是否马上重启，直接回车就是重启。没装服务时，前台的 `serve` 要自己重新开。
 
 `completion install` 给 bash 加上 Tab 补全。装好后执行 `source ~/.bashrc`，或重新登录。`realmctl` 和 `./realmctl` 后面按 Tab。
 

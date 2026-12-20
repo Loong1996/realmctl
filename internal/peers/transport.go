@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"realmctl/internal/model"
@@ -156,10 +157,25 @@ func (m *Manager) serveOperation(w http.ResponseWriter, r *http.Request, id stri
 	}
 }
 
+type transportKey struct {
+	id, addr, ssh, via string
+	session            bool
+}
+
+type peerTransport struct {
+	*http.Transport
+	mode atomic.Value
+}
+
+func (tr *peerTransport) sshMode() string {
+	s, _ := tr.mode.Load().(string)
+	return s
+}
+
 // A pool is scoped to one certificate, destination and SSH route. No
 // request can reuse a connection from another authenticated server.
-func (m *Manager) transport(identity *tls.Certificate, peer model.LinkedServer, via string) (*http.Transport, error) {
-	key := fingerprint(peer.Certificate) + "|" + peer.Address + "|" + peer.SSH + "|" + via
+func (m *Manager) transport(identity *tls.Certificate, peer model.LinkedServer, via string) (*peerTransport, error) {
+	key := transportKey{fingerprint(peer.Certificate), peer.Address, peer.SSH, via, peer.SSHSession}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if tr := m.transports[key]; tr != nil {
@@ -169,16 +185,12 @@ func (m *Manager) transport(identity *tls.Certificate, peer model.LinkedServer, 
 	if err != nil {
 		return nil, err
 	}
-	tr := &http.Transport{TLSClientConfig: config, TLSHandshakeTimeout: 8 * time.Second,
+	tr := &peerTransport{Transport: &http.Transport{TLSClientConfig: config, TLSHandshakeTimeout: 8 * time.Second,
 		IdleConnTimeout: 25 * time.Second, MaxIdleConnsPerHost: 3, MaxConnsPerHost: 6,
-		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}
+		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}
 	if peer.SSH != "" {
-		tr.TLSHandshakeTimeout = 11 * time.Second
-		if via != "" {
-			tr.TLSHandshakeTimeout = 20 * time.Second
-		}
-		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return sshlink.Dial(ctx, m.store.Dir(), peer.SSH, peer.Address)
+		tr.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return tr.dialSSH(ctx, m.store.Dir(), peer)
 		}
 	}
 	if len(m.transports) >= 256 {
@@ -236,7 +248,10 @@ func (m *Manager) call(ctx context.Context, peer model.LinkedServer, method, pat
 			return 0, nil, errors.New("服务器证书与配对记录不符或已过期，请核对后重新配对")
 		}
 		if peer.SSH != "" {
-			return 0, nil, errors.New("SSH 管理隧道不可用，请核对主机指纹、登录凭据、端口转发权限和回环管理地址")
+			if errors.Is(err, sshlink.ErrForwardDenied) && !peer.SSHSession {
+				return 0, nil, errors.New("目标机未允许 SSH 端口转发。请在「批量升级」将目标机更新至 v0.6.1 或更高版本，再通过「接管」或「安装并配对」启用专用会话")
+			}
+			return 0, nil, sshlink.PeerError(err)
 		}
 		return 0, nil, errors.New("无法连接被控端，请检查管理地址、网络和监听状态")
 	}
@@ -303,7 +318,7 @@ func (m *Manager) ResetSSHPools() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for key, tr := range m.transports {
-		if parts := strings.Split(key, "|"); len(parts) == 4 && parts[2] != "" {
+		if key.ssh != "" {
 			tr.CloseIdleConnections()
 			delete(m.transports, key)
 		}

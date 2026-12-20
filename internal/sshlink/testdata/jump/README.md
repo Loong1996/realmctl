@@ -2,13 +2,13 @@
 
 仅用于本地 ARM64 Docker。初次构建从 Debian 源安装 QEMU、Linux 内核、OpenSSH、systemd 等。运行时使用 Docker 内部网络，不发布宿主端口，不挂载任何用户数据、用户 SSH 目录、生产凭据或 Docker 套接字。管理端和跳板容器只读挂载测试套件自动建立的临时目录。密钥在容器内部临时生成，测试结束移除容器和专用内部网络。
 
-在仓库根目录准备可信的 v0.3.0 至 v0.5.0 ARM64 程序和官方 Realm 2.9.6 ARM64 原始压缩包。管理端会再次核对固定摘要。Linux 来宾在 QEMU 软件模拟中启动，建议为 Docker 留出至少 4 GiB 内存、6 GiB 磁盘。
+在仓库根目录准备可信的 v0.3.0 至 v0.6.0 ARM64 程序和官方 Realm 2.9.6 ARM64 原始压缩包。管理端会再次核对固定摘要。Linux 来宾在 QEMU 软件模拟中启动，建议为 Docker 留出至少 4 GiB 内存、6 GiB 磁盘。
 
 ```sh
 lab=internal/sshlink/testdata/jump
 work=$(mktemp -d)
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
-  -ldflags '-s -w -X realmctl/internal/version.Version=v0.6.0' \
+  -ldflags '-s -w -X realmctl/internal/version.Version=v0.6.1' \
   -o "$work/realmctl" ./cmd/realmctl
 docker build -t realmctl-jump:lab "$lab"
 python3 "$lab/run.py" --image realmctl-jump:lab \
@@ -39,3 +39,18 @@ python3 "$lab/run.py" --image realmctl-jump:lab \
 - `--custom-data` 使用带空格的安装目录和独立数据目录。
 - `--fail-once` 只在临时来宾中更改 systemd 测试单元，先验证过期预览被拒绝，再让新程序第一次启动失败，核对自动恢复旧程序且未配对，最后移除模拟故障并继续。
 - 可组合 `--password` 和 `--browser-image <本机镜像:标签>` 使用主机密钥已核对的两层 SSH 密码登录，在真实 Firefox 面板完成接管和回滚。浏览器镜像需要 node 非特权用户、Python 3、Playwright 及 Firefox。浏览器复用测试管理容器的隔离网络，仅只读挂载测试文件，密码通过标准输入提供。不要在生产机上执行测试脚本。
+
+## 禁用目标机的 SSH 端口转发
+
+`--no-forward` 在隔离来宾首次启动前设置 `AllowTcpForwarding no`。前置机只能连接目标机的 SSH 端口。测试比较来宾 sshd 的有效策略、配置文件摘要和主进程 PID，检查实际配对所选的传输方式、管理权限、真实转发与回滚。旧版回滚后不能用专用会话，重新升级后需能沿用原授权。
+
+```sh
+python3 "$lab/run.py" --image realmctl-jump:lab \
+  --candidate "$work/realmctl" --realm-archive "$REALM_ARM64_ARCHIVE" --no-forward
+python3 "$lab/run.py" --image realmctl-jump:lab \
+  --candidate "$work/realmctl" --realm-archive "$REALM_ARM64_ARCHIVE" \
+  --previous "$V060_ARM64_BINARY" --adopt --password --no-forward --retry-pairing \
+  --browser-image "$BROWSER_IMAGE"
+```
+
+`--retry-pairing` 先在 v0.6.0 上创建三条规则和一次真实失败的配对，再更新管理端。指定浏览器镜像时通过 Firefox 的「继续配对」恢复，确认只选择失败的主机和原权限。最后重启管理端，验证不必重新配对。测试只在第一个用例中使用系统 OpenSSH 密钥，第二个用例使用临时密码。

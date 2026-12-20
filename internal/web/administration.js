@@ -4,7 +4,7 @@ import { jumpSettings } from "./ssh-jumps.js";
 import { request } from "./api.js";
 import { h, button, iconButton, copyText, confirmAction, empty, toast } from "./ui.js";
 import { icon } from "./icons.js";
-import { roles, field, pick, check, checked, selection, hint, workSheet } from "./shared.js";
+import { roles, sshMode, field, pick, check, checked, selection, hint, workSheet } from "./shared.js";
 
 const text = (value, placeholder) => h("input", { type: "text", value, placeholder, autocomplete: "off", maxlength: 64, spellcheck: "false" });
 const level = () => pick("授权范围", [["read", "只读"], ["manage", "可管理"]], "read");
@@ -109,7 +109,7 @@ export function openDeploy(ctx, onDone) {
     const complete = job.items.filter(row => row.server).length;
     report.replaceChildren(h("h3", {}, pending ? "正在处理…" : job.install ? "已配对 " + complete + " / " + job.items.length : "检查结果"),
       h("ul", { class: "group" }, job.items.map(row => h("li", { class: "job-row" },
-        h("strong", {}, row.host), h("span", { class: row.error ? "error" : "hint" }, row.error || row.stage),
+        h("strong", {}, row.host), h("span", { class: row.error ? "error" : "hint" }, row.error || (row.ssh_mode ? row.stage + " · " + sshMode(row.ssh_mode) : row.stage)),
         row.server && button("打开", "next", () => { dlg.close(); ctx.select(row.server); }, "link")))));
     const existing = job.items.filter(row => row.needs_adoption);
     const entry = body.querySelector(".ssh-existing");
@@ -166,7 +166,9 @@ export function openDeploy(ctx, onDone) {
       if (hosts.length) parts.push(jumpSettings(inventory, () => load()),
         h("div", { class: "stat-pickers" }, field("配对后权限", permissions), field("分组", group)), meter, deps,
         hint("目标机需要 Linux、systemd 和 root 或免交互 sudo。补齐依赖还需要可用的软件源。"),
-        hint("检查环境不会安装软件。安装会启动目标机核心服务并通过 SSH 配对，不开放公网管理端口。"), report);
+        hint(inventory.supports_ssh_session
+          ? "检查环境不会安装软件。配对时若目标机禁用端口转发，将自动使用 realmctl 专用 SSH 会话，无需修改 sshd。"
+          : "检查环境不会安装软件。安装会启动目标机核心服务并通过 SSH 配对，不开放公网管理端口。"), report);
       body.replaceChildren(...parts);
       if (job && !job.action && hosts.length && (!job.done || !added)) update(job);
       if (job?.action && !job.done) {
