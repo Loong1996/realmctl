@@ -100,6 +100,9 @@ func (n *node) send(method, path string, body any, rev string, want int) []byte 
 	}
 	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
 	req.Header.Set("Authorization", "Bearer "+n.token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if rev != "" {
 		req.Header.Set("If-Match", `"`+rev+`"`)
 	}
@@ -405,4 +408,95 @@ func TestOutboundOnlyManagedServer(t *testing.T) {
 	if _, _, err := a.api.Peers.Read(ctx, a.api.Engine.Store.Snapshot().Servers[0], "/api/overview"); err == nil {
 		t.Fatal("unexpected result after revocation")
 	}
+}
+
+func TestLocalNameIsInstallationMetadata(t *testing.T) {
+	a, b := newNode(t), newNode(t)
+	const path = "/api/peers/name"
+	const alias = "上海 · 管理机"
+	state := a.api.Engine.Store.Snapshot()
+	host, _ := os.Hostname()
+	before := a.syncs.Load()
+	for _, input := range []map[string]any{{}, {"name": nil}, {"name": "x\ny"}, {"name": strings.Repeat("机", 65)}, {"name": "bad", "address": "192.0.2.1"}} {
+		a.send("PUT", path, input, "", 400)
+	}
+	var directory peers.Directory
+	a.getResult(a.send("PUT", path, map[string]string{"name": " " + alias + " ", "previous": ""}, "", 200), &directory)
+	if directory.LocalName != alias || directory.Hostname != host || before != a.syncs.Load() {
+		t.Fatal("unexpected host or sync", directory)
+	}
+	a.send("PUT", path, map[string]string{"name": "丢失的修改", "previous": ""}, "", 412)
+	reopened, err := store.Open(a.api.Engine.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := reopened.Snapshot()
+	if now.LocalName != alias || ops.ConfigRevision(state) != ops.ConfigRevision(now) || ops.SettingsRevision(state) != ops.SettingsRevision(now) || len(state.History) != len(now.History) {
+		t.Fatal("name was not persisted separately from forwarding configuration")
+	}
+	if strings.Contains(string(a.send("GET", "/api/config", nil, "", 200)), alias) {
+		t.Fatal("local name leaked into portable backup")
+	}
+	var overview struct {
+		Hostname  string
+		LocalName string `json:"local_name"`
+	}
+	a.getResult(a.send("GET", "/api/overview", nil, "", 200), &overview)
+	if overview.LocalName != alias || overview.Hostname != host {
+		t.Fatal(overview)
+	}
+	var fleet frame
+	a.getResult(a.send("GET", "/api/fleet", nil, "", 200), &fleet)
+	if len(fleet.Servers) != 1 || fleet.Servers[0].ID != "local" || fleet.Servers[0].Name != alias || fleet.Servers[0].Hostname != host {
+		t.Fatal("local fleet name or network identity incorrect")
+	}
+	app := newClient(a, fullGrant("local"))
+	for _, p := range []string{"/servers", "/servers/local"} {
+		if !strings.Contains(app.get(v1Root+p, 200).Body.String(), alias) {
+			t.Fatal(p, "missing alias")
+		}
+	}
+	app.request("PUT", path, map[string]string{"name": "越权"}, "", "", 401)
+	a.start()
+	prefix := b.pair(a.issue("manage"), "")
+	if b.api.Peers.Directory().Servers[0].Name != alias {
+		t.Fatal("pairing did not use the local name")
+	}
+	b.send("PUT", prefix+"/peers/name", map[string]string{"name": "远程改名"}, "", 404)
+	newName := strings.Repeat("名", 64)
+	a.send("PUT", path, map[string]string{"name": newName, "previous": alias}, "", 200)
+	if b.api.Peers.Directory().Servers[0].Name != alias {
+		t.Fatal("rename overwrote remote alias")
+	}
+	a.send("PUT", path, map[string]string{"name": "", "previous": newName}, "", 200)
+	if d := a.api.Peers.Directory(); d.LocalName != "" || d.Hostname != host {
+		t.Fatal("reset failed")
+	}
+}
+
+func TestLocalNameVisibilityAndPairing(t *testing.T) {
+	a, b, c := newNode(t), newNode(t), newNode(t)
+	const path = "/api/peers/name"
+	a.send("PUT", path, map[string]string{"name": "南区入口"}, "", 200)
+	b.send("PUT", path, map[string]string{"name": "仅内部"}, "", 200)
+	c.send("PUT", path, map[string]string{"name": "东区回连"}, "", 200)
+	a.start()
+	b.start()
+	prefix := a.pair(b.issue("manage"), "南区手工备注")
+	if a.api.Peers.Directory().Servers[0].Name != "南区手工备注" || b.api.Peers.Directory().Controllers[0].Name != "南区入口" {
+		t.Fatal("explicit alias or controller label lost")
+	}
+	var inv peers.Invitation
+	a.getResult(a.send("POST", "/api/peers/receive", map[string]string{}, "", 200), &inv)
+	c.send("POST", "/api/peers/reverse", map[string]string{"code": inv.Code, "role": "read"}, "", 200)
+	if a.api.Peers.Directory().Servers[1].Name != "东区回连" || c.api.Peers.Directory().Controllers[0].Name != "南区入口" {
+		t.Fatal("reverse name defaults not applied")
+	}
+	var user struct{ Key string }
+	a.getResult(a.send("POST", "/api/users", map[string]any{"name": "值班", "role": "manage", "servers": []string{strings.TrimPrefix(prefix, "/api/peers/servers/")}}, "", 200), &user)
+	a.token = user.Key
+	if strings.Contains(string(a.send("GET", "/api/peers", nil, "", 200)), "南区入口") {
+		t.Fatal("local name disclosed to remote-only operator")
+	}
+	a.send("PUT", path, map[string]string{"name": "越权"}, "", 403)
 }

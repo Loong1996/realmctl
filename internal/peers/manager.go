@@ -232,6 +232,7 @@ func (m *Manager) viewLocked(s model.LinkedServer) ServerView {
 }
 
 type Directory struct {
+	LocalName   string             `json:"local_name"`
 	Hostname    string             `json:"hostname"`
 	Listen      string             `json:"listen"`
 	Running     bool               `json:"running"`
@@ -261,10 +262,42 @@ func (m *Manager) Directory() Directory {
 		servers = append(servers, m.viewLocked(s))
 	}
 	return Directory{
-		Hostname: host, Listen: st.Settings.PeerListen, Running: m.srv != nil,
+		LocalName: st.LocalName, Hostname: host, Listen: st.Settings.PeerListen, Running: m.srv != nil,
 		Error: m.lastErr, Addresses: ips, Servers: servers,
 		Controllers: append([]model.Controller{}, st.Controllers...), Invitations: len(m.invites),
 	}
+}
+
+// LocalLabel is a display name only. Connection addresses, TLS names and
+// peer IDs never depend on it. New pairings may supply their own alias.
+func LocalLabel(alias string) string {
+	if alias == "" {
+		alias, _ = os.Hostname()
+	}
+	if !validName(alias) {
+		return "realmctl"
+	}
+	return alias
+}
+
+func (m *Manager) SetLocalName(name string, previous *string) error {
+	if strings.IndexFunc(name, unicode.IsControl) != -1 {
+		return errors.New("本机名称不能包含控制字符")
+	}
+	name = strings.TrimSpace(name)
+	if name != "" && !validName(name) {
+		return errors.New("本机名称最多 64 个字符")
+	}
+	return m.store.Update(func(st *model.State) error {
+		if previous != nil && *previous != st.LocalName {
+			return ops.ErrConflict
+		}
+		if name != st.LocalName {
+			st.LocalName = name
+			model.AddEvent(st, "info", "本机显示名称已更新为 "+LocalLabel(name))
+		}
+		return nil
+	})
 }
 
 func validName(name string) bool {

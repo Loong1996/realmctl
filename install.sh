@@ -436,7 +436,10 @@ if version_at_least "$installed" v0.5.0; then
 fi
 if version_at_least "$installed" v0.7.0; then
   say '在「全局总览 → 添加服务器」连接新机或预览接管。「全部规则 → 添加转发」可选择转发服务器和下一跳。'
-  if version_at_least "$installed" v0.9.0; then
+  if version_at_least "$installed" v0.10.0; then
+    say '「应用接入」支持权限预设和批量授权。完整管理包含全部第三方 API 权限，自定义可一键全选。密钥默认 30 天，可选永久有效。'
+    say '「服务器管理」点本机旁的铅笔可编辑本机名称。命令行使用 sudo ./realmctl peer name 名称。'
+  elif version_at_least "$installed" v0.9.0; then
     say '「应用接入」可选权限预设，按分组或端口批量授权，也可要求审批。密钥默认有效 30 天，可选永久有效。'
   else
     say '「应用接入」支持永久有效的密钥。新建应用默认有效 30 天。'

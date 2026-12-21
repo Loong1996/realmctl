@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -217,8 +216,7 @@ func (m *Manager) acceptReverse(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	delete(m.invites, in.Secret)
-	hostname, _ := os.Hostname()
-	reply(w, 200, receipt{Name: hostname, Role: in.Role})
+	reply(w, 200, receipt{Name: LocalLabel(m.store.Snapshot().LocalName), Role: in.Role})
 }
 
 // JoinReverse is run by the managed host. It pins the controller's identity
@@ -238,14 +236,15 @@ func (m *Manager) JoinReverse(ctx context.Context, code, role, name string) erro
 		return err
 	}
 	name = strings.TrimSpace(name)
+	st := m.store.Snapshot()
 	if name == "" {
-		name, _ = os.Hostname()
+		name = LocalLabel(st.LocalName)
 	}
 	if !validName(name) {
 		return errors.New("请检查服务器名称")
 	}
 	remote := model.LinkedServer{ID: fingerprint(offer.Certificate), Address: addr, Certificate: offer.Certificate, Created: model.Stamp(time.Now())}
-	for _, c := range m.store.Snapshot().Controllers {
+	for _, c := range st.Controllers {
 		if c.ID == remote.ID && !c.Reverse {
 			return errors.New("已授权同一管理端直接连接，请先核对原有授权")
 		}

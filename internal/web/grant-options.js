@@ -1,72 +1,95 @@
 import { h, button } from "./ui.js";
-import { field, hint, pick, check, checked } from "./shared.js";
+import { field, hint, line, check } from "./shared.js";
 import { policyEditor } from "./grant-policy.js";
-import { identify, presets, template, writable, parseTargets } from "./grant-presets.js";
+import { identify, oldRulePreset, presets, template, writable, parseTargets, changesRules } from "./grant-presets.js";
+import { allScopes, scopeLabels, editScope, requiredScopes, changesExisting, writes } from "./grant-scopes.js";
 
-const levels = [
-  ["status", "仅节点状态"],
-  ["read", "只读规则"],
-  ["toggle", "启停规则"],
-  ["write", "编辑规则"],
-];
-export const roleOf = (g) => levels.filter(([key]) => key === "status" || g.scopes.includes("rules:" + key)).at(-1);
-
-function customOptions(directory, g, changed) {
-  const name = directory.find((n) => n.id === g.server_id)?.name || "统一设置";
-  const level = pick(name + " 的规则权限", levels, roleOf(g)[0]);
-  const target = check("目标地址", "targets:read", g.scopes.includes("targets:read"));
-  const choices = h(
-    "div",
-    { class: "grant-checks" },
-    target,
-    [
-      ["metrics:read", "流量"],
-      ["events:read", "实时状态"],
-      ["alerts:read", "告警"],
-    ].map(([s, text]) => check(text, s, g.scopes.includes(s))),
-  );
-  const advanced = policyEditor(g, name, directory, level, target, render);
-  const node = h(
-    "div",
-    { class: "grant-custom" },
-    h("div", { class: "grant-fields" }, advanced.select, field("规则权限", level)),
-    choices,
-    advanced.section,
-  );
-  function render() {
-    target.hidden = level.value === "status";
-    target.firstChild.disabled = level.value === "write" || advanced.needsTargets();
-    if (target.firstChild.disabled) target.firstChild.checked = true;
+function customOptions(directory, g, available, approval, edited) {
+  let selected = [...g.scopes];
+  const boxes = new Map();
+  const count = h("strong", { role: "status" });
+  const all = button("全选", null, () => set([...available]), "link");
+  const clear = button("清空", null, () => set(["servers:read"]), "link");
+  all.setAttribute("aria-label", "全选权限");
+  clear.setAttribute("aria-label", "清空可选权限");
+  const toolbar = line(count, all, clear);
+  toolbar.classList.add("scope-toolbar");
+  const choices = h("div", { class: "scope-list", role: "group", "aria-label": "API 权限" });
+  for (const key of available) {
+    const label = check(scopeLabels[key] || key, key, selected.includes(key));
+    const box = label.firstElementChild;
+    box.onchange = () => set(editScope(selected, key, box.checked));
+    boxes.set(key, box);
+    choices.append(label);
   }
-  level.onchange = render;
-  node.addEventListener("change", changed);
-  node.addEventListener("input", () => changed());
-  node.addEventListener("click", (event) => {
-    if (event.target.closest("button")) changed();
+  const note = hint();
+  const mode = () => (needsReview() && approval.checked ? "request" : writes(selected) ? "direct" : "read");
+  const constraints = policyEditor(g, directory, mode);
+  const node = h("div", { class: "grant-custom" }, toolbar, choices, note, constraints.section);
+  function needsReview() {
+    return changesRules({ scopes: selected });
+  }
+  const requiredKeys = () => requiredScopes(approval.checked && needsReview());
+  // Keep automatic approval requirements separate from manual choices so
+  // toggling the switch twice leaves the original scope list intact.
+  function effective() {
+    const required = requiredKeys();
+    return available.filter((key) => selected.includes(key) || required.includes(key));
+  }
+  function sync() {
+    const required = requiredKeys();
+    const active = effective();
+    for (const [key, box] of boxes) {
+      box.checked = active.includes(key);
+      box.disabled = required.includes(key);
+    }
+    count.textContent = "API 权限 " + active.length + " / " + available.length;
+    all.disabled = active.length === available.length;
+    clear.disabled = selected.length === 1;
+    const parts = ["服务器状态为必选项。"];
+    if (required.length > 1) parts.push("审批需要查看和提交申请。");
+    if (
+      selected.includes("rules:write") &&
+      !["rules:create", "rules:update", "rules:delete"].every((k) => selected.includes(k))
+    )
+      parts.push("增删改规则已包含创建、修改和删除操作。");
+    if (selected.includes("rules:manage_own") && !selected.includes("rules:write"))
+      parts.push("管理自建规则可修改、启停和删除本应用创建的规则。");
+    note.textContent = parts.join("");
+  }
+  function set(keys) {
+    selected = available.filter((key) => keys.includes(key));
+    sync();
+    edited();
+  }
+  // Resource limits are independent from bulk changes to the API checklist.
+  constraints.section.addEventListener("input", edited);
+  constraints.section.addEventListener("change", edited);
+  constraints.section.addEventListener("click", (e) => {
+    if (e.target.closest("button")) edited();
   });
-  render();
+  sync();
   return {
     node,
+    sync,
+    needsReview,
     state: () => ({
-      read: level.value !== "status",
-      requiresManage: advanced.needsTargets(),
-      write: ["toggle", "write"].includes(level.value) || advanced.controlsExisting(),
+      read: selected.includes("rules:read"),
+      write: changesExisting(selected),
+      requiresManage: needsReview(),
+      create: selected.includes("rules:create") || selected.includes("rules:write"),
+      independent: selected.includes("rules:create") || selected.includes("rules:manage_own"),
     }),
     value() {
-      const hasRules = level.value !== "status";
-      const scopes = ["servers:read", ...checked(choices).filter((k) => hasRules || k !== "targets:read")];
-      if (hasRules) scopes.push("rules:read");
-      if (["toggle", "write"].includes(level.value)) scopes.push("rules:toggle");
-      if (level.value === "write") scopes.push("rules:write");
-      return advanced.apply({ scopes });
+      return constraints.apply({ scopes: effective(), mode: mode() });
     },
   };
 }
 
 // The shared editor and a per-server exception use the same controls.
 // Merely viewing a saved custom grant must not rewrite its scopes or policy.
-export function grantOptions(directory, seed, changed) {
-  let id = seed ? identify(seed) : "monitor";
+export function grantOptions(directory, seed, changed, available = allScopes) {
+  let id = seed ? identify(seed, available) : "monitor";
   let custom,
     untouched = !!seed;
   const buttons = new Map();
@@ -98,7 +121,8 @@ export function grantOptions(directory, seed, changed) {
       "留空沿用业务资料。未登记时限于现有目标。可粘贴多个主机:端口，指定目标支持 TCP 和 UDP。",
     ),
   );
-  const inherited = seed?.policies && identify(seed) !== "custom" ? seed.policies : null;
+  const inherited =
+    seed?.policies && (identify(seed, available) !== "custom" || oldRulePreset(seed)) ? seed.policies : null;
   if (inherited)
     limits.lastChild.lastChild.textContent = "留空保留已有目标条件。可粘贴主机:端口替换目标，或在自定义中修改。";
   const retained = hint();
@@ -122,8 +146,16 @@ export function grantOptions(directory, seed, changed) {
   function sync() {
     for (const [key, b] of buttons) b.setAttribute("aria-pressed", String(id === key));
     note.textContent = presets.find(([key]) => key === id)[2];
-    if (writable(id)) note.textContent += approval.checked ? " 变更需提交申请，批准后执行。" : " 允许的变更直接执行。";
-    ask.hidden = !writable(id);
+    if (id === "custom" && untouched && oldRulePreset(seed))
+      note.textContent = "当前已授权规则管理。选择完整管理可开通所有 API 权限。";
+    const canAsk = writable(id) || (id === "custom" && custom.needsReview());
+    if (id === "full")
+      note.textContent = "全部 " + available.length + " 项 API 权限，含服务器、规则、线路、业务资料、申请和检测。";
+    if (canAsk) note.textContent += approval.checked ? " 规则变更需审批。" : " 允许的变更直接执行。";
+    if (id === "custom") {
+      if (ask.parentNode !== custom.node) custom.node.insertBefore(ask, custom.node.lastChild);
+    } else if (ask.parentNode !== root) root.insertBefore(ask, limits);
+    ask.hidden = !canAsk;
     limits.hidden = !writable(id);
     extra.hidden = id !== "custom";
     retained.hidden = !inherited || id === "custom" || (!limits.hidden && !!targets.value.trim());
@@ -131,7 +163,10 @@ export function grantOptions(directory, seed, changed) {
       retained.textContent = "保留原有 " + inherited.length + " 组目标条件，在「自定义」中可查看和调整。";
   }
   function setupCustom(g) {
-    custom = customOptions(directory, g, edited);
+    custom = customOptions(directory, g, available, approval, () => {
+      edited();
+      sync();
+    });
     extra.replaceChildren(custom.node);
   }
   if (id === "custom") setupCustom(seed);
@@ -142,7 +177,7 @@ export function grantOptions(directory, seed, changed) {
       () => {
         if (key === id) return;
         if (key === "custom" && !custom) {
-          const next = template(id, approval.checked);
+          const next = template(id, approval.checked, available);
           if (inherited) next.policies = inherited.map((p) => ({ ...p, mode: next.mode }));
           if (writable(id) && targets.value.trim()) {
             try {
@@ -157,6 +192,7 @@ export function grantOptions(directory, seed, changed) {
           setupCustom({ ...next, server_id: seed?.server_id || "" });
         }
         id = key;
+        if (id === "custom") custom.sync();
         sync();
         edited();
       },
@@ -167,6 +203,7 @@ export function grantOptions(directory, seed, changed) {
     modes.append(b);
   }
   approval.onchange = () => {
+    if (id === "custom") custom.sync();
     sync();
     edited();
   };
@@ -187,8 +224,12 @@ export function grantOptions(directory, seed, changed) {
         : { read: id !== "monitor", write: writable(id), own: id === "own", create: id === "full" },
     value() {
       if (untouched && seed) return structuredClone(seed);
-      if (id === "custom") return custom.value();
-      const result = template(id, approval.checked);
+      if (id === "custom") {
+        const grant = custom.value();
+        if (seed?.listed_only) grant.listed_only = true;
+        return grant;
+      }
+      const result = template(id, approval.checked, available);
       if (inherited) result.policies = inherited.map((p) => ({ ...p, mode: result.mode }));
       if (!limits.hidden) {
         const policies = parseTargets(targets.value, result.mode);

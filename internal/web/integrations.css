@@ -190,13 +190,30 @@
 .preset-filter > summary { overflow-wrap: anywhere; }
 .preset-filter > .hint { margin: 5px 0 0; }
 .grant-editor .work-help summary, .grant-editor .preset-limits summary { line-height: 1.6; min-height: 35px; padding-block: 6px; }
-/* Granular grants stay available without requiring a click for every scope. */
-.grant-clusters { display: grid; gap: 12px; }
-.grant-cluster { min-width: 0; padding-block: 2px; }
-.grant-cluster + .grant-cluster { padding-top: 9px; border-top: 1px solid var(--line); }
-.grant-cluster .tool-line { justify-content: space-between; }
-.grant-cluster strong { font-size: 14px; }
-.grant-cluster .link { font-size: 13px; min-height: 32px; }
+/* One list, with one set of actions for every API permission. */
+.grant-custom .scope-toolbar { gap: 12px; align-items: center; }
+.scope-toolbar strong { font-size: 14px; font-weight: 600; margin-right: auto; font-variant-numeric: tabular-nums; }
+.scope-toolbar .btn { padding: 0 3px; font-size: 14px; min-height: 35px; }
+.scope-list {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 12px; border-block: 1px solid var(--line); padding-block: 6px;
+}
+.scope-list .check {
+  display: flex; gap: 8px; align-items: center; padding: 4px 6px; min-height: 38px;
+  min-width: 0; cursor: pointer; font-size: 14px; line-height: 1.4; border-radius: 10px;
+}
+.scope-list .check input { flex: none; accent-color: var(--primary); }
+.scope-list .check:has(:checked) { color: var(--blue); font-weight: 500; }
+.scope-list .check:has(:disabled) { color: var(--muted); cursor: default; }
+.scope-list .check:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+.scope-list .check:focus-within input { outline: none; }
+@media (hover: hover) {
+  .scope-list .check:has(:enabled):hover { background: var(--hover); }
+}
+@media (max-width: 560px) {
+  .scope-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 6px; }
+  .scope-list .check { padding-inline: 2px; min-height: 42px; font-size: 13px; gap: 6px; }
+}
 .rule-selection .grant-rule.hint > small { width: 44px; text-align: center; font-size: 12px; }
 .preset-options > .hint { margin: 0; }
 @media (max-width: 560px) {

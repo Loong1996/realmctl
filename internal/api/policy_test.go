@@ -219,6 +219,29 @@ func TestRestrictedGrantAfterOwningRules(t *testing.T) {
 	}
 	client.get(base+"/"+ids[1], 404)
 	client.request("PATCH", base+"/"+ids[1], map[string]bool{"enabled": true}, client.get(base+"/"+ids[0], 200).Header().Get("ETag"), integration.Random(12), 404)
+
+	// Selecting every scope must preserve a fixed ID range, even for rules
+	// this same application created before its authorization was narrowed.
+	all := fullGrant("local")
+	all.Mode, all.ListedOnly = "direct", true
+	grant.Grants = []integration.Grant{all}
+	owner(n).request("PUT", "/api/apps/"+client.id, grant, "", "", 400)
+	all.Rules = ids[:1]
+	grant.Grants[0] = all
+	owner(n).request("PUT", "/api/apps/"+client.id, grant, "", "", 200)
+	client.get(base+"/"+ids[0], 200)
+	client.get(base+"/"+ids[1], 404)
+	client.request("POST", base, sampleEdit(20569), client.get(base, 200).Header().Get("ETag"), integration.Random(12), 403)
+	all.Rules = nil
+	all.Write = ids[:1]
+	grant.Grants[0] = all
+	owner(n).request("PUT", "/api/apps/"+client.id, grant, "", "", 200)
+	other := client.get(base+"/"+ids[1], 200)
+	if !strings.Contains(other.Body.String(), `"can_edit":false`) {
+		t.Fatal("unexpected write to an unlisted owned rule")
+	}
+	client.request("DELETE", base+"/"+ids[1], nil, other.Header().Get("ETag"), integration.Random(12), 403)
+	client.request("PATCH", base+"/"+ids[0], map[string]bool{"enabled": true}, client.get(base+"/"+ids[0], 200).Header().Get("ETag"), integration.Random(12), 200)
 }
 
 func TestPortPreviewSkipsExplicitProhibitions(t *testing.T) {

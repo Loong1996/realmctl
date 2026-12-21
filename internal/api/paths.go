@@ -27,7 +27,7 @@ func pathsAuthorized(p integration.Principal, c workflow.Catalog, row workflow.P
 		}
 		owner := c.Owners[workflow.Key(h.Server, h.Rule)]
 		own := owner.App == p.ID && owner.Tenant == p.Tenant && owner.Fingerprint == h.Fingerprint
-		if !slices.Contains(g.Rules, h.Rule) && (g.OwnOnly && !own || len(g.Rules) > 0 && !(own && (g.Has("rules:create") || g.Has("rules:manage_own")))) {
+		if !slices.Contains(g.Rules, h.Rule) && (g.OwnOnly && !own || len(g.Rules) > 0 && !(own && g.MaySeeUnlistedOwn())) {
 			return false
 		}
 		r, next := savedEndpoint(row, i)

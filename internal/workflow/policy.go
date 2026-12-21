@@ -127,7 +127,7 @@ func (c Catalog) Visible(a integration.Application, g integration.Grant, r model
 		}
 	}
 	own := c.Own(a, g.Server, r)
-	if len(g.Rules) > 0 && !slices.Contains(g.Rules, r.ID) && !(own && (g.Has("rules:create") || g.Has("rules:manage_own"))) {
+	if len(g.Rules) > 0 && !slices.Contains(g.Rules, r.ID) && !(own && g.MaySeeUnlistedOwn()) {
 		return false
 	}
 	if g.OwnOnly && !own && !slices.Contains(g.Rules, r.ID) {
@@ -217,12 +217,15 @@ func (c Catalog) Decide(a integration.Application, g integration.Grant, action s
 		if !c.Visible(a, g, r) {
 			return Refuse("resource_denied")
 		}
+		if g.ListedOnly && len(g.Write) > 0 && !slices.Contains(g.Write, r.ID) {
+			return Refuse("resource_denied")
+		}
 		if action != "reuse" {
 			if o, ok := c.Owners[Key(g.Server, r.ID)]; ok && !own && o.App != "" {
 				return Refuse("ownership_required")
 			}
 			outside := len(g.Rules) > 0 && !slices.Contains(g.Rules, r.ID) || len(g.Write) > 0 && !slices.Contains(g.Write, r.ID)
-			if g.OwnOnly && !own || outside && !(own && g.Has("rules:manage_own")) {
+			if g.OwnOnly && !own || outside && !(own && !g.ListedOnly && g.Has("rules:manage_own")) {
 				return Refuse("ownership_required")
 			}
 		}

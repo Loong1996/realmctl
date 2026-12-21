@@ -156,7 +156,9 @@ _realmctl() {
       ;;
     peer)
       if [ "$n" -eq 1 ]; then
-        _realmctl_words "list listen off invite cancel connect receive reverse revoke remove" "$cur"
+        _realmctl_words "list name listen off invite cancel connect receive reverse revoke remove" "$cur"
+      elif [ "$a2" = name ]; then
+        _realmctl_words "--reset --json" "$cur"
       elif [ "$a2" = invite ]; then
         _realmctl_words "--manage --address" "$cur"
       elif [ "$a2" = receive ]; then

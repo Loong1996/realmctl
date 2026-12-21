@@ -4,7 +4,7 @@ import { jumpSettings } from "./ssh-jumps.js";
 import { request } from "./api.js";
 import { h, button, iconButton, copyText, confirmAction, empty, toast } from "./ui.js";
 import { icon } from "./icons.js";
-import { roles, sshMode, field, pick, check, checked, selection, hint, workSheet } from "./shared.js";
+import { roles, sshMode, localLabel, markedLocal, field, pick, check, checked, selection, hint, workSheet } from "./shared.js";
 
 const text = (value, placeholder) => h("input", { type: "text", value, placeholder, autocomplete: "off", maxlength: 64, spellcheck: "false" });
 const level = () => pick("授权范围", [["read", "只读"], ["manage", "可管理"]], "read");
@@ -23,7 +23,7 @@ export function showTeam(ctx) {
   async function list() {
     work.loading();
     const [result, peers] = await Promise.all(["/api/users", "/api/peers"].map(path => request(path, "GET", undefined, signal)));
-    directory = [{ id: "local", name: peers.hostname + "（本机）" }, ...peers.servers];
+    directory = [{ id: "local", name: markedLocal(localLabel(peers)) }, ...peers.servers];
     const rows = result.users.map(user => {
       const own = user.id === ctx.user.id;
       const access = user.role === "admin" ? "全部服务器" : (user.servers || []).map(id =>

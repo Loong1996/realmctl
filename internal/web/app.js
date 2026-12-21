@@ -14,7 +14,7 @@ import { settingsView } from "./settings.js";
 import { fleetPages, fleetHeader, fleetView } from "./fleet.js";
 import { startFeed, stopFeed, visibility } from "./live.js";
 import { openBatch, openHistory } from "./changes.js";
-import { signalNames, healthState, reloadNote, urlFor } from "./shared.js";
+import { signalNames, healthState, reloadNote, urlFor, localLabel } from "./shared.js";
 import { showTeam } from "./administration.js";
 
 const app = document.getElementById("app");
@@ -409,7 +409,7 @@ async function load({ preserve = false } = {}) {
       Object.assign(ctx, {
         ov, data, readOnly: ["read", "operate"].includes(user.role) || !!server && ov.access_role !== "manage",
         toggleOnly: user.role === "operate" && (!server || ov.access_role === "manage"),
-        label: ctx.peer?.name || ov.hostname || "本机", health: health(ov),
+        label: ctx.peer?.name || localLabel(ov), health: health(ov),
       });
       const toolbar = header(ctx);
       const view = render(ctx);

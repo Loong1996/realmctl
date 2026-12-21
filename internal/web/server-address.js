@@ -1,6 +1,47 @@
+import { request } from "./api.js";
 import { h, button, confirmAction, toast } from "./ui.js";
 import { call, field, hint, line, workSheet } from "./shared.js";
 import { fill, profiles, sshHostShortcut, usable } from "./endpoints.js";
+
+// This always addresses the panel host, even while viewing a remote node.
+export function editLocalName(record, done) {
+  const w = workSheet("编辑本机名称", "entry-sheet local-name-sheet");
+  const name = h("input", {
+    type: "text", value: record.local_name, placeholder: record.hostname || "本机",
+    autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-label": "本机名称",
+  });
+  const count = h("span", { class: "hint" });
+  const reset = button("恢复系统主机名", null, () => {
+    name.value = "";
+    reflect();
+    name.focus();
+  }, "link");
+  const save = button("保存名称", "check", () => w.run(async () => {
+    const value = name.value.trim();
+    const result = await request("/api/peers/name", "PUT", { name: value, previous: record.local_name }, w.signal);
+    if (!w.dlg.open) return;
+    w.dlg.close();
+    toast(value ? "本机名称已保存" : "已恢复系统主机名");
+    done(result);
+  }, save, true), "primary");
+  function reflect() {
+    const length = [...name.value.trim()].length;
+    count.textContent = length + " / 64";
+    reset.disabled = !name.value;
+    save.disabled = length > 64 || name.value.trim() === record.local_name;
+    w.error.textContent = length > 64 ? "本机名称最多 64 个字符。" : "";
+  }
+  name.oninput = reflect;
+  name.onkeydown = e => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); save.click(); }
+  };
+  w.body.replaceChildren(field("本机名称", name), line(reset, count),
+    hint("系统主机名为 ", h("bdi", {}, record.hostname || "本机"), "。别名会显示在面板、授权应用和新配对中。已配对的服务器保留各自的备注。"));
+  w.actions(save);
+  reflect();
+  name.focus();
+  name.select();
+}
 
 // Offer the same saved hosts in Settings and Server Management. Copying is
 // deliberate: changing a display address must never grant an app access.

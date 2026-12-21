@@ -165,7 +165,11 @@ func fleetFixture(t *testing.T) (string, *api.Server) {
 	}
 	return root, a
 }
-func TestFleetBrowser(t *testing.T) {
+func TestFleetBrowser(t *testing.T)     { fleetBrowser(t, "testdata/fleet.py") }
+func TestLocalNameBrowser(t *testing.T) { fleetBrowser(t, "testdata/local_name.py") }
+
+func fleetBrowser(t *testing.T, script string) {
+	t.Helper()
 	browser := os.Getenv("REALMCTL_TEST_BROWSER")
 	if browser == "" {
 		t.Skip("set REALMCTL_TEST_BROWSER to run Playwright")
@@ -173,7 +177,7 @@ func TestFleetBrowser(t *testing.T) {
 	url := fleetPanel(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "testdata/fleet.py", url, browser)
+	cmd := exec.CommandContext(ctx, "python3", script, url, browser)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v\n%s", browser, err, out)
 	}

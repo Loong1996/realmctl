@@ -1,9 +1,9 @@
-import { editEntry } from "./server-address.js";
+import { editEntry, editLocalName } from "./server-address.js";
 import { addBySSH } from "./add-server.js";
 import { openUpdates } from "./updates.js";
 import { request } from "./api.js";
 import { openDeploy, receiveServer, reverseConnect } from "./administration.js";
-import { line, pick, roles, sshMode } from "./shared.js";
+import { line, pick, roles, sshMode, localLabel } from "./shared.js";
 import { icon } from "./icons.js";
 import { h, button, iconButton, segment, sheet, errorLine, showError, busy, confirmAction, copyText, empty } from "./ui.js";
 
@@ -41,9 +41,9 @@ export function openServers(ctx, startAdding = false) {
   const tasks = new AbortController();
   const checks = new WeakMap();
   let directory;
-  let addressChanged=false;
+  let directoryChanged = false;
   dlg.addEventListener("close",()=>{
-    if (addressChanged && !ctx.dirty?.() && (!location.hash || location.hash===ctx.link(ctx.page))) ctx.reload();
+    if (directoryChanged && !ctx.dirty?.() && (!location.hash || location.hash===ctx.link(ctx.page))) ctx.reload();
   },{once:true});
   let tab = "servers";
   const tabs = segment("管理方向", [["servers", "服务器列表"], ["graph", "管理关系图"], ["access", "谁能管理本机"]], tab, id => {
@@ -97,7 +97,7 @@ export function openServers(ctx, startAdding = false) {
     tabs.hidden = !ctx.admin;
     owner.hidden = false;
     error.textContent = "";
-    owner.replaceChildren(icon("monitor", 16), "当前管理端", h("strong", {}, directory.hostname));
+    owner.replaceChildren(icon("monitor", 16), "当前管理端", h("strong", {}, localLabel(directory)));
     reloadButton.hidden = false;
     dlg.classList.toggle("graph-open", tab === "graph");
     body.replaceChildren(tab === "servers" ? serverList() : tab === "graph" ? relationGraph() : accessList());
@@ -146,12 +146,12 @@ export function openServers(ctx, startAdding = false) {
   function serverRow(server) {
     const local = !server;
     const id = server?.id || "";
-    const name = server?.name || "本机";
+    const name = server?.name || directory.local_name || "本机";
     const detail = h("small", { class: "peer-status" }, "正在连接…");
     const current = !ctx.global && id === ctx.server;
     const access = h("small",{class:"peer-business"});
     const addressButton = iconButton("设置对外地址 "+name,"globe",()=>{
-      editEntry(ctx,server,name,()=>{addressChanged=true;reload();});
+      editEntry(ctx,server,name,()=>{directoryChanged=true;reload();});
     });
     addressButton.hidden=true;
     const choose = h("button", {
@@ -161,7 +161,13 @@ export function openServers(ctx, startAdding = false) {
     h("span", { class: "peer-identity" },
       h("strong", {}, name, current && icon("check", 15)),
       !local && h("small", {}, [server.group, server.ssh ? sshMode(server.ssh_mode) : server.reverse ? "主动连接" : "直连"].filter(Boolean).join(" · ")), access, detail), permission(server), icon("next", 15));
-    const edit = ctx.admin && !local && iconButton("编辑连接 " + name, "more", () => editServerForm(server));
+    const edit = ctx.admin && (local
+      ? directory.local_name !== undefined && iconButton("编辑本机名称", "edit", () => editLocalName(directory, result => {
+        directoryChanged = true;
+        directory = result;
+        render();
+      }))
+      : iconButton("编辑连接 " + name, "more", () => editServerForm(server)));
     overview(server).then(ov => {
       const state = ov.realm_error || ov.firewall_error ? "同步异常" :
         ov.realm_running ? "转发运行中" : ov.rule_enabled ? "转发未运行" : "在线";
@@ -272,7 +278,7 @@ export function openServers(ctx, startAdding = false) {
   }
 
   function relationGraph() {
-    const { controllers, servers, hostname } = directory;
+    const { controllers, servers } = directory;
     const node = (item, incoming) => h("button", {
       class: "relation-node group", type: "button",
       onclick: () => incoming ? tabs.lastChild.click() : select(item.id),
@@ -292,7 +298,7 @@ export function openServers(ctx, startAdding = false) {
       h("div", { class: "relations" },
         side(controllers, true), arrow(),
         h("button", { class: "relation-self", type: "button", onclick: () => select("") },
-          h("img", { src: "relay.svg", alt: "", width: 72, height: 68 }), h("strong", {}, hostname), h("small", {}, "当前管理端")),
+          h("img", { src: "relay.svg", alt: "", width: 72, height: 68 }), h("strong", {}, localLabel(directory)), h("small", {}, "当前管理端")),
         arrow(), side(servers, false)),
       h("p", { class: "hint" }, "箭头从管理端指向被控端，只展示本机的直接关系。授权不会传递。点击被控服务器可切换操作对象。"),
       !directory.running && controllers.some(c => !c.reverse) && h("p", { class: "hint" }, "本机监听已关闭，直接连入的管理端暂时无法连接。"));
@@ -405,7 +411,7 @@ export function openServers(ctx, startAdding = false) {
       render();
     }), "primary");
     const stop = button("关闭监听", null, async () => {
-      if (!await confirmAction("关闭远程管理？", "所有直接连入的管理端将暂时无法操作 " + directory.hostname + "，未使用的配对码随即失效。主动连出的授权、转发和已保存的配对保留。", "关闭监听")) return;
+      if (!await confirmAction("关闭远程管理？", "所有直接连入的管理端将暂时无法操作 " + localLabel(directory) + "，未使用的配对码随即失效。主动连出的授权、转发和已保存的配对保留。", "关闭监听")) return;
       await action(stop, async () => {
         directory = await request("/api/peers/listen", "PUT", { listen: "" });
         render();
@@ -439,7 +445,7 @@ export function openServers(ctx, startAdding = false) {
     cancel.hidden = !directory.invitations;
     const generate = button("生成配对码", "link", async () => {
       if (!address.reportValidity()) return;
-      if (role.value === "manage" && !await confirmAction("授予管理权限？", "使用此码的服务器可以编辑 " + directory.hostname + " 的转发、白名单、对外访问地址、DNS 和超时等参数，可随时单独撤销。", "生成管理配对码", false)) return;
+      if (role.value === "manage" && !await confirmAction("授予管理权限？", "使用此码的服务器可以编辑 " + localLabel(directory) + " 的转发、白名单、对外访问地址、DNS 和超时等参数，可随时单独撤销。", "生成管理配对码", false)) return;
       const selectedRole = role.value;
       await action(generate, async () => {
         const inv = await request("/api/peers/invites", "POST", { address: address.value.trim(), role: selectedRole });

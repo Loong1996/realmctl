@@ -1,3 +1,5 @@
+import { allScopes } from "./grant-scopes.js";
+
 // Presets compile to the existing API grants. Permissions stay on the
 // server; no client-supplied preset name bypasses scope or policy checks.
 export const presets = [
@@ -5,8 +7,8 @@ export const presets = [
   ["read", "只读管理", "监控并查看规则，隐藏目标地址，不能修改。", "eye"],
   ["toggle", "启停管理", "监控、查看和启停规则，不能修改目标或删除规则。", "rules"],
   ["own", "自主管理", "允许创建规则，仅查看、修改、启停和删除本应用创建的规则。", "shield"],
-  ["full", "完整管理", "查看目标地址，在授权范围内新增、修改、启停和删除规则。", "settings"],
-  ["custom", "自定义", "自行选择操作、审批方式和资源限制。", "edit"],
+  ["full", "完整管理", "授予所有第三方 API 权限，包括规则、线路、业务资料、申请和检测。", "settings"],
+  ["custom", "自定义", "勾选需要的权限，系统会自动处理依赖。", "edit"],
 ];
 const monitor = ["servers:read", "metrics:read", "events:read", "alerts:read"];
 const read = [...monitor, "rules:read"];
@@ -15,37 +17,55 @@ const byPreset = {
   read,
   toggle: [...read, "rules:toggle"],
   own: [...read, "targets:read", "rules:create", "rules:manage_own"],
-  full: [...read, "targets:read", "rules:toggle", "rules:write"],
+  full: allScopes,
 };
 const proposals = ["proposals:read", "proposals:submit", "proposals:cancel"];
 export const writable = (id) => ["toggle", "own", "full"].includes(id);
 export const presetName = (id) => presets.find(([key]) => key === id)?.[1] || "自定义";
 
-export function template(id, approval = false) {
+export function template(id, approval = false, available = allScopes) {
   if (!Object.hasOwn(byPreset, id)) throw new Error("请选择权限预设。");
   const ask = writable(id) && approval;
   return {
     mode: ask ? "request" : writable(id) ? "direct" : "read",
-    scopes: [...byPreset[id], ...(ask ? proposals : [])],
+    scopes: id === "full" ? [...available] : [...byPreset[id], ...(ask ? proposals : [])],
     ...(id === "own" ? { own_only: true } : {}),
   };
 }
 
-export function identify(g) {
-  if (!g || !g.mode || g.server_group || g.path_ids || g.max_rules || g.max_paths) return "custom";
+// Previous releases grouped these eight scopes as "full". Preserve the
+// original target restrictions when upgrading such a grant explicitly.
+export function oldRulePreset(g) {
   if (
-    g.policies?.some(
-      (p) =>
-        p.mode !== g.mode ||
-        !p.target_addresses?.length ||
-        !p.target_ports?.length ||
-        !p.protocols?.length ||
-        Object.keys(p).some((k) => !["mode", "target_addresses", "target_ports", "protocols"].includes(k)),
-    )
+    !g ||
+    !["direct", "request"].includes(g.mode) ||
+    g.own_only ||
+    g.server_group ||
+    g.max_rules ||
+    g.max_paths ||
+    g.path_ids
   )
-    return "custom";
+    return false;
+  const keys = [...read, "targets:read", "rules:toggle", "rules:write", ...(g.mode === "request" ? proposals : [])];
+  return keys.length === g.scopes.length && keys.every((k) => g.scopes.includes(k)) && basicTargets(g);
+}
+
+function basicTargets(g) {
+  return !g.policies?.some(
+    (p) =>
+      p.mode !== g.mode ||
+      !p.target_addresses?.length ||
+      !p.target_ports?.length ||
+      !p.protocols?.length ||
+      Object.keys(p).some((k) => !["mode", "target_addresses", "target_ports", "protocols"].includes(k)),
+  );
+}
+
+export function identify(g, available = allScopes) {
+  if (!g || !g.mode || g.server_group || g.path_ids || g.max_rules || g.max_paths) return "custom";
+  if (!basicTargets(g)) return "custom";
   for (const id of Object.keys(byPreset)) {
-    const p = template(id, g.mode === "request");
+    const p = template(id, g.mode === "request", available);
     if (
       g.mode === p.mode &&
       !!g.own_only === !!p.own_only &&

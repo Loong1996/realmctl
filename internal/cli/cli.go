@@ -1033,6 +1033,8 @@ const usage = `用法
       管理第三方接口与 OAuth 授权。详细参数见 realmctl app help。
   realmctl peer list
       列出本机管理的服务器与授权的管理端。
+  realmctl peer name [名称|--reset]
+      查看或设置本机显示名称，用 --reset 恢复系统主机名。
   realmctl peer listen 10.0.0.2:8688
       被控端开启 TLS 管理监听。关闭用 realmctl peer off。
   realmctl peer invite [--manage] [--address 10.0.0.2:8688]

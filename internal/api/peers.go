@@ -20,6 +20,7 @@ func (s *Server) mountPeers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/ssh/updates/{id}/refresh", s.auth(s.refreshUpdate))
 	mux.HandleFunc("PUT /api/peers/servers/{id}/group", s.auth(s.groupServer))
 	mux.HandleFunc("GET /api/peers", s.auth(s.directory))
+	mux.HandleFunc("PUT /api/peers/name", s.auth(s.setLocalName))
 	mux.HandleFunc("PUT /api/peers/listen", s.auth(s.peerListen))
 	mux.HandleFunc("POST /api/peers/reverse", s.auth(s.reversePair))
 	mux.HandleFunc("POST /api/peers/receive", s.auth(s.receive))
@@ -37,6 +38,26 @@ func (s *Server) mountPeers(mux *http.ServeMux) {
 
 func (s *Server) directory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.visibleDirectory(operator(r)))
+}
+
+func (s *Server) setLocalName(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name     *string `json:"name"`
+		Previous *string `json:"previous"`
+	}
+	if code := appBody(r, &in, 2048); code != 0 {
+		writeErr(w, code, "请检查本机名称和请求格式")
+		return
+	}
+	if in.Name == nil {
+		writeErr(w, 400, "请填写本机名称，留空恢复系统主机名")
+		return
+	}
+	if err := s.Peers.SetLocalName(*in.Name, in.Previous); err != nil {
+		writeChangeError(w, err)
+		return
+	}
+	s.directory(w, r)
 }
 
 func (s *Server) peerListen(w http.ResponseWriter, r *http.Request) {

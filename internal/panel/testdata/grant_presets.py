@@ -46,6 +46,10 @@ def exercise(browser, panel, origin):
                 {"width": width, "height": 906 if width < 600 else 1210}
             )
             page.emulate_media(color_scheme="dark" if width == 390 else "light")
+            if label == "grant-custom":
+                el.locator(".grant-custom").evaluate(
+                    "e=>e.scrollIntoView({block:'center'})"
+                )
             if label in ("grant-by-port", "grant-bulk"):
                 el.locator(".work-body").evaluate("e=>e.scrollTop=e.scrollHeight")
             page.evaluate(
@@ -112,6 +116,10 @@ def exercise(browser, panel, origin):
             "enabled": True,
         }
 
+    catalog = ctx.request.get(
+        panel + "/api/apps", headers={"Authorization": "Bearer test-panel"}
+    ).json()["scopes"]
+    assert len(set(catalog)) == 22
     local = app.locator(".grant-server").first.get_by_role("checkbox")
     audit_path = "/servers/local/rules"
     create("全局监测", "仅监控")
@@ -250,6 +258,9 @@ def exercise(browser, panel, origin):
     assert set(grants[0]["rule_ids"]) == {"rulea", "ruleb"} and grants[0][
         "write_ids"
     ] == ["ruleb"]
+    assert grants[0]["listed_only"] and set(grants[0]["scopes"]) == set(catalog)
+    assert set(api(key, "/capabilities")["scopes"]) == set(catalog)
+    api(key, audit_path, "POST", rule(25553), 403)
     rules = api(key, audit_path)
     assert not rules["can_create"] and len(rules["items"]) == 2
     assert not api(key, audit_path + "/rulea")["can_edit"]
@@ -290,7 +301,7 @@ def exercise(browser, panel, origin):
     key, grants = finish(True)
     cap = {g["server_id"]: g for g in grants}
     assert (
-        "rules:write" in cap["local"]["scopes"]
+        set(cap["local"]["scopes"]) == set(catalog)
         and "rules:read" not in cap[peer]["scopes"]
     )
     api(key, "/servers/" + peer + "/rules", expected=403)
@@ -298,16 +309,60 @@ def exercise(browser, panel, origin):
     api(key, audit_path, "POST", rule(24501, "10.0.0.11", 8443), 403)
     api(key, audit_path, "POST", rule(24501, "192.0.2.22", 8443))
 
-    create("自定义选组", "自定义")
+    create("审批全权", "完整管理")
+    approve.check()
+    local.check()
+    capture("grant-full", app)
+    key, grants = finish(True)
+    assert set(grants[0]["scopes"]) == set(catalog)
+    assert len(grants[0]["scopes"]) == len(catalog)
+    assert grants[0]["mode"] == "request"
+    assert set(api(key, "/capabilities")["scopes"]) == set(catalog)
+    assert (
+        api(key, audit_path + "/ruleb", "PATCH", {"enabled": False}, 403)["code"]
+        == "approval_required"
+    )
+
+    create("平铺权限", "自定义")
+    scopes = app.locator(".scope-list")
+    expect(scopes.get_by_role("checkbox")).to_have_count(len(catalog))
+    expect(app.locator(".grant-custom select")).to_have_count(0)
+    click(app, "全选权限")
+    expect(scopes.locator("input:checked")).to_have_count(len(catalog))
+    expect(app.get_by_label("授权 杭州边缘")).to_be_disabled()
+    click(app, "清空可选权限")
+    expect(scopes.locator("input:checked")).to_have_count(1)
+    expect(scopes.get_by_label("服务器状态", exact=True)).to_be_disabled()
+    scopes.get_by_label("编排线路", exact=True).check()
+    expect(scopes.get_by_label("查看线路", exact=True)).to_be_checked()
+    expect(scopes.get_by_label("查看目标地址", exact=True)).to_be_checked()
+    approve.check()
+    expect(scopes.get_by_label("提交申请", exact=True)).to_be_checked()
+    expect(scopes.get_by_label("查看申请", exact=True)).to_be_disabled()
+    approve.uncheck()
+    expect(scopes.get_by_label("提交申请", exact=True)).not_to_be_checked()
+    expect(scopes.get_by_label("查看申请", exact=True)).not_to_be_checked()
+    scopes.get_by_label("查看规则", exact=True).uncheck()
+    expect(scopes.get_by_label("查看目标地址", exact=True)).not_to_be_checked()
+    expect(scopes.get_by_label("编排线路", exact=True)).not_to_be_checked()
+    click(app, "全选权限")
+    scopes.get_by_label("删除规则", exact=True).uncheck()
+    expect(scopes.get_by_label("增删改规则", exact=True)).not_to_be_checked()
+    expect(scopes.get_by_label("管理自建规则", exact=True)).not_to_be_checked()
+    click(app, "全选权限")
+    local.check()
+    key, grants = finish(True)
+    assert len(grants) == 1 and set(grants[0]["scopes"]) == set(catalog)
+    assert set(api(key, "/capabilities")["scopes"]) == set(catalog)
+    assert api(key, audit_path)["can_create"]
+
+    create("只读运维", "自定义")
     click(app, "全选")
-    app.get_by_label("统一设置 的规则权限", exact=True).select_option("read")
-    app.get_by_text("细分操作与资源范围", exact=True).click()
-    expect(app.get_by_role("button", name="全选规则操作")).to_be_disabled()
-    click(app, "全选业务与线路")
-    expect(app.get_by_label("编排线路", exact=True)).not_to_be_checked()
-    click(app, "全选线路检测")
-    expect(app.get_by_label("发起检测", exact=True)).not_to_be_checked()
-    expect(app.get_by_label("线路健康", exact=True)).to_be_checked()
+    for label in ["查看规则", "业务资料", "端口查询", "测试点", "线路健康"]:
+        scopes.get_by_label(label, exact=True).check()
+    expect(scopes.get_by_label("查看线路", exact=True)).to_be_checked()
+    expect(scopes.get_by_label("发起检测", exact=True)).not_to_be_checked()
+    capture("grant-custom", app)
     app.get_by_text("批量指定规则", exact=True).click()
     app.get_by_label("批量筛选规则").fill("443，22000 - 22002")
     key, grants = finish(True)
@@ -410,6 +465,92 @@ def exercise(browser, panel, origin):
     expect(old_row).to_be_visible()
     assert not api(old_key, audit_path + "/ruleb")["can_toggle"]
     assert len(api(old_key, "/servers/" + peer + "/rules")["items"]) == 1
+
+    # v0.9.0 "full" contained eight scopes. Editing a date or opening
+    # the new form must not silently upgrade an existing service credential.
+    old_full = {
+        "server_id": "local",
+        "mode": "direct",
+        "scopes": [
+            "servers:read",
+            "metrics:read",
+            "events:read",
+            "alerts:read",
+            "rules:read",
+            "targets:read",
+            "rules:toggle",
+            "rules:write",
+        ],
+        "policies": [
+            {
+                "mode": "direct",
+                "target_addresses": ["10.0.0.11"],
+                "target_ports": [{"start": 8080}],
+                "protocols": ["tcp"],
+            }
+        ],
+    }
+    previous = ctx.request.post(
+        panel + "/api/apps",
+        headers=headers,
+        data={
+            "name": "旧版规则管理",
+            "kind": "service",
+            "permanent": True,
+            "grants": [old_full],
+        },
+    )
+    assert previous.ok, previous.status
+    old_key = previous.json()["key"]
+    click(app, "刷新")
+    old_row = app.locator(".integration-row").filter(has_text="旧版规则管理")
+    old_row.click()
+    expect(app.locator(".integration-grants")).to_contain_text("自定义")
+    click(app, "编辑权限")
+    app.locator(".grant-server").first.get_by_role("button").click()
+    expect(detail.locator(".scope-list input:checked")).to_have_count(8)
+    click(detail, "应用到此服务器")
+    app.get_by_label("有效期", exact=True).select_option("7")
+    with page.expect_request(
+        lambda r: r.method == "PUT" and "/api/apps/" in r.url
+    ) as saved:
+        click(app, "保存权限")
+        click(confirm, "确认授权")
+    assert saved.value.post_data_json["grants"] == [old_full]
+    old_row.click()
+    assert set(api(old_key, "/capabilities")["scopes"]) == set(old_full["scopes"])
+    click(app, "编辑权限")
+    app.locator(".grant-server").first.get_by_role("button").click()
+    click(detail, "完整管理")
+    click(detail, "应用到此服务器")
+    click(confirm, "替换权限")
+    with page.expect_request(
+        lambda r: r.method == "PUT" and "/api/apps/" in r.url
+    ) as upgraded:
+        click(app, "保存权限")
+        click(confirm, "确认授权")
+    final_grant = upgraded.value.post_data_json["grants"][0]
+    assert final_grant["policies"] == old_full["policies"]
+    expect(old_row).to_be_visible()
+    assert set(api(old_key, "/capabilities")["scopes"]) == set(catalog)
+
+    # Newly installed, empty machine. A grant is allowed, but missing
+    # business inventory must never turn into unrestricted rule writes.
+    create("新机接入", "完整管理")
+    local.check()
+    page.route(
+        panel + "/api/rules",
+        lambda route: route.fulfill(status=200, json={"rules": []}),
+    )
+    click(app, "创建应用")
+    expect(confirm).to_contain_text("还没有转发目标")
+    click(confirm, "确认授权")
+    fresh_key = app.get_by_label("应用密钥").input_value()
+    click(app, "已保存，返回列表")
+    page.unroute(panel + "/api/rules")
+    assert set(api(fresh_key, "/capabilities")["scopes"]) == set(catalog)
+    assert not api(fresh_key, audit_path)["can_create"]
+    api(fresh_key, audit_path, "POST", rule(26502), 403)
 
     # A manually maintained target allowlist is authoritative. Never fall
     # back to the current rule list when profile access has been disabled.

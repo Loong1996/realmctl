@@ -116,3 +116,10 @@
 .pending-ssh-list li + li { border-top: 1px solid var(--line); }
 .pending-ssh-list small { font-size: 13px; color: var(--muted); display: block; }
 .pending-ssh-list .btn { font-size: 14px; }
+
+.peer-owner strong, .local-name-setting .hint, .local-name-sheet bdi { min-width: 0; overflow-wrap: anywhere; }
+.peer-owner strong { flex: 1; }
+.local-name-sheet .tool-line { justify-content: space-between; }
+.local-name-sheet .tool-line .link { padding-inline: 0; }
+.local-name-setting .link { justify-self: end; }
+.local-name-sheet .work-body { gap: 6px; }

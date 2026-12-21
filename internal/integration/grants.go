@@ -24,13 +24,16 @@ var (
 )
 
 type Grant struct {
-	Mode     string   `json:"mode,omitempty"`
-	Group    string   `json:"server_group,omitempty"`
-	Paths    []string `json:"path_ids,omitempty"`
-	OwnOnly  bool     `json:"own_only,omitempty"`
-	MaxRules int      `json:"max_rules,omitempty"`
-	MaxPaths int      `json:"max_paths,omitempty"`
-	Policies []Policy `json:"policies,omitempty"`
+	Mode    string   `json:"mode,omitempty"`
+	Group   string   `json:"server_group,omitempty"`
+	Paths   []string `json:"path_ids,omitempty"`
+	OwnOnly bool     `json:"own_only,omitempty"`
+	// Keep explicit ID selections binding even when all API scopes, including
+	// creation and management of owned rules, have been granted.
+	ListedOnly bool     `json:"listed_only,omitempty"`
+	MaxRules   int      `json:"max_rules,omitempty"`
+	MaxPaths   int      `json:"max_paths,omitempty"`
+	Policies   []Policy `json:"policies,omitempty"`
 	// Derived for the current snapshot only. Never supplied by callers.
 	Internal bool            `json:"-"`
 	Visible  map[string]bool `json:"-"`
@@ -178,6 +181,9 @@ func validateGrant(g Grant) error {
 	}
 	if len(g.Rules) > 0 && !g.Has("rules:read") || len(g.Write) > 0 && !g.Has("rules:toggle") && !g.Has("rules:update") && !g.Has("rules:delete") {
 		return errors.New("规则范围缺少对应权限")
+	}
+	if g.ListedOnly && len(g.Rules)+len(g.Write) == 0 {
+		return errors.New("限定现有规则时必须指定可见或可操作的规则 ID")
 	}
 	// An explicitly empty list must not silently broaden a grant to all rules.
 	for _, ids := range [][]string{g.Rules, g.Write} {

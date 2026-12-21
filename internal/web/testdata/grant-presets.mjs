@@ -1,8 +1,10 @@
 // Run with Node 22+, without npm dependencies.
 import assert from "node:assert/strict";
+import { allScopes, orderedScopes, editScope, requiredScopes } from "../grant-scopes.js";
 import {
   changesRules,
   identify,
+  oldRulePreset,
   parseTargets,
   presets,
   ruleFilter,
@@ -12,6 +14,37 @@ import {
 } from "../grant-presets.js";
 
 assert.equal(presets.length, 6);
+assert.equal(allScopes.length, 22);
+for (const ask of [false, true]) {
+  const all = template("full", ask);
+  assert.deepEqual(all.scopes, allScopes);
+  const old = template("toggle", ask);
+  old.scopes.push("targets:read", "rules:write");
+  assert.equal(identify(old), "custom");
+  assert.ok(oldRulePreset(old));
+  assert.ok(!oldRulePreset(all));
+  const more = orderedScopes([...allScopes, "next:read"]);
+  assert.equal(identify(all, more), "custom");
+  assert.deepEqual(template("full", ask, more).scopes, more);
+  assert.equal(identify(template("full", ask, more), more), "full");
+}
+assert.deepEqual(requiredScopes(false), ["servers:read"]);
+assert.deepEqual(
+  new Set(editScope(["servers:read"], "health:check", true)),
+  new Set(["servers:read", "health:check", "health:read", "paths:read"]),
+);
+assert.deepEqual(editScope(["servers:read", "health:check", "health:read", "paths:read"], "paths:read", false), [
+  "servers:read",
+]);
+assert.ok(
+  !editScope(allScopes, "targets:read", false).some((k) => ["rules:create", "rules:write", "paths:write"].includes(k)),
+);
+assert.ok(
+  !editScope(allScopes, "rules:delete", false).some((k) =>
+    ["rules:manage_own", "rules:write", "rules:delete"].includes(k),
+  ),
+);
+assert.deepEqual(editScope(["servers:read"], "servers:read", false), ["servers:read"]);
 assert.throws(() => template("custom"));
 for (const [id] of presets.slice(0, 5)) {
   for (const approval of [false, true]) {
@@ -24,13 +57,13 @@ for (const [id] of presets.slice(0, 5)) {
     for (const key of ["servers:read", "metrics:read", "alerts:read", "events:read"])
       assert.ok(grant.scopes.includes(key));
     for (const key of ["proposals:read", "proposals:submit", "proposals:cancel"])
-      assert.equal(grant.scopes.includes(key), canWrite && approval);
+      assert.equal(grant.scopes.includes(key), id === "full" || (canWrite && approval));
     assert.equal(grant.scopes.includes("rules:read"), id !== "monitor");
     assert.equal(grant.scopes.includes("targets:read"), ["own", "full"].includes(id));
     assert.equal(grant.scopes.includes("rules:write"), id === "full");
     assert.equal(grant.scopes.includes("rules:toggle"), ["toggle", "full"].includes(id));
-    assert.equal(grant.scopes.includes("rules:create"), id === "own");
-    assert.equal(grant.scopes.includes("rules:manage_own"), id === "own");
+    assert.equal(grant.scopes.includes("rules:create"), ["own", "full"].includes(id));
+    assert.equal(grant.scopes.includes("rules:manage_own"), ["own", "full"].includes(id));
     assert.equal(!!grant.own_only, id === "own");
     assert.equal(identify({ ...grant, scopes: [...grant.scopes, "paths:read"] }), "custom");
     assert.equal(identify({ ...grant, mode: undefined }), "custom");

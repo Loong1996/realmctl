@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -147,8 +146,7 @@ func (m *Manager) accept(id string, client claim) (receipt, error) {
 	}
 	m.stopCallbackLocked(id)
 	delete(m.invites, client.Secret)
-	hostname, _ := os.Hostname()
-	return receipt{hostname, inv.role}, nil
+	return receipt{LocalLabel(m.store.Snapshot().LocalName), inv.role}, nil
 }
 
 func (m *Manager) Connect(ctx context.Context, code, alias string) (ServerView, error) {
@@ -187,11 +185,8 @@ func (m *Manager) connect(ctx context.Context, code, alias, ssh string, managed 
 		SSH: ssh, ID: fingerprint(offer.Certificate), Address: address, Certificate: offer.Certificate,
 		SSHSession: managed && ssh != "" && offer.SSHSession,
 	}
-	hostname, _ := os.Hostname()
-	if !validName(hostname) {
-		hostname = "realmctl"
-	}
-	payload, _ := json.Marshal(claim{Name: hostname, Secret: offer.Secret})
+	local := LocalLabel(m.store.Snapshot().LocalName)
+	payload, _ := json.Marshal(claim{Name: local, Secret: offer.Secret})
 	timeout := 12 * time.Second
 	if managed {
 		timeout = 40 * time.Second

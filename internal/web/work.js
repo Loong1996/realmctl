@@ -1,7 +1,7 @@
 import { request } from "./api.js";
 import { icon } from "./icons.js";
 import { h, button, confirmAction, iconButton, empty, segment, errorLine, showError, toast } from "./ui.js";
-import { check, hint, line, workSheet } from "./shared.js";
+import { check, hint, line, workSheet, markedLocal } from "./shared.js";
 import { address } from "./ports.js";
 import { input, status, lookup, pager, timeText, meaning, ribbon, protocol, secondary } from "./work-parts.js";
 import { openPath, bulkPaths, preview, clearDrafts } from "./work-editor.js";
@@ -25,7 +25,7 @@ export function workPage(ctx) {
   const toolbar = h("div", { class: "tools" }),
     view = h("section", { class: "work-content" });
   const failure = errorLine();
-  const names = [{ id: "local", name: "本机" }, ...(ctx.data.servers || [])];
+  const names = [{ id: "local", name: markedLocal(ctx.data.local_name) }, ...(ctx.data.servers || [])];
   const work = { ctx, names, view, toolbar, inspect: (id) => inspect(work, [id]), showApps: () => showApps(ctx) };
   let current = tabs[0][0],
     session;

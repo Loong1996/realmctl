@@ -1,19 +1,14 @@
 import { grantEditor } from "./grant-editor.js";
-import { roleOf } from "./grant-options.js";
+import { orderedScopes, scopeLabels as labels } from "./grant-scopes.js";
 import { changesRules, identify, presetName } from "./grant-presets.js";
-import { scopes, workEvents, maySubscribe, describeGrant } from "./grant-policy.js";
+import { workEvents, maySubscribe, describeGrant } from "./grant-policy.js";
 import { request } from "./api.js";
 import { h, button, confirmAction, copyText, empty, formatTime, segment, toast } from "./ui.js";
 import { icon } from "./icons.js";
-import { call, check, checked, field, hint, line, pick, selection, workSheet } from "./shared.js";
+import { call, check, checked, localLabel, markedLocal, field, hint, line, pick, selection, workSheet } from "./shared.js";
 
 const kinds = { service: "服务密钥", oauth: "OAuth 2.0", connector: "出站连接器" };
 const glyph = { service: "code", oauth: "shield", connector: "route" };
-const labels = { ...scopes,
-  "servers:read": "节点状态", "rules:read": "查看规则", "rules:toggle": "启停规则",
-  "rules:write": "增删改规则", "targets:read": "查看目标地址",
-  "metrics:read": "流量", "alerts:read": "告警", "events:read": "实时状态",
-};
 const events = { ...workEvents,
   "server.online": "上线", "server.offline": "离线", "server.status": "进程变化",
   "rules.changed": "规则变化", "alert.raised": "发生告警", "alert.resolved": "告警恢复",
@@ -31,7 +26,7 @@ export function showApps(ctx) {
   const load = path => request(path, "GET", undefined, signal);
   const change = (label, symbol, fn, style = "primary") => button(label, symbol, e => run(fn, e.currentTarget, true), style);
   const back = () => secondary("返回列表", () => run(home));
-  let directory = [], users = [], registry;
+  let directory = [], users = [], registry, available = orderedScopes();
   const nodeName = id => directory.find(n => n.id === id)?.name || (id === "local" ? "本机" : id.slice(0, 12));
   const root = app => "/api/apps/" + app.id;
   const page = (heading, ...children) => {
@@ -69,9 +64,7 @@ export function showApps(ctx) {
                 editable
                   ? g.mode === "request"
                     ? "需审批"
-                    : roleOf(g)[0] === "read"
-                      ? "按操作授权"
-                      : roleOf(g)[1]
+                    : g.scopes.includes("rules:write") ? "编辑规则" : g.scopes.includes("rules:toggle") ? "启停规则" : "按操作授权"
                   : "只读",
               ),
             );
@@ -112,16 +105,14 @@ export function showApps(ctx) {
           "li",
           {},
           h("strong", {}, nodeName(g.server_id)),
-          h("span", {}, presetName(identify(g))),
+          h("span", {}, presetName(identify(g,available))),
           hint(
             [
               scope,
               g.write_ids && "可操作 " + g.write_ids.length + " 条",
               g.scopes.includes("targets:read") && "含目标地址",
-              (g.rule_ids || g.write_ids) &&
-                g.scopes.includes("rules:write") &&
-                !g.scopes.includes("rules:create") &&
-                "不能新增",
+              (g.listed_only || ((g.rule_ids || g.write_ids) && g.scopes.includes("rules:write") && !g.scopes.includes("rules:create"))) && "不能新增",
+              g.scopes.length+" 项 API 权限",
               canWrite && ask,
             ]
               .filter(Boolean)
@@ -155,8 +146,9 @@ export function showApps(ctx) {
     work.loading();
     const [apps, peers, team] = await Promise.all(["/api/apps", "/api/peers", "/api/users"].map(load));
     registry = apps;
+    available = orderedScopes(apps.scopes);
     users = team.users || [];
-    directory = [{ id: "local", name: (peers.hostname || "管理端") + "（本机）" }, ...peers.servers];
+    directory = [{ id: "local", name: markedLocal(localLabel(peers)) }, ...peers.servers];
     const intro = h("div", { class: "integration-connection" },
       address("第三方接口", apps.origin + "/api/v1"),
       h("a", { href: "openapi.yaml", download: "realmctl-v1.yaml", onclick: downloadSpec, class: "btn secondary" }, icon("download", 17), "OpenAPI"));
@@ -225,7 +217,7 @@ export function showApps(ctx) {
       }[kind.value];
     };
     kind.onchange = explain; explain();
-    const grant = grantEditor(directory, app?.grants || [], work);
+    const grant = grantEditor(directory, app?.grants || [], work, available);
     const extra = h("details", { class: "work-help", open: tenant.value !== "default" },
       h("summary", {}, "高级设置 · 租户"), field("租户标识", tenant, "同一应用需要区分多个租户时使用。"));
     page(app ? "编辑权限" : "新增应用", field("应用名称", name),
@@ -235,12 +227,13 @@ export function showApps(ctx) {
     name.focus();
     actions(back(), change(app ? "保存权限" : "创建应用", "check", async () => {
       if (!name.value.trim()) throw new Error("请输入应用名称。");
+      const { grants, needsTargets } = await grant.value();
       const payload = {
         name: name.value.trim(), kind: kind.value, tenant: tenant.value.trim(),
         ...(duration.value === "permanent" ? {permanent:true} : {
           expires_at: duration.value === "keep" ? app.expires_at : new Date(Date.now() + Number(duration.value) * 86400000).toISOString(),
         }),
-        grants: await grant.value(),
+        grants,
       };
       if (kind.value === "oauth") {
         payload.redirect_uri = callback.value.trim();
@@ -258,6 +251,7 @@ export function showApps(ctx) {
             "div",
             { class: "grant-review" },
             "共 " + payload.grants.length + " 台服务器。请核对可见规则、操作范围和审批要求。",
+            needsTargets.length > 0 && hint(needsTargets.slice(0,3).join("、") + (needsTargets.length>3?"等 "+needsTargets.length+" 台":"") + " 还没有转发目标。可先保存授权，登记业务资料或指定允许目标后才能写入规则。"),
             message,
           ),
           "确认授权",
@@ -330,7 +324,7 @@ export function showApps(ctx) {
   async function access() {
     work.loading();
     const [data, servers] = await Promise.all([load("/api/authorizations"), load("/api/peers")]);
-    directory = [{ id: "local", name: "本机" }, ...(servers.servers || [])];
+    directory = [{ id: "local", name: markedLocal(servers.local_name) }, ...(servers.servers || [])];
     const pending = data.pending.map(item => {
       const code = input("授权码", "", { maxlength: 11, placeholder: "XXXXX-XXXXX", autocapitalize: "characters" });
       const decide = approve => async () => {
@@ -349,7 +343,7 @@ export function showApps(ctx) {
         line(change("拒绝", null, decide(false), "secondary"), change("允许接入", "check", decide(true))));
     });
     const sessions = data.active.map(item => h("li", { class: "actor-row" },
-      h("div", {}, h("strong", {}, item.name), hint(item.tenant + " · " + item.scopes.map(k => labels[k]).join("、")), hint(formatTime(item.expires_at), " 到期")),
+      h("div", {}, h("strong", {}, item.name), hint(item.tenant + " · " + item.scopes.map(k => labels[k] || k).join("、")), hint(formatTime(item.expires_at), " 到期")),
       change("断开", "disconnect", async () => {
         if (!await confirmAction("断开此授权？", "该会话的访问令牌和刷新令牌都会失效。", "断开")) return;
         await request("/api/authorizations/disconnect", "POST", { session_id: item.session_id }); await access();

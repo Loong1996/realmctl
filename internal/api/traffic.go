@@ -56,7 +56,7 @@ func (s *Server) trafficSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.Engine.SampleTraffic(r.Context())
-		s.alarms.observe([]fleetNode{{ID: "local", Name: "本机", Online: true, NodeSummary: s.summary("admin")}})
+		s.alarms.observe([]fleetNode{{ID: "local", Name: peers.LocalLabel(s.Engine.Store.Snapshot().LocalName), Online: true, NodeSummary: s.summary("admin")}})
 	}
 	st := s.Engine.Store.Snapshot()
 	cfg := st.TrafficConfig()

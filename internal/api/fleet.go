@@ -178,7 +178,7 @@ func (s *Server) visibleFrame(parent context.Context, who account, force bool, o
 	st := s.Engine.Store.Snapshot()
 	if (only == "" || only == "local") && who.sees("") {
 		own := s.summary(who.Role)
-		result.Servers = append(result.Servers, fleetNode{NodeSummary: own, ID: "local", Name: own.Hostname, Via: "本机", Online: true, Checked: result.At})
+		result.Servers = append(result.Servers, fleetNode{NodeSummary: own, ID: "local", Name: peers.LocalLabel(st.LocalName), Via: "本机", Online: true, Checked: result.At})
 	}
 	type task struct {
 		idx  int
@@ -388,7 +388,7 @@ func (s *Server) Monitor(ctx context.Context) {
 				}
 			} else {
 				n := s.summary("admin")
-				s.alarms.observe([]fleetNode{{ID: "local", Name: n.Hostname, Online: true, NodeSummary: n}})
+				s.alarms.observe([]fleetNode{{ID: "local", Name: peers.LocalLabel(st.LocalName), Online: true, NodeSummary: n}})
 			}
 		}
 		select {

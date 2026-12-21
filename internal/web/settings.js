@@ -1,10 +1,10 @@
-import { addressChoices } from "./server-address.js";
+import { addressChoices, editLocalName } from "./server-address.js";
 import { openServices } from "./services.js";
 import { openUpdates } from "./updates.js";
 import { openDoctor } from "./doctor.js";
 import { preference } from "./api.js";
 import { showTeam, openDeploy } from "./administration.js";
-import { roles } from "./shared.js";
+import { roles, localLabel } from "./shared.js";
 import { openHistory } from "./changes.js";
 import { icon } from "./icons.js";
 import { h, busy, button, confirmAction, showError, errorLine, themeSwitch } from "./ui.js";
@@ -96,6 +96,13 @@ export function settingsView(ctx) {
       h("p", { class: "hint" }, "修改转发参数可能中断现有连接。按端口运行时，修改单条规则的目标只会重启对应端口。")));
   form.append(
     section("network", "网络与防火墙",
+      !ctx.server && ctx.admin && ov.local_name !== undefined &&
+        h("div", { class: "setting local-name-setting" },
+          h("span", {}, "本机名称", h("span", { class: "hint" }, localLabel(ov))),
+          button("编辑本机名称", "edit", () => {
+            if (ctx.dirty()) return showError(error, "请先保存或还原设置，再修改本机名称。");
+            editLocalName(ov, () => ctx.reload());
+          }, "link")),
       row("对外访问地址", entry, entry.disabled ? "升级这台服务器后可设置。" : "转发规则共用的 IP 或域名，端口自动带入。"),
       legacy.length > 0 && h("div", { class: "setting" },
         h("span", {}, "旧版地址", h("span", { class: "hint" },
@@ -199,7 +206,7 @@ export function settingsView(ctx) {
       ctx.owner && button("批量升级", "download", () => openUpdates(ctx), "secondary"),
       h("small", { class: "hint" }, ctx.user.name + " · " + roles[ctx.user.role])),
     h("div", { class: "about" }, h("div", {},
-      h("strong", {}, ov.hostname || "本机"), h("p", { class: "hint" },
+      h("strong", {}, ctx.peer?.name || localLabel(ov)), h("p", { class: "hint" },
         "面板 " + buildVersion + "　服务 " + (ov.version || "未知"),
         ov.realm_pid > 0 && "　PID " + ov.realm_pid)), exit),
     h("p", { class: "footnote" }, "退出登录不会停止转发。"));

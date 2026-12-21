@@ -40,8 +40,12 @@ func (s *Server) mountWorkflows(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/work/profiles/{id}", s.auth(s.profileAPI))
 }
 func (s *Server) serverNames() map[string]string {
+	st := s.Engine.Store.Snapshot()
 	names := map[string]string{"local": "本机"}
-	for _, v := range s.Engine.Store.Snapshot().Servers {
+	if st.LocalName != "" {
+		names["local"] = st.LocalName
+	}
+	for _, v := range st.Servers {
 		names[v.ID] = v.Name
 	}
 	return names

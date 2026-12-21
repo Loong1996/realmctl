@@ -174,7 +174,7 @@ export function ruleScope(node, original, load, signal) {
     }
   }
 
-  function sync({ read, write, own, create }) {
+  function sync({ read, write, own, create, independent }) {
     canRead = read && !own;
     canWrite = canRead && write;
     el.hidden = !canRead;
@@ -184,7 +184,7 @@ export function ruleScope(node, original, load, signal) {
       view || edit
         ? "支持粘贴 80,443,20000-20999。批量操作只改匹配项，最多指定 256 条。" +
           (view && edit ? "批量设为可操作时也会设为可见。" : "") +
-          (create ? "限定已有规则后不再允许新增。" : "")
+          (create || independent ? "限定已有规则后不能新增或操作范围外的规则。" : "")
         : "范围包含以后新增的规则，仍受业务资料和匹配条件限制。";
     draw();
   }

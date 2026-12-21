@@ -28,6 +28,21 @@ func (a *app) peer(args []string) error {
 	switch args[0] {
 	case "list":
 		err = a.call(http.MethodGet, base, nil, &out)
+	case "name":
+		switch len(args) {
+		case 1:
+			err = a.call(http.MethodGet, base, nil, &out)
+		case 2:
+			name := args[1]
+			if name == "--reset" {
+				name = ""
+			} else if strings.TrimSpace(name) == "" {
+				return fmt.Errorf("请填写本机名称，或使用 realmctl peer name --reset 恢复系统主机名")
+			}
+			err = a.call(http.MethodPut, base+"/name", map[string]string{"name": name}, &out)
+		default:
+			return fmt.Errorf("用法：realmctl peer name [名称|--reset]")
+		}
 	case "listen", "off":
 		address := ""
 		if args[0] == "listen" {
@@ -148,13 +163,23 @@ func (a *app) peer(args []string) error {
 		out = peers.Directory{}
 		err = a.call(http.MethodDelete, base+path+match, nil, &out)
 	default:
-		return fmt.Errorf("用法：realmctl peer list|listen|off|invite|receive|cancel|connect|reverse|revoke|remove")
+		return fmt.Errorf("用法：realmctl peer list|name|listen|off|invite|receive|cancel|connect|reverse|revoke|remove")
 	}
 	if err != nil {
 		return err
 	}
+	if args[0] == "name" {
+		if a.json {
+			return printJSON(map[string]string{"local_name": out.LocalName, "hostname": out.Hostname})
+		}
+		fmt.Println(peers.LocalLabel(out.LocalName))
+		return nil
+	}
 	if a.json {
 		return printJSON(out)
+	}
+	if out.LocalName != "" {
+		fmt.Printf("本机 %s（%s）\n", out.LocalName, out.Hostname)
 	}
 	if out.Running {
 		fmt.Println("远程管理监听", out.Listen)

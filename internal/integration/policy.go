@@ -67,7 +67,7 @@ type Policy struct {
 }
 
 func (g Grant) Limited() bool {
-	return g.Mode != "" || g.Group != "" || len(g.Policies) > 0 || g.OwnOnly || len(g.Paths) > 0 || g.MaxRules > 0 || g.MaxPaths > 0
+	return g.ListedOnly || g.Mode != "" || g.Group != "" || len(g.Policies) > 0 || g.OwnOnly || len(g.Paths) > 0 || g.MaxRules > 0 || g.MaxPaths > 0
 }
 func (g Grant) CanChange() bool {
 	for _, s := range []string{"rules:write", "rules:toggle", "rules:create", "rules:update", "rules:delete", "rules:manage_own", "paths:write", "proposals:submit", "health:check"} {
@@ -77,6 +77,13 @@ func (g Grant) CanChange() bool {
 	}
 	return false
 }
+
+// MaySeeUnlistedOwn keeps the historical explicit create/manage-own
+// exception for grants that did not opt into a fixed rule selection.
+func (g Grant) MaySeeUnlistedOwn() bool {
+	return !g.ListedOnly && (g.Has("rules:create") || g.Has("rules:manage_own"))
+}
+
 func (g Grant) CanAct(action string, own bool) bool {
 	switch action {
 	case "reuse":
@@ -84,7 +91,7 @@ func (g Grant) CanAct(action string, own bool) bool {
 	case "create":
 		// Legacy grants pinned to existing IDs cannot acquire creation
 		// rights on upgrade. A new, explicit create grant can coexist.
-		return g.Has("rules:create") || g.Allows("", "rules:write")
+		return !g.ListedOnly && (g.Has("rules:create") || g.Allows("", "rules:write"))
 	case "enable", "disable", "toggle":
 		return g.Has("rules:toggle") || own && g.Has("rules:manage_own")
 	case "delete", "update":

@@ -39,7 +39,7 @@ func (v *externalRequest) rules(g integration.Grant, parts []string) {
 		v.fail(403, "scope_denied")
 		return
 	}
-	if id != "" && !g.Sees(id) && !g.Has("rules:create") && !g.Has("rules:manage_own") {
+	if id != "" && !g.Sees(id) && !g.MaySeeUnlistedOwn() {
 		v.fail(404, "not_found")
 		return
 	}

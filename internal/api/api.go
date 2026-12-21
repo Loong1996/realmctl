@@ -222,6 +222,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		"config_revision":         ops.ConfigRevision(st),
 		"access_role":             actor.Role,
 		"hostname":                host,
+		"local_name":              st.LocalName,
 		"version":                 version.Current(),
 		"listen":                  st.Settings.APIListen,
 		"panel_https":             st.Settings.PanelHTTPS,

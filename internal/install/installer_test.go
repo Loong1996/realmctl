@@ -346,6 +346,18 @@ exec /bin/mv "$@"
 			t.Fatal("v0.9.0 install guidance missing", term, out)
 		}
 	}
+	if strings.Contains(out, "全部第三方 API 权限") || strings.Contains(out, "peer name") {
+		t.Fatal("v0.9.0 must not advertise v0.10.0 features")
+	}
+	allScopes := strings.Replace(fixture, "v0.3.0", "v0.10.0", 1)
+	write("verified", allScopes)
+	write("sums", fmt.Sprintf("# realmctl v0.10.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(allScopes))))
+	out = run(true, "MIRROR_TEST=healthy", custom)
+	for _, term := range []string{"全部第三方 API 权限", "一键全选", "编辑本机名称", "peer name", "自动生成证书", "自动镜像", "永久有效"} {
+		if !strings.Contains(out, term) {
+			t.Fatal("missing v0.10.0 install guidance", term, out)
+		}
+	}
 	if err := os.Symlink(dest, filepath.Join(tmp, "link")); err != nil {
 		t.Fatal(err)
 	}

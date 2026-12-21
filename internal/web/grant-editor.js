@@ -2,24 +2,33 @@ import { h, button, confirmAction } from "./ui.js";
 import { call, field, hint, pick, workSheet } from "./shared.js";
 import { request } from "./api.js";
 import { input } from "./work-parts.js";
+import { allScopes } from "./grant-scopes.js";
 import { grantOptions } from "./grant-options.js";
 import { ruleScope } from "./grant-rules.js";
-import { changesRules, identify, presetName, ruleFilter, targetPolicies } from "./grant-presets.js";
+import { changesRules, identify, oldRulePreset, presetName, ruleFilter, targetPolicies } from "./grant-presets.js";
 
 const countLabel = (g) =>
   [g.rule_ids && g.rule_ids.length + " 条可见", g.write_ids && g.write_ids.length + " 条可操作"]
     .filter(Boolean)
     .join(" · ");
-const special = (g) => g.own_only || g.rule_ids || g.write_ids || g.policies || identify(g) === "custom";
+function fixedRange(g) {
+  if (!g.rule_ids && !g.write_ids) delete g.listed_only;
+  else if (g.scopes.includes("rules:create") || g.scopes.includes("rules:manage_own")) g.listed_only = true;
+}
 const limit = 128;
 
-function serverOptions(directory, node, original, load, onSave) {
+function serverOptions(directory, node, original, load, available, onSave) {
   const w = workSheet("单独设置", "integration-sheet server-grant-sheet");
   const range = ruleScope(node, original, load, w.signal);
-  const picker = grantOptions(directory, original, () => {
-    range.update(picker.state());
-    w.error.textContent = "";
-  });
+  const picker = grantOptions(
+    directory,
+    original,
+    () => {
+      range.update(picker.state());
+      w.error.textContent = "";
+    },
+    available,
+  );
   range.update(picker.state());
   w.body.replaceChildren(h("strong", {}, node.name), picker.el, range.el);
   const save = button(
@@ -42,7 +51,9 @@ function serverOptions(directory, node, original, load, onSave) {
             (original.write_ids && !g.write_ids && changesRules(g)) ||
             (original.own_only && !g.own_only);
           const replaceSettings =
-            picker.changed() && picker.id() !== "custom" && (identify(original) === "custom" || replaceTargets);
+            picker.changed() &&
+            picker.id() !== "custom" &&
+            (identify(original, available) === "custom" || replaceTargets);
           if (
             (removeRange || replaceSettings) &&
             !(await confirmAction(
@@ -55,7 +66,9 @@ function serverOptions(directory, node, original, load, onSave) {
           )
             return;
           const different = (key) => JSON.stringify(original[key]) !== JSON.stringify(g[key]);
-          onSave(g, picker.id(), picker.changed() || different("rule_ids") || different("write_ids"));
+          const changed = picker.changed() || different("rule_ids") || different("write_ids");
+          if (changed) fixedRange(g);
+          onSave(g, picker.id(), changed);
           w.dlg.close();
         },
         save,
@@ -85,7 +98,9 @@ function rulesFor(signal) {
   };
 }
 
-export function grantEditor(directory, source, work) {
+export function grantEditor(directory, source, work, available = allScopes) {
+  const kindOf = (g) => identify(g, available);
+  const special = (g) => g.own_only || g.rule_ids || g.write_ids || g.policies || kindOf(g) === "custom";
   const { signal } = work;
   const selected = new Set(source.map((g) => g.server_id));
   if (!source.length && directory.length === 1) selected.add(directory[0].id);
@@ -95,15 +110,14 @@ export function grantEditor(directory, source, work) {
       nodes.push({ id: g.server_id, name: "已移除的服务器 " + g.server_id.slice(0, 8), missing: true });
   const separate = new Map();
   const initial =
-    source.length &&
-    source.every((g) => !special(g) && identify(g) === identify(source[0]) && g.mode === source[0].mode)
+    source.length && source.every((g) => !special(g) && kindOf(g) === kindOf(source[0]) && g.mode === source[0].mode)
       ? source[0]
       : undefined;
-  if (!initial) for (const g of source) separate.set(g.server_id, { grant: g, kind: identify(g), changed: false });
+  if (!initial) for (const g of source) separate.set(g.server_id, { grant: g, kind: kindOf(g), changed: false });
   const original = new Map(source.map((g) => [g.server_id, g]));
   const load = rulesFor(signal);
   const banner = h("p", { class: "error", role: "alert" });
-  const common = grantOptions(nodes, initial, refresh);
+  const common = grantOptions(nodes, initial, refresh, available);
   const pattern = input("批量筛选规则", "", "如 80,443,20000-20999 或目标域名", { type: "search", maxlength: 2048 });
   const restrict = pick(
     "批量限定范围",
@@ -136,6 +150,7 @@ export function grantEditor(directory, source, work) {
       throw new Error(name + " 匹配了 " + matches.length + " 条规则，每台最多指定 256 条，请缩小范围。");
     if (restrict.value === "write" && !restrict.disabled) g.write_ids = matches;
     else g.rule_ids = matches;
+    fixedRange(g);
   }
   const list = h("div", { class: "grant-servers group", role: "group", "aria-label": "授权服务器" });
   const search = input("搜索授权服务器", "", "搜索服务器或分组", { type: "search" });
@@ -200,7 +215,7 @@ export function grantEditor(directory, source, work) {
       applyFilter(grant, await load(node.id), node.name);
       if (signal.aborted || !el.isConnected || !selected.has(node.id)) return;
     }
-    serverOptions(nodes, node, grant, load, (grant, kind, changed) => {
+    serverOptions(nodes, node, grant, load, available, (grant, kind, changed) => {
       separate.set(node.id, {
         grant,
         kind,
@@ -257,11 +272,7 @@ export function grantEditor(directory, source, work) {
     unused.hidden = !filter.hidden || !pattern.value.trim();
     filterNote.textContent =
       "按各台当前规则匹配，留空包含未来规则。单独设置的服务器除外。" +
-      (state.create
-        ? "限定已有规则后不能新增。"
-        : common.id() === "custom"
-          ? "单独授予的创建和管理自建规则权限仍然有效。"
-          : "");
+      (state.create || state.independent ? "限定已有规则后不能新增或操作范围外的规则。" : "");
     restrict.disabled = !state.write;
     if (restrict.disabled) restrict.value = "visible";
     if ([...selected].some((id) => !separate.has(id)) && master.tagName === "DETAILS") master.open = true;
@@ -289,7 +300,12 @@ export function grantEditor(directory, source, work) {
       summary.textContent = [
         node.group,
         read && "仅可读",
-        on && (override ? "单独 · " + presetName(override.kind) : presetName(common.id())),
+        on &&
+          (override
+            ? oldRulePreset(override.grant)
+              ? "自定义 · 规则管理"
+              : "单独 · " + presetName(override.kind)
+            : presetName(common.id())),
         on && override && countLabel(override.grant),
         on && override?.grant.mode === "request" && "需审批",
         on && blocked && "请调整或移除",
@@ -309,8 +325,7 @@ export function grantEditor(directory, source, work) {
     overrides.hidden = !individual;
     explanation.textContent = individual + " 台使用单独设置，上方预设不会覆盖。";
     warning.hidden = !managed;
-    warning.textContent =
-      "规则变更受服务器业务资料限制。未登记时，标准预设沿用现有目标及端口，自定义权限可添加匹配条件。";
+    warning.textContent = "规则变更受业务资料限制。未登记时沿用现有目标及端口，也可自行限定目标。";
   }
   search.oninput = group.onchange = refresh;
   refresh();
@@ -327,8 +342,13 @@ export function grantEditor(directory, source, work) {
         const changed = override ? override.changed : !original.has(node.id) || common.changed() || !!query;
         if (changed && node.role === "read" && changesRules(grant))
           throw new Error(node.name + " 仅可读，请调整该服务器的权限或取消勾选。");
-        const preset = (override?.kind || common.id()) !== "custom";
-        return { node, grant, resolve: changed && preset && changesRules(grant), match: !!query && !override };
+        const writable = changed && changesRules(grant);
+        return {
+          node,
+          grant,
+          resolve: writable && (!!grant.mode || !original.has(node.id)),
+          match: !!query && !override,
+        };
       });
     let catalog;
     if (plans.some((p) => p.resolve)) {
@@ -340,7 +360,8 @@ export function grantEditor(directory, source, work) {
     const total = pending.length;
     async function prepare() {
       while (pending.length) {
-        const { node, grant, resolve, match } = pending.shift();
+        const plan = pending.shift();
+        const { node, grant, resolve, match } = plan;
         progress.textContent = "正在核对 " + node.name + "（" + (total - pending.length) + " / " + total + "）…";
         const info = catalog?.get(node.id);
         if (resolve && !info) throw new Error(node.name + " 的业务资料不可用，请刷新后重试。");
@@ -356,11 +377,24 @@ export function grantEditor(directory, source, work) {
         }
         if (match) applyFilter(grant, rules, node.name);
         if (fallback) {
+          // A brand-new server has no endpoint from which to derive a
+          // policy. An explicit mode keeps writes blocked by the daemon
+          // until an allowed business profile or target is configured.
+          if (
+            !rules.length &&
+            !grant.rule_ids &&
+            !grant.write_ids &&
+            grant.mode &&
+            grant.scopes.length === available.length
+          ) {
+            plan.needsTargets = true;
+            continue;
+          }
           if (grant.rule_ids) rules = rules.filter((r) => grant.rule_ids.includes(r.id));
           try {
             grant.policies = targetPolicies(rules, grant.mode);
           } catch (e) {
-            throw new Error(node.name + " · " + e.message);
+            throw new Error(node.name + " · " + e.message, { cause: e });
           }
         }
       }
@@ -376,7 +410,10 @@ export function grantEditor(directory, source, work) {
     );
     const failure = workers.find((w) => w.status === "rejected");
     if (failure) throw failure.reason;
-    return plans.map((p) => p.grant);
+    return {
+      grants: plans.map((p) => p.grant),
+      needsTargets: plans.filter((p) => p.needsTargets).map((p) => p.node.name),
+    };
   }
   async function value() {
     progress.hidden = false;

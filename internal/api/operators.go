@@ -110,7 +110,7 @@ func (s *Server) visibleDirectory(who account) peers.Directory {
 	}
 	clean := peers.Directory{Hostname: "本机", Servers: []peers.ServerView{}, Controllers: []model.Controller{}, Addresses: []string{}}
 	if who.sees("") {
-		clean.Hostname = dir.Hostname
+		clean.Hostname, clean.LocalName = dir.Hostname, dir.LocalName
 	}
 	for _, server := range dir.Servers {
 		if who.sees(server.ID) {

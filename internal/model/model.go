@@ -39,9 +39,11 @@ type State struct {
 	Allows          []Allow           `json:"allows"`
 	Events          []Event           `json:"events"`
 	LastResolve     string            `json:"last_resolve"`
-	Servers         []LinkedServer    `json:"servers,omitempty"`
-	Callbacks       []LinkedServer    `json:"callbacks,omitempty"`
-	Controllers     []Controller      `json:"controllers,omitempty"`
+	// LocalName belongs to this installation, not to a portable forwarding configuration.
+	LocalName   string         `json:"local_name,omitempty"`
+	Servers     []LinkedServer `json:"servers,omitempty"`
+	Callbacks   []LinkedServer `json:"callbacks,omitempty"`
+	Controllers []Controller   `json:"controllers,omitempty"`
 }
 
 // Links are directional. The controller stores the peer's public certificate.

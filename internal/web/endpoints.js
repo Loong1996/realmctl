@@ -1,6 +1,6 @@
 import { request } from "./api.js";
 import { protocolName } from "./ports.js";
-import { call, check, field, hint, pick } from "./shared.js";
+import { call, check, field, hint, pick, markedLocal } from "./shared.js";
 import { button, h } from "./ui.js";
 
 // No directory lookup should open SSH sessions to the entire fleet. Only the
@@ -11,7 +11,7 @@ export async function machines(ctx, signal) {
   if (ctx.user.legacy) return [current];
   try {
     const dir = await request("/api/peers", "GET", undefined, signal);
-    const list = ctx.local ? [{ id: "local", name: dir.hostname || "本机" }] : [];
+    const list = ctx.local ? [{ id: "local", name: dir.local_name || "本机" }] : [];
     for (const { id, name, role, group, ssh } of dir.servers) list.push({ id, name, role, group, ssh });
     return list;
   } catch {
@@ -21,7 +21,7 @@ export async function machines(ctx, signal) {
 }
 
 export function machineName(machine, list) {
-  if (machine.id === "local") return "本机";
+  if (machine.id === "local") return markedLocal(machine.name === machine.hostname ? "" : machine.name);
   const suffix =
     machine.name === "本机" || list.some((n) => n.name === machine.name && n.id !== machine.id)
       ? machine.id.slice(0, 8)
