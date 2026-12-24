@@ -48,7 +48,7 @@ export function fleetView(ctx) {
   else view = browse(ctx);
   return h("div", { class: "view" },
     (ctx.admin || ctx.user.can_approve) && ctx.page === "/fleet" && h("a", { class: "work-link group", href: "#/work" },
-      icon("layers", 22), h("div", {}, h("strong", {}, "线路与审批"), hint(ctx.admin ? "多跳转发、线路健康和变更申请" : "查看授权范围内的申请")), icon("next", 16)), view,
+      icon("layers", 22), h("div", {}, h("strong", {}, "线路管理"), hint(ctx.admin ? "选择转发路径，配置端口并查看运行状态" : "查看授权范围内的申请")), icon("next", 16)), view,
     ctx.owner && ctx.page==="/fleet" && h("div",{class:"fleet-maintenance"},
       h("span", {}, icon("settings",16),"批量维护"),
       button("SSH 安装","terminal",()=>openDeploy(ctx),"link"),

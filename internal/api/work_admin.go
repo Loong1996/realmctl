@@ -70,7 +70,16 @@ func (s *Server) workList(w http.ResponseWriter, r *http.Request) {
 		limit = 25
 	}
 	page := pageOf(rows, pageRequest{Offset: max(0, offset), Limit: min(100, limit)})
+	reviewEnabled := pending > 0 || !who.admin() && who.Approve
 	for id, a := range s.apps.Read().Apps {
+		if !reviewEnabled && who.admin() && !a.Paused && a.ValidAt(time.Now()) {
+			for _, g := range a.Grants {
+				if g.Mode == integration.Request || slices.ContainsFunc(g.Policies, func(p integration.Policy) bool { return p.Mode == integration.Request }) {
+					reviewEnabled = true
+					break
+				}
+			}
+		}
 		if _, ok := apps[id]; ok {
 			apps[id] = a.Name
 		}
@@ -80,6 +89,7 @@ func (s *Server) workList(w http.ResponseWriter, r *http.Request) {
 	}
 	page["apps"] = apps
 	page["pending"] = pending
+	page["review_enabled"] = reviewEnabled
 	writeJSON(w, 200, page)
 }
 func (s *Server) workDetail(w http.ResponseWriter, r *http.Request) {

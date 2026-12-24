@@ -325,7 +325,7 @@ export function grantEditor(directory, source, work, available = allScopes) {
     overrides.hidden = !individual;
     explanation.textContent = individual + " 台使用单独设置，上方预设不会覆盖。";
     warning.hidden = !managed;
-    warning.textContent = "规则变更受业务资料限制。未登记时沿用现有目标及端口，也可自行限定目标。";
+    warning.textContent = "规则变更受服务器的高级线路设置限制。未登记时沿用现有目标及端口，也可自行限定目标。";
   }
   search.oninput = group.onchange = refresh;
   refresh();

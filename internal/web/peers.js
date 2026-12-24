@@ -1,4 +1,5 @@
 import { editEntry, editLocalName } from "./server-address.js";
+import { openInventory } from "./work-inventory.js";
 import { addBySSH } from "./add-server.js";
 import { openUpdates } from "./updates.js";
 import { request } from "./api.js";
@@ -269,11 +270,12 @@ export function openServers(ctx, startAdding = false) {
           { class: "peer-maintenance" },
           h("summary", {}, "批量维护"),
           line(
+            button("服务器线路设置", "route", () => openInventory(()=>{directoryChanged=true;}), "secondary"),
             button("SSH 清单与批量安装", "terminal", () => openDeploy(ctx, reload), "secondary"),
             button("批量升级", "download", () => openUpdates(ctx, { onDone: reload }), "secondary"),
           ),
         ),
-      h("p", { class: "hint" }, "选择名称切换服务器。点地球图标设置对外地址，添加转发时可以直接复用。"),
+      h("p", { class: "hint" }, "点服务器名称切换机器。点地球图标设置对外地址和线路健康检测。"),
     );
   }
 
@@ -338,6 +340,7 @@ export function openServers(ctx, startAdding = false) {
         } else render();
       });
     } }, h("h3", {}, "编辑连接"), field("服务器名称", name), !ctx.user.legacy && field("服务器分组", group), groups,
+    ctx.owner && server.role!=="read" && button("地址与线路设置","globe",()=>editEntry(ctx,server,server.name,()=>{directoryChanged=true;}),"secondary"),
     field(server.ssh ? "SSH 回环地址" : "连接地址", address, server.ssh && "SSH 主机 " + server.ssh),
     h("p", { class: "hint" }, "服务器身份 " + shortID(server.id) + "。更改地址时会先核对原服务器证书与授权，验证失败则保留现有连接。"),
     h("div", { class: "peer-actions" }, remove, button("取消", null, render, "secondary"), submit)));
@@ -351,7 +354,7 @@ export function openServers(ctx, startAdding = false) {
     if (ctx.owner) request("/api/ssh", "GET", undefined, tasks.signal).then(result => {
       for (const value of result.hosts) route.append(h("option", { value }, "SSH · " + value));
     }).catch(() => {});
-    const name = h("input", { type: "text", placeholder: "选填，默认使用对端主机名", maxlength: 64, autocomplete: "off" });
+    const name = h("input", { type: "text", placeholder: "可填中文，留空使用对端名称", maxlength: 64, autocomplete: "off" });
     const code = h("textarea", { name: "pair_code", required: true, rows: 4, maxlength: 8192, autocomplete: "off", spellcheck: "false",
       placeholder: "realmctl-v1.…", autocapitalize: "none" });
     const submit = h("button", { type: "submit", class: "btn primary" }, "配对并切换");

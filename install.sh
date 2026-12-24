@@ -420,7 +420,12 @@ if version_at_least "$installed" v0.3.0; then
   say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。'
 fi
 if version_at_least "$installed" v0.4.0; then
-  say '打开「全局总览 → 线路与审批」登记业务地址、端口池和下一跳。第三方授权在「应用接入」中设置。'
+  if version_at_least "$installed" v0.11.0; then
+    say '首次添加 SSH 服务器可用中文别名。在「服务器管理」点地球图标设置对外地址和线路健康检测。'
+    say '打开「线路管理 → 新建线路」选择入口与中转，填写落地地址和端口，预览后确认执行。'
+  else
+    say '打开「全局总览 → 线路与审批」登记业务地址、端口池和下一跳。第三方授权在「应用接入」中设置。'
+  fi
   say '无公网 IX 可用 sudo ./realmctl ssh jump 目标机 前置机 设置跳板。两台主机都需先加入本机 SSH 清单。'
 fi
 if version_at_least "$installed" v0.5.0; then

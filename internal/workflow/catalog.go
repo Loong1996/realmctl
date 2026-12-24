@@ -225,6 +225,9 @@ type Catalog struct {
 	Paths    map[string]Path    `json:"paths"`
 	Points   map[string]Point   `json:"points"`
 	Epoch    uint64             `json:"epoch"`
+	// Owner opt-in for checks on machines without a business profile.
+	// Creating a profile just to toggle probes would change application access.
+	PanelChecks map[string]bool `json:"panel_checks,omitempty"`
 	// Marker closes the crash window between catalog publish and journal completion.
 	Applied map[string]bool `json:"applied"`
 }

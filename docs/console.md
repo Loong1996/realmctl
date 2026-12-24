@@ -84,10 +84,14 @@ sudo ./realmctl panel restart
 ![添加服务器的三种连接方式](images/server-add.webp)
 
 1. 选「通过 SSH 添加」。有已保存的登录信息就直接选择，并点「检查服务器」。未关联的 SSH 主机也可以在服务器列表里点「继续添加」。如果登录失败，点「重新选择 → 编辑登录信息」核对账号、端口和凭据。密码和私钥不会回显。
-2. 新主机可直接粘贴 `root@edge.example.org:56530`。默认端口为 22，主机别名可留空自动生成，也可以指定管理跳板。账号密码、独立私钥和系统 OpenSSH 均可使用。
+2. 新主机可直接粘贴 `root@edge.example.org:56530`。默认端口为 22。首次添加就能填中文别名，也可以留空自动生成或指定管理跳板。账号密码、独立私钥和系统 OpenSSH 均可使用。
 3. 使用账号密码或独立私钥时，点「获取主机指纹」，**从可信的独立渠道核对完整指纹**后再勾选确认。指纹有变化请先核实原因。输入密码或私钥后点「保存并检查」。保存登录信息和检查环境不会安装或重启程序。
 4. 选择「只读」或「可管理」。要增删规则，请选「可管理」。新机点「添加服务器」，需要时展开安装选项开启端口计量或补齐依赖。发现已有服务时点「预览接管」，核对程序和数据目录、版本与规则后确认。切换版本会重启 B 的服务，已有连接可能中断。
 5. 配对后点「打开服务器」。到「服务器管理」设置该机的[对外访问地址](servers.md#对外访问地址)，以后添加规则就能选用。
+
+**中文别名**可用 1 到 64 个字符，例如 `香港入口` 或 `东京中转 · 01`。开头使用汉字、英文字母、数字或下划线，中间支持空格、点、短横线、中点、下划线和中文圆括号。不使用 IP 地址或保留字 `none` 作别名。别名用于选择 SSH 登录记录，实际连接使用单独填写的主机地址、账号和端口。首次配对会沿用该别名，已配对主机在其他管理端的备注不变。
+
+[在添加服务器时输入中文](images/ssh-alias.webp) · [配置服务器地址和检测](images/route-server-mobile.webp)
 
 同时操作多台机器时，使用「全局总览」下方的「批量维护 → SSH 安装」或「批量升级」。原有的「添加主机 → 保存并测试」、管理跳板、分组、接管和回滚流程仍然可用。批量任务最多 64 台。
 
@@ -107,11 +111,11 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
 以下命令使用示例地址，实际使用时替换为 B 的地址。`--password` 会先要求核对 SSH 指纹，再隐藏输入密码。不要把密码放到命令行参数、脚本、环境变量或 URL 中。
 
 ```sh
-sudo ./realmctl ssh allow GuGuYunVPS root@192.0.2.15:56530 --password
+sudo ./realmctl ssh allow "东京中转 · 01" root@192.0.2.15:56530 --password
 sudo ./realmctl ssh list --details
-sudo ./realmctl ssh test GuGuYunVPS
-sudo ./realmctl ssh check GuGuYunVPS
-sudo ./realmctl ssh install --manage GuGuYunVPS
+sudo ./realmctl ssh test "东京中转 · 01"
+sudo ./realmctl ssh check "东京中转 · 01"
+sudo ./realmctl ssh install --manage "东京中转 · 01"
 ```
 
 同一台机器只需选择一种登记写法。省略 `--password` 和 `--identity-file` 时走管理机上运行核心服务的系统账号的 [OpenSSH 配置](https://man.openbsd.org/ssh_config)，要求该账号已配置可用密钥和可信的 `known_hosts`。

@@ -1,9 +1,10 @@
 import { pasteEndpoint } from "./endpoints.js";
+import { routeHops } from "./route-hops.js";
+import { address } from "./ports.js";
 import { request } from "./api.js";
-import { h, button, iconButton, confirmAction, toast } from "./ui.js";
-import { icon } from "./icons.js";
+import { h, button, confirmAction, toast } from "./ui.js";
 import { check, field, hint, line, pick, workSheet } from "./shared.js";
-import { grid, input, numeric, rangeText, meaning, diffView, secondary } from "./work-parts.js";
+import { grid, input, numeric, rangeText, meaning, diffView } from "./work-parts.js";
 
 const drafts = new Map();
 export function clearDrafts() {
@@ -23,9 +24,9 @@ export function preview(work, intent, finish) {
       w.body.replaceChildren(hint("暂未更改任何规则。请返回调整配置。"));
       throw message(e);
     }
-    const total =
-      plan.path_count + " 条线路，" + plan.actions + " 个规则动作，" + plan.server_ids.length + " 台服务器";
+    const total = plan.path_count + " 条线路，" + plan.actions + " 个规则动作，" + plan.server_ids.length + " 台服务器";
     const remove = intent.paths.some((p) => ["delete", "detach"].includes(p.action));
+    const simple = intent.paths.length === 1 && intent.paths[0].action === "create" && !plan.affected_paths?.length;
     const warning = plan.affected_paths?.length ? "将同时修改共享规则及所有关联线路。" : "";
     const alert = remove
       ? "解除绑定会保留规则。删除线路只清理不再被引用的托管规则。"
@@ -38,12 +39,8 @@ export function preview(work, intent, finish) {
         w.run(
           async () => {
             if (
-              !(await confirmAction(
-                "执行这份计划？",
-                total + "。" + warning + alert,
-                "开始执行",
-                remove || !!warning,
-              ))
+              !simple &&
+              !(await confirmAction("执行这份计划？", total + "。" + warning + alert, "开始执行", remove || !!warning))
             )
               return;
             let job;
@@ -74,27 +71,14 @@ export function openPath(work, path) {
   const key = path?.id || "new";
   w.run(async () => {
     w.loading();
-    const { items } = await request("/api/work/profiles", "GET", undefined, w.signal);
-    const servers = items.filter((n) => n.registered);
-    if (!servers.length) {
-      w.body.replaceChildren(hint("需要先登记入口和下一跳的业务资料。"));
-      w.actions(
-        work.ctx.owner &&
-          button(
-            "登记业务资料",
-            "server",
-            () => {
-              w.dlg.close();
-              work.go("inventory");
-            },
-            "primary",
-          ),
-      );
+    const directory = await request("/api/work/profiles", "GET", undefined, w.signal);
+    if (!directory.items.some((n) => n.registered || (work.ctx.owner && directory.server_defaults))) {
+      w.body.replaceChildren(hint("请让本机所有者设置服务器线路地址，或将管理端核心升级到 v0.11.0。"));
       return;
     }
     const previous = drafts.get(key);
     const source = previous || path;
-    const name = input("线路名称", source?.name, "例如 香港直连", { required: true, maxlength: 64 });
+    const name = input("线路名称", source?.name, "留空自动命名", { maxlength: 64 });
     const group = input("线路分组", source?.group, "例如 香港落地 01");
     const priority = numeric("线路优先级", source?.priority ?? 10);
     const external = input("外部关联 ID", source?.external_id, "可选", { disabled: !!path, maxlength: 128 });
@@ -108,21 +92,21 @@ export function openPath(work, path) {
       source ? (source.tcp && source.udp ? "both" : source.tcp ? "tcp" : "udp") : "both",
     );
     const enabled = check("启用这条线路", "on", source?.enabled ?? true);
-    const rows = [];
-    const chain = h("div", { class: "work-hops" });
-    const host = input("落地地址", previous?.target_host || path?.hops.at(-1).remote_host, "已登记的 IP 或域名", {
+    const route = routeHops(work, w, directory, changed);
+    const { rows } = route;
+    const host = input("落地地址", previous?.target_host || path?.hops.at(-1).remote_host, "IP 或域名", {
       required: true,
     });
     const port = numeric("落地端口", previous?.target_port || path?.hops.at(-1).remote_port || 443, 1);
-    pasteEndpoint(host,port);
+    pasteEndpoint(host, port);
     const savedTarget = pick("已登记落地目标", [], "");
     const targetsField = field("已登记落地目标", savedTarget);
     let sourceID;
     function updateTargets() {
-      const last = rows.at(-1).server.value;
+      const last = route.info(rows.at(-1));
       if (sourceID === last) return;
       sourceID = last;
-      const targets = servers.find((n) => n.server_id === last)?.profile.targets || [];
+      const targets = last?.profile.targets || [];
       targetsField.hidden = !targets.length;
       savedTarget.replaceChildren(
         h("option", { value: "" }, "手动填写地址和端口"),
@@ -152,21 +136,6 @@ export function openPath(work, path) {
 
     const count = numeric("生成线路数", previous?.count || 1, 1, 50);
     const step = numeric("端口步长", previous?.step || 1, 1, 65535);
-    const addHop = secondary(
-      "添加中转",
-      () => {
-        add({});
-        changed();
-      },
-      "plus",
-    );
-    const newRow = (row) => ({
-      server_id: row.server.value,
-      listen_addr: row.addr.value.trim(),
-      listen_port: +row.port.value,
-      address_id: row.address.value || undefined,
-      rule_id: row.rule.value.trim() || undefined,
-    });
     function read() {
       return {
         name: name.value.trim(),
@@ -176,7 +145,7 @@ export function openPath(work, path) {
         tcp: proto.value !== "udp",
         udp: proto.value !== "tcp",
         enabled: enabled.firstChild.checked,
-        hops: rows.map(newRow),
+        hops: route.links(),
         target_host: host.value.trim(),
         target_port: +port.value,
         count: +count.value,
@@ -184,92 +153,20 @@ export function openPath(work, path) {
       };
     }
     function changed() {
-      if (drafts.size > 16) drafts.delete(drafts.keys().next().value);
-      drafts.set(key, read());
-    }
-    function render() {
-      for (const [i, row] of rows.entries()) {
-        const first = !i;
-        const selected = row.address.value || row.addressID;
-        const data = servers.find((n) => n.server_id === row.server.value);
-        const addresses = (data?.profile.addresses || []).filter((a) =>
-          first ? a.kind !== "private" : a.kind !== "client",
-        );
-        row.address.replaceChildren(
-          ...addresses.map((a) =>
-            h(
-              "option",
-              { value: a.id, selected: a.id === selected },
-              addresses.some((b) => b.id !== a.id && b.host === a.host) ? a.host + " · " + a.id : a.host,
-            ),
-          ),
-        );
-        if (!addresses.length) row.address.append(h("option", { value: "" }, "该机缺少可用地址"));
-        row.addressID = row.address.value;
-        row.wrapper.replaceChildren(
-          line(
-            h("strong", {}, icon(first ? "server" : "route", 17), first ? "入口" : "中转 " + i),
-            i > 0 &&
-              iconButton(
-                "上移第 " + (i + 1) + " 跳",
-                "up",
-                () => {
-                  rows.splice(i, 1);
-                  rows.splice(i - 1, 0, row);
-                  render();
-                  changed();
-                },
-                "filled",
-              ),
-            rows.length > 1 &&
-              iconButton(
-                "删除第 " + (i + 1) + " 跳",
-                "close",
-                () => {
-                  rows.splice(i, 1);
-                  render();
-                  changed();
-                },
-                "filled",
-              ),
-          ),
-          grid(field("服务器", row.server), field(first ? "客户端访问地址" : "上游访问地址", row.address)),
-          grid(field("监听 IP", row.addr), field("监听端口", row.port, "填 0 自动分配")),
-          h(
-            "details",
-            { class: "work-help" },
-            h("summary", {}, "指定复用规则"),
-            field("规则 ID", row.rule, "留空自动核对完全匹配的规则。"),
-          ),
-        );
-      }
-      chain.replaceChildren(...rows.map((r) => r.wrapper));
       updateTargets();
-      addHop.disabled = rows.length >= 8;
+      if (drafts.size > 16) drafts.delete(drafts.keys().next().value);
+      const draft = read();
+      for (const [i, row] of rows.entries()) draft.hops[i].listen_port = +row.port.value;
+      drafts.set(key, draft);
     }
-    function add(link) {
-      const n = rows.length + 1;
-      const options = servers.map((s) => [s.server_id, s.name]);
-      const selected = link.server_id || options.find(([id]) => !rows.some((row) => row.server.value === id))?.[0];
-      const row = {
-        wrapper: h("section", { class: "work-hop group" }),
-        server: pick("第 " + n + " 跳服务器", options, selected),
-        address: pick("第 " + n + " 跳访问地址", [], ""),
-        addressID: link.address_id || (n === 1 && path?.client_address_id),
-        addr: input("第 " + n + " 跳监听 IP", link.listen_addr || "0.0.0.0", "", { required: true }),
-        port: numeric("第 " + n + " 跳监听端口", link.listen_port ?? 0),
-        rule: input("第 " + n + " 跳规则 ID", previous ? link.rule_id : "", "可选"),
-      };
-      rows.push(row);
-      row.server.onchange = () => {
-        row.addressID = "";
-        row.address.replaceChildren();
-        render();
-        changed();
-      };
-      render();
+    for (const [i, hop] of (source?.hops || [{}]).entries()) {
+      route.add({
+        ...hop,
+        address_id: hop.address_id || (!i && path?.client_address_id),
+        rule_id: previous ? hop.rule_id : undefined,
+      });
     }
-    for (const hop of source?.hops || [{}]) add(hop);
+    updateTargets();
     const draft =
       previous &&
       line(
@@ -289,21 +186,49 @@ export function openPath(work, path) {
       "form",
       { class: "work-form", oninput: changed, onchange: changed, onsubmit: (e) => e.preventDefault() },
       draft,
-      grid(field("线路名称", name), field("线路分组", group)),
-      grid(field("优先级", priority, "数值由接入方用于选择线路"), field("转发协议", proto)),
-      chain,
-      line(addHop, enabled),
-      targetsField,
-      grid(field("落地地址", host), field("落地端口", port)),
-      field("外部关联 ID", external),
-      !path &&
+      h(
+        "div",
+        { class: "route-chain", role: "group", "aria-label": "转发路径" },
+        route.el,
+        route.insert,
         h(
-          "details",
-          { class: "work-help" },
-          h("summary", {}, "批量生成"),
-          grid(field("生成线路数", count), field("端口步长", step)),
-          hint("入口按步长递增，中转保留相同端口以便共用。名称和外部 ID 自动追加序号。"),
+          "section",
+          { class: "route-hop destination" },
+          line(h("strong", {}, "落地服务")),
+          targetsField,
+          h("div", { class: "route-choose" }, field("目标地址", host), field("目标端口", port)),
         ),
+      ),
+      h("div", { class: "route-meta" }, field("线路名称", name), field("转发协议", proto)),
+      h(
+        "details",
+        { class: "work-help route-extra", open: +count.value > 1 },
+        h("summary", {}, "高级设置"),
+        h(
+          "div",
+          { class: "work-form" },
+          line(enabled),
+          grid(field("线路分组", group), field("优先级", priority, "供接入方选择线路")),
+          route.settings,
+          field("外部关联 ID", external),
+          !path &&
+            h(
+              "details",
+              { class: "work-help", open: +count.value > 1 },
+              h("summary", {}, "批量生成"),
+              grid(field("生成线路数", count), field("端口步长", step)),
+              hint("入口按步长递增，中转保留相同端口。名称和外部 ID 自动追加序号。"),
+            ),
+        ),
+      ),
+    );
+    form.addEventListener(
+      "invalid",
+      (event) => {
+        for (let parent = event.target.closest("details"); parent; parent = parent.parentElement.closest("details"))
+          parent.open = true;
+      },
+      true,
     );
     w.body.replaceChildren(form);
     const save = button(
@@ -313,7 +238,13 @@ export function openPath(work, path) {
         w.run(async () => {
           if (!form.reportValidity()) return;
           const { count, step, ...data } = read();
-          if (!rows.every((row) => row.address.value)) throw new Error("请先登记每台服务器的可用业务地址。");
+          route.validate();
+          if (!data.name) {
+            const label = route.info(rows[0]).name + " → " + address(data.target_host, data.target_port);
+            data.name = Array.from(label)
+              .slice(0, count > 1 ? 60 : 64)
+              .join("");
+          }
           if (count > 1 && (data.hops[0].rule_id || !data.hops[0].listen_port))
             throw new Error("批量生成请指定起始监听端口，入口不能固定复用规则。");
           const paths = Array.from({ length: count }, (_, i) => {
@@ -336,7 +267,7 @@ export function openPath(work, path) {
       "primary",
     );
     w.actions(save);
-    name.focus();
+    rows[0].server.focus();
   });
 }
 

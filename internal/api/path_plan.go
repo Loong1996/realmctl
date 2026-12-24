@@ -25,6 +25,27 @@ func sameEndpoint(x, y model.Rule) bool {
 }
 func synthetic(id string) bool { return strings.HasPrefix(id, "@") }
 
+// This ID cannot collide with user-defined address IDs. Only the local
+// owner may choose the saved forwarding address in place of a profile.
+// The node revision binds that choice to the exact preview. No application
+// permissions, probe permissions or global profiles are created here.
+const serverAddressID = "@server"
+
+func (b *pathBuilder) canUseDefault(server string) bool {
+	return b.p.Source == "panel" && b.p.Subject == "owner" && b.grants[server].Internal
+}
+
+func (b *pathBuilder) address(server, key string, entry bool) (workflow.Address, bool) {
+	if profile, registered := b.c.Profiles[server]; registered {
+		return profile.Address(key, entry)
+	}
+	if key != serverAddressID || !b.canUseDefault(server) {
+		return workflow.Address{}, false
+	}
+	host, err := ops.BusinessHost(b.nodes[server].EntryHost)
+	return workflow.Address{ID: serverAddressID, Kind: "public", Host: host}, err == nil
+}
+
 func (b *pathBuilder) permit(server, id string) *planFault {
 	if bad := b.node(server); bad != nil {
 		return bad
@@ -33,7 +54,7 @@ func (b *pathBuilder) permit(server, id string) *planFault {
 	if !g.Has("paths:write") || !g.Has("paths:read") || !g.Has("targets:read") || g.Mode == integration.ReadOnly || len(g.Paths) > 0 && !slices.Contains(g.Paths, id) {
 		return fault(403, "path_denied")
 	}
-	if _, ok := b.c.Profiles[server]; !ok {
+	if _, ok := b.c.Profiles[server]; !ok && !b.canUseDefault(server) {
 		return fault(403, "profile_required")
 	}
 	return nil
@@ -182,8 +203,7 @@ func (b *pathBuilder) bind(index int, edit workflow.PathEdit, old *workflow.Path
 			return nil, bad
 		}
 	}
-	first := b.c.Profiles[q.Hops[0].Server]
-	client, ok := first.Address(q.Client, true)
+	client, ok := b.address(q.Hops[0].Server, q.Client, true)
 	if !ok {
 		return nil, fault(409, "client_address_required")
 	}
@@ -205,7 +225,7 @@ func (b *pathBuilder) bind(index int, edit workflow.PathEdit, old *workflow.Path
 		}
 		path.Hops[i] = h
 		if i > 0 {
-			addr, ok := b.c.Profiles[link.Server].Address(link.Address, false)
+			addr, ok := b.address(link.Server, link.Address, false)
 			if !ok {
 				return nil, fault(409, "hop_address_required")
 			}

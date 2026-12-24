@@ -6,27 +6,39 @@ import { address } from "./ports.js";
 import { input, status, lookup, pager, timeText, meaning, ribbon, protocol, secondary } from "./work-parts.js";
 import { openPath, bulkPaths, preview, clearDrafts } from "./work-editor.js";
 import { openRequests, inspect } from "./work-review.js";
-import { inventory, resources, points } from "./work-resources.js";
+import { resources } from "./work-resources.js";
 import { showApps } from "./integrations.js";
 
 export { clearDrafts };
 
+function healthStatus(check) {
+  if (
+    check.status === "unknown" &&
+    ["not_checked", "listener_unverified", "sync_pending", "sample_expired", "probe_unavailable"].includes(check.code)
+  )
+    return status(check.code);
+  return status(check.status);
+}
+
 export function workPage(ctx) {
   const tabs = [
-    ...(ctx.admin ? [["paths", "逻辑线路", "route"]] : []),
-    ["review", "变更审批", "batch"],
-    ...(ctx.owner
-      ? [
-          ["inventory", "业务资料", "server"],
-          ["capacity", "资源", "chart"],
-        ]
-      : []),
+    ...(ctx.admin ? [["paths", "线路列表", "route"]] : []),
+    ["review", ctx.admin ? "执行记录" : "变更审批", "batch"],
+    ...(ctx.owner ? [["capacity", "高级设置", "settings"]] : []),
   ];
   const toolbar = h("div", { class: "tools" }),
     view = h("section", { class: "work-content" });
   const failure = errorLine();
   const names = [{ id: "local", name: markedLocal(ctx.data.local_name) }, ...(ctx.data.servers || [])];
-  const work = { ctx, names, view, toolbar, inspect: (id) => inspect(work, [id]), showApps: () => showApps(ctx) };
+  const work = {
+    ctx,
+    names,
+    view,
+    toolbar,
+    reviewing: !ctx.admin,
+    inspect: (id) => inspect(work, [id]),
+    showApps: () => showApps(ctx),
+  };
   let current = tabs[0][0],
     session;
   function select(key) {
@@ -36,7 +48,7 @@ export function workPage(ctx) {
     work.signal = session.signal;
     work.refreshRequests = null;
     const signal = work.signal;
-    const draw = { paths, review: openRequests, inventory, capacity: resources }[key];
+    const draw = { paths, review: openRequests, capacity: resources }[key];
     toolbar.replaceChildren(iconButton("刷新当前页面", "reload", () => select(key), "glass"));
     failure.textContent = "";
     view.replaceChildren(hint("正在读取…"));
@@ -51,16 +63,45 @@ export function workPage(ctx) {
     };
     work.reload = () => select(current);
     work.run(() => draw(work));
+    if (key !== "review") refreshApproval();
   }
   const choices = segment("管理功能", tabs, current, select, "work-tabs");
-  work.go = (value) => choices.querySelector("button[value='" + value + "']")?.click();
+  // A change log remains available for recovery even when there are no
+  // approvals. Only ask for the local queue, never for fleet snapshots.
+  let statusVersion = 0;
+  work.updateApproval = (data) => {
+    if (ctx.signal.aborted || !ctx.admin) return;
+    ++statusVersion;
+    work.reviewing = data.review_enabled !== false || data.pending > 0;
+    const item = choices.querySelector('[value="review"]');
+    const text = work.reviewing ? "变更审批" : "执行记录";
+    item.title = text;
+    item.setAttribute("aria-label", text);
+    item.querySelector("span").textContent = data.pending ? text + " (" + data.pending + ")" : text;
+  };
+  async function refreshApproval() {
+    if (!ctx.admin || ctx.signal.aborted) return;
+    const version = ++statusVersion;
+    try {
+      const data = await request("/api/work/requests?status=pending&limit=1", "GET", undefined, ctx.signal);
+      if (version === statusVersion) work.updateApproval(data);
+    } catch {
+      /* Execution history remains available on a temporary read failure. */
+    }
+  }
+  ctx.onAppsClosed = () => {
+    if (ctx.signal.aborted) return;
+    if (current === "review") select("review");
+    else refreshApproval();
+  };
+  window.addEventListener("focus", refreshApproval, { signal: ctx.signal });
   ctx.signal.addEventListener("abort", () => session?.abort(), { once: true });
   ctx.main.append(
     h(
       "header",
       { class: "toolbar" },
       h("a", { href: "#/fleet", class: "work-back icon-btn glass", "aria-label": "返回全局总览" }, icon("next", 20)),
-      h("h1", {}, "线路与审批"),
+      h("h1", {}, "线路管理"),
       toolbar,
     ),
     h(
@@ -183,6 +224,7 @@ function paths(work) {
   function draw() {
     controls.replaceChildren(...(choosing ? [all, apply, leave] : [startPicking]));
     syncSelection();
+    scan.hidden = !visible.length;
     rows.classList.toggle("group", !!visible.length);
     rows.replaceChildren(
       ...visible.map((p) => {
@@ -213,14 +255,15 @@ function paths(work) {
             { class: "work-name" },
             h("strong", {}, p.name),
             h("bdi", {}, address(p.client_host, p.client_port)),
-            hint([p.group, "优先级 " + p.priority, protocol(p)].filter(Boolean).join(" · ")),
+            hint([p.group, p.priority !== 10 && "优先级 " + p.priority, protocol(p)].filter(Boolean).join(" · ")),
           ),
           ribbon(p, names, ["down", "drift", "degraded"].includes(check.status) && check.failed_hop),
           h(
             "span",
             { class: "work-state" },
-            status(check.status),
-            hint(check.latency_ms > 0 ? check.latency_ms + " ms" : timeText(check.checked_at)),
+            healthStatus(check),
+            check.code !== "not_checked" &&
+              hint(check.latency_ms > 0 ? check.latency_ms + " ms" : timeText(check.checked_at)),
           ),
           choosing ? mark : icon("next", 16),
         );
@@ -230,9 +273,9 @@ function paths(work) {
       rows.append(
         empty(
           "route",
-          search.value ? "没有匹配的线路" : "还没有登记线路",
-          search.value ? "试试其他名称或入口。" : "登记业务地址和允许的下一跳后，就能逐跳预览转发路径。",
-          ctx.owner && !search.value && secondary("登记业务资料", () => work.go("inventory"), "server"),
+          search.value ? "没有匹配的线路" : "还没有线路",
+          search.value ? "试试其他名称或入口。" : "选择入口服务器，按需添加中转，再填写落地地址和端口。",
+          !search.value && secondary("创建第一条线路", () => edit(null), "plus"),
         ),
       );
   }
@@ -243,7 +286,7 @@ function paths(work) {
   signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
   toolbar.append(button("新建线路", "plus", () => edit(null), "primary"));
   view.replaceChildren(
-    h("div", { class: "work-search" }, search, scan, ctx.owner && secondary("测试点", points, "globe")),
+    h("div", { class: "work-search" }, search, scan, ctx.owner && secondary("服务器管理", ctx.servers, "server")),
     related,
     rows,
     h("div", { class: "work-list-footer" }, foot, controls),
@@ -261,8 +304,10 @@ function details(work, path, refresh) {
     const v = data.current;
     data.history ||= [];
     info.replaceChildren(
-      line(h("h3", {}, "线路健康"), status(v.status)),
-      hint(v.failed_hop ? "第 " + v.failed_hop + " 跳 · " : "", meaning(v.code), " · ", timeText(v.checked_at)),
+      line(h("h3", {}, "线路健康"), healthStatus(v)),
+      v.code === "not_checked"
+        ? hint("点立即检测可核对监听状态和已允许的 TCP 连接。")
+        : hint(v.failed_hop ? "第 " + v.failed_hop + " 跳 · " : "", meaning(v.code), " · ", timeText(v.checked_at)),
       h(
         "div",
         { class: "group work-reading" },

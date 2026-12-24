@@ -25,7 +25,7 @@ const devicePages = {
   "/log": ["事件记录", "log", "events", logView],
   "/settings": ["设置", "settings", "settings", settingsView],
 };
-const pages = { ...devicePages, ...fleetPages, "/work": ["线路与审批", "layers"] };
+const pages = { ...devicePages, ...fleetPages, "/work": ["线路管理", "layers"] };
 function route() {
   const [path, query] = location.hash.slice(1).split("?");
   const params = new URLSearchParams(query);
@@ -381,7 +381,7 @@ async function load({ preserve = false } = {}) {
       if (!ctx.admin && !user.can_approve) throw new Error("当前账号无线路管理或审批权限。");
       const peers = await request("/api/peers", "GET", undefined, signal);
       if (signal.aborted || !authenticated()) return;
-      Object.assign(ctx, { data: peers, ov: {}, label: "线路与审批", health: ["neutral", "管理端"] });
+      Object.assign(ctx, { data: peers, ov: {}, label: "线路管理", health: ["neutral", "管理端"] });
       main.classList.add("work-view");
       workPage(ctx);
       document.title = title + " · realmctl";

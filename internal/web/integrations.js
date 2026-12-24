@@ -368,5 +368,6 @@ export function showApps(ctx) {
         row.operation_id && hint("操作 ID ", row.operation_id)))) : empty("log", "暂无请求记录", "应用首次调用后会显示在这里。"));
     actions(id && secondary("全部记录", () => run(() => audit())), secondary("刷新", () => run(() => audit(id)), "reload"));
   }
+  if(ctx.onAppsClosed) dlg.addEventListener("close",ctx.onAppsClosed,{once:true});
   run(ctx.owner ? home : access);
 }

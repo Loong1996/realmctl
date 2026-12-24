@@ -34,7 +34,7 @@ with sync_playwright() as p:
             if pin:
                 join.get_by_label("SSH 地址", exact=True).fill("127.0.0.1")
                 join.get_by_label("SSH 端口", exact=True).fill("2223")
-                join.get_by_label("主机别名").fill("ix")
+                join.get_by_label("主机别名").fill(sys.argv[5])
                 join.get_by_label("SSH 跳板", exact=True).select_option("front")
                 expect(join.get_by_label("登录账号", exact=True)).to_have_value("root")
                 click(join, "获取主机指纹")
@@ -64,7 +64,7 @@ with sync_playwright() as p:
             )
             click(join, "打开服务器")
             expect(page.locator(".server-picker").first).to_contain_text(
-                "ix", timeout=35000
+                sys.argv[5], timeout=35000
             )
         elif mode == "rollback":
             click(page, "批量升级")
@@ -120,7 +120,7 @@ with sync_playwright() as p:
             )
             click(updates, "打开服务器")
             expect(page.locator(".server-picker").first).to_contain_text(
-                "ix", timeout=35000
+                sys.argv[5], timeout=35000
             )
         print("PASS actual web panel via isolated SSH")
     finally:

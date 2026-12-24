@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"realmctl/internal/store"
 )
@@ -77,7 +76,7 @@ func loadJumps(dir string) (map[string]string, error) {
 		if _, e := arguments(target); e != nil {
 			return nil, errRoute
 		}
-		if _, e := arguments(via); e != nil || strings.EqualFold(via, "none") || rows[via] != "" {
+		if !validReference(via) || rows[via] != "" {
 			return nil, errRoute
 		}
 	}

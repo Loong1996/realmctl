@@ -68,3 +68,5 @@ python3 "$lab/run.py" --image realmctl-jump:lab \
   --previous "$V060_ARM64_BINARY" --adopt --password --no-forward \
   --guided --browser-image "$BROWSER_IMAGE"
 ```
+
+在 v0.11.0 及以后版本，`--guided --password` 的全新安装测试会在 Firefox 初次填写「东京中转 · 01」，核对配对后的服务器名称和 SSH 别名，并用同一名称测试移除和恢复跳板。`--no-forward` 场景验证目标机保持禁止 SSH 端口转发。

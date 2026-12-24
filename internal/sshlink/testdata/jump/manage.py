@@ -33,7 +33,7 @@ def call(path, data=None, method="GET", match=None):
 
 
 peers = call("/peers")["servers"]
-assert len(peers) == 1 and peers[0]["ssh"] == "ix" and peers[0]["role"] == "manage"
+assert len(peers) == 1 and peers[0]["ssh"] == sys.argv[2] and peers[0]["role"] == "manage"
 assert peers[0]["address"] == "127.0.0.1:8688"
 base = "/peers/servers/" + peers[0]["id"]
 action = sys.argv[1]

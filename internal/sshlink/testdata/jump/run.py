@@ -212,8 +212,12 @@ def cli(*args, ok=True, password=None):
     return r
 
 
+# Exercise a display alias independently from the fixture's OpenSSH host "ix".
+target_name = "东京中转 · 01" if args.guided and args.password and not args.adopt else "ix"
+
+
 def manage(action):
-    command("python3", "/lab/manage.py", action)
+    command("python3", "/lab/manage.py", action, target_name)
 
 
 def verify_mode():
@@ -222,6 +226,9 @@ def verify_mode():
     )["servers"]
     mode = "session" if args.no_forward else "forward"
     assert len(peers) == 1 and peers[0].get("ssh_mode") == mode, "wrong SSH transport"
+    if target_name != "ix":
+        assert peers[0]["name"] == peers[0]["ssh"] == target_name
+        msg("Chinese alias preserved from SSH login to the paired server")
     msg("verified paired SSH transport: " + mode)
 
 
@@ -571,6 +578,7 @@ def real_panel(program_dir, data_dir, mode="adopt"):
         data_dir,
         mode,
         "session" if args.no_forward else "forward",
+        target_name,
         stdin=login,
         timeout=515,
     )
@@ -885,8 +893,8 @@ def lifecycle():
         manage("denied")
         msg("jump revocation did not attempt direct IX access")
         cli("allow", "node@front:2222")
-        cli("jump", "ix", "node@front:2222")
-        cli("test", "ix")
+        cli("jump", target_name, "node@front:2222")
+        cli("test", target_name)
         manage("read")
         msg("password target via verified OpenSSH key jump restored mTLS management")
         return

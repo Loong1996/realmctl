@@ -28,12 +28,12 @@ export function openRequests(work) {
   let revision = 0,
     timer,
     current = 0;
-  const search = input("搜索申请编号", "", "搜索申请编号", { type: "search", maxlength: 32 });
+  const search = input("搜索记录编号", "", "搜索记录编号", { type: "search", maxlength: 32 });
   const states = [
     ["pending", "待审批"],
     ["running", "执行中"],
     ["attention", "待核对"],
-    ["history", "历史申请"],
+    ["history", "历史记录"],
     ["", "全部状态"],
   ];
   const state = pick(
@@ -43,7 +43,7 @@ export function openRequests(work) {
         .slice(1, 14)
         .map((k) => [k, labels[k]]),
     ),
-    "pending",
+    work.reviewing ? "pending" : "",
   );
   const app = pick("来源应用", [["", "全部应用"]], "");
   const server = pick("涉及服务器", [["", "全部服务器"], ...names.map((n) => [n.id, n.name])], "");
@@ -87,7 +87,14 @@ export function openRequests(work) {
       if (token !== revision || signal.aborted) return;
       current = offset;
       work.refreshRequests = () => !signal.aborted && load(current);
-      count.textContent = "待审批 " + data.pending;
+      work.updateApproval(data);
+      state.querySelector('[value="pending"]').hidden = !work.reviewing;
+      if (!work.reviewing && state.value === "pending") {
+        state.value = "";
+        return load(0);
+      }
+      count.textContent = work.reviewing ? "待审批 " + data.pending : "";
+      count.hidden = !work.reviewing;
       const selected = app.value;
       if (selected && !data.apps[selected]) data.apps[selected] = selected;
       app.replaceChildren(
@@ -129,7 +136,7 @@ export function openRequests(work) {
           ),
         ),
       );
-      if (!data.items.length) rows.append(empty("batch", "没有匹配的申请", "可更改状态或筛选条件查看其他记录。"));
+      if (!data.items.length) rows.append(empty("batch", "没有匹配的记录", "可更改状态或筛选条件查看其他记录。"));
       update();
       pager(foot, data, load);
     });

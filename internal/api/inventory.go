@@ -38,6 +38,7 @@ func (s *Server) mountWorkflows(m *http.ServeMux) {
 	m.HandleFunc("GET /api/work/profiles/{id}/ports", s.auth(s.managedPorts))
 	m.HandleFunc("POST /api/work/profiles/{id}/ports", s.auth(s.managedPorts))
 	m.HandleFunc("PUT /api/work/profiles/{id}", s.auth(s.profileAPI))
+	m.HandleFunc("PUT /api/work/profiles/{id}/checks", s.auth(s.profileAPI))
 }
 func (s *Server) serverNames() map[string]string {
 	st := s.Engine.Store.Snapshot()
@@ -83,6 +84,18 @@ func (s *Server) expandGroups(in *integration.Registration) error {
 	in.Grants = out
 	return nil
 }
+
+// The panel shows both legacy per-direction settings and the simple
+// unregistered toggle. This projection never grants applications access.
+func panelProfile(c workflow.Catalog, id string) (workflow.Profile, bool) {
+	p, registered := c.Profiles[id]
+	if !registered && c.PanelChecks[id] {
+		p.ProbeEntry = true
+		p.ProbeTargets = true
+	}
+	return p, registered
+}
+
 func (s *Server) profileAPI(w http.ResponseWriter, r *http.Request) {
 	if who := operator(r); who.ID != "owner" && !(r.Method == "GET" && who.admin()) {
 		writeErr(w, 403, "仅本机所有者可维护业务地址和端口池")
@@ -110,10 +123,10 @@ func (s *Server) profileAPI(w http.ResponseWriter, r *http.Request) {
 		c := s.flows.Read()
 		rows := []any{}
 		for _, id := range ids {
-			p, ok := c.Profiles[id]
+			p, ok := panelProfile(c, id)
 			rows = append(rows, map[string]any{"server_id": id, "name": names[id], "registered": ok, "profile": p, "revision": workflow.Hash(p)})
 		}
-		writeJSON(w, 200, map[string]any{"items": rows})
+		writeJSON(w, 200, map[string]any{"items": rows, "server_defaults": true})
 		return
 	}
 	id := r.PathValue("id")
@@ -126,7 +139,17 @@ func (s *Server) profileAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p workflow.Profile
-	if code := appBody(r, &p, 128<<10); code != 0 {
+	checksOnly := strings.HasSuffix(r.URL.Path, "/checks")
+	if checksOnly {
+		var input struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if code := appBody(r, &input, 1024); code != 0 || input.Enabled == nil {
+			writeErr(w, 400, "请指定是否启用线路健康检测")
+			return
+		}
+		p.ProbeEntry, p.ProbeTargets = *input.Enabled, *input.Enabled
+	} else if code := appBody(r, &p, 128<<10); code != 0 {
 		writeErr(w, code, "业务配置格式不正确")
 		return
 	}
@@ -145,8 +168,23 @@ func (s *Server) profileAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	err := s.flows.Update(func(c *workflow.Catalog) error {
-		if expected(r) != workflow.Hash(c.Profiles[id]) {
+		before, registered := panelProfile(*c, id)
+		if expected(r) != workflow.Hash(before) {
 			return workflow.ErrConflict
+		}
+		delete(c.PanelChecks, id)
+		if checksOnly {
+			if !registered {
+				if p.ProbeEntry {
+					if c.PanelChecks == nil {
+						c.PanelChecks = map[string]bool{}
+					}
+					c.PanelChecks[id] = true
+				}
+				return nil
+			}
+			before.ProbeEntry, before.ProbeTargets = p.ProbeEntry, p.ProbeTargets
+			p = before
 		}
 		c.Profiles[id] = p
 		return nil

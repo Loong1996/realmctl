@@ -113,7 +113,7 @@ sudo ./realmctl mfa status owner
 - 系统安装、SSH 部署与升级、控制令牌、规则更新方式和 Realm 可执行路径只允许本机所有者操作。给其他人使用时请创建独立账号，按需授权。拥有管理能力的账号仍可修改转发路径、设置暂停配额或引起服务中断。
 - 面板在同一个实际 TCP 来源一分钟内登录失败 12 次后，暂时拒绝新登录。已有会话仍按凭据和权限校验。反向代理会共享来源限额，代理须保留原始 Host。面板校验浏览器请求来源，用内容安全策略约束脚本，并拒绝混用多份认证头。
 - 第三方应用按应用、节点、范围和规则授权。单个应用每分钟最多 360 次请求、同时 12 个请求，全局同时 96 个请求。单个来源每分钟超过 60 次无效凭据后返回 429。不会因为同源的无效凭据而拒绝有效授权。公网入口还应在反向代理或网关限制连接、请求频率与来源。
-- 管理员登记的业务地址决定转发与检测可达范围。第三方不得提交临时探测目标。面向用户的测试站点应与控制接口和落地目标分域，维护可信 DNS 和出站访问限制。有关域名与受限网络地址的风险可参阅 [OWASP 服务端请求伪造防护指南](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)。
+- 第三方可用的业务地址由管理员在「服务器管理 → 高级线路设置」登记。本机所有者的快捷线路复用对外地址，主动 TCP 检测需另外开启。第三方不得提交临时探测目标。面向用户的测试站点应与控制接口和落地目标分域，维护可信 DNS 和出站访问限制。有关域名与受限网络地址的风险可参阅 [OWASP 服务端请求伪造防护指南](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)。
 - 按照 [OWASP REST 接口安全建议](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html)，应保护传输、逐次检查访问权限并谨慎管理令牌。使用第三方应用授权代替共享本机控制令牌。不要把令牌写到 URL、代理访问日志或代码仓库。
 - `state.json`、`integrations.json`、`ssh-profiles/`、`panel-account/`、`panel-mfa/`、`api-tls/` 和 PEM 文件含敏感材料。[凭据存储与恢复](console.md#凭据放在哪里)中列出了各项用途。按私钥保护整个数据目录及备份。运行高权限服务时，程序、配置与父目录仅应允许可信管理员写入。第三方 API 访问审计与有限的登录保护不能代替系统审计、主机更新和独立安全评估。
 

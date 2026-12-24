@@ -60,7 +60,7 @@ def exercise(browser, panel, external):
     expect(deploy.locator(".jump-routes")).to_contain_text("ix-lab")
     page.keyboard.press("Escape")
     page.locator(".work-link").click()
-    expect(page.locator(".work-content")).to_contain_text("还没有登记线路")
+    expect(page.locator(".work-content")).to_contain_text("还没有线路")
     requests.clear()
     if os.environ.get("REALMCTL_TEST_AXE"):
         page.evaluate(Path(os.environ["REALMCTL_TEST_AXE"]).read_text())
@@ -106,16 +106,26 @@ def exercise(browser, panel, external):
 
     confirm = page.locator("dialog.confirm")
     main = page.locator(".work-view")
-    click(main, "业务资料")
-    rows = main.locator(".work-machine")
+    expect(main.get_by_role("button", name="执行记录")).to_be_visible()
+    expect(main.get_by_role("button", name="变更审批")).to_have_count(0)
+    click(main, "服务器管理")
+    directory = page.locator(".server-sheet[open]")
+    directory.get_by_text("批量维护", exact=True).click()
+    requests.clear()
+    click(directory, "服务器线路设置")
+    inventory = page.locator(".inventory-sheet[open]")
+    rows = inventory.locator(".work-machine")
     expect(rows).to_have_count(3)
     assert not any("/api/fleet" in r or "/api/peers/servers/" in r for r in requests)
     for local in (False, True):
         label = "本机" if local else "东京中转"
         row = rows.filter(has_text=label)
-        click(row, "登记")
+        click(row, "高级设置")
         card = page.locator(".work-profile")
         card.get_by_label("允许已获授权的第三方应用使用").check()
+        expect(card.get_by_label("地址标识")).to_have_count(0)
+        expect(card.get_by_label("服务器分组", exact=True)).to_be_hidden()
+        card.get_by_text("分组、标签与运营商", exact=True).click()
         card.get_by_label("服务器分组", exact=True).fill("华南" if local else "东亚")
         card.get_by_label("角色", exact=True).fill("前置机" if local else "IX, 中转")
         expect(card.get_by_label("业务主机")).to_have_value(
@@ -124,11 +134,13 @@ def exercise(browser, panel, external):
         card.get_by_label("业务主机").fill(
             "edge.example.org" if local else "10.22.0.10"
         )
+        card.get_by_text("监听与端口池", exact=True).click()
         card.get_by_label("可用端口范围", exact=True).fill(
             "20000-21999" if local else "30000-30999"
         )
         if local:
             card.get_by_label("东京中转").check()
+            card.get_by_text("NAT 端口映射", exact=True).click()
             card.get_by_label("NAT 端口映射").fill("20001=41001")
             card.get_by_label("保留端口", exact=True).fill("20005")
             # A local landing is also used by the rule-only service account.
@@ -139,11 +151,11 @@ def exercise(browser, panel, external):
         card.get_by_label("允许的目标端口").fill("443")
         if local:
             record("business", ".work-profile")
-        click(card, "保存资料")
+        click(card, "保存线路设置")
         click(confirm, "确认保存")
         expect(card).to_have_count(0)
         expect(row).to_contain_text("可授权给应用")
-    record("inventory")
+    record("inventory", ".inventory-sheet")
     click(rows.filter(has_text="本机"), "端口")
     ports = page.locator(".work-port")
     ports.get_by_label("检查指定端口", exact=True).fill("20001,20005,50000")
@@ -152,10 +164,15 @@ def exercise(browser, panel, external):
     expect(ports).to_contain_text("系统或管理员保留")
     record("ports", ".work-port")
     page.keyboard.press("Escape")
-    click(main, "逻辑线路")
+    page.keyboard.press("Escape")
+    expect(inventory).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(directory).to_have_count(0)
+    click(main, "线路列表")
     click(main, "新建线路")
     sheet = page.locator(".route-editor")
     sheet.get_by_label("线路名称", exact=True).fill("香港落地")
+    sheet.get_by_text("高级设置", exact=True).click()
     sheet.get_by_label("线路分组", exact=True).fill("华南 · 香港")
     sheet.get_by_label("第 1 跳服务器").select_option("local")
     sheet.get_by_label("第 1 跳监听端口").fill("20001")
@@ -215,6 +232,7 @@ def exercise(browser, panel, external):
     expect(plan).to_contain_text("已完成", timeout=15000)
     page.keyboard.press("Escape")
     expect(lines.filter(has_text="亚太直连")).to_have_count(3)
+    click(main, "高级设置")
     click(main, "测试点")
     points = page.locator(".work-points")
     click(points, "添加测试点")
@@ -234,7 +252,7 @@ def exercise(browser, panel, external):
     click(confirm, "移除")
     expect(points).to_contain_text("还没有匹配的测试点")
     page.keyboard.press("Escape")
-    click(main, "资源")
+    click(main, "高级设置")
     expect(main).to_contain_text("检测任务")
     record("capacity")
     click(main, "调整设置")
@@ -340,7 +358,7 @@ def exercise(browser, panel, external):
         == "success"
     )
     page.keyboard.press("Escape")
-    click(main, "资源")
+    click(main, "高级设置")
     with page.expect_download() as exported:
         click(main, "导出历史")
     assert proposal in exported.value.path().read_text()

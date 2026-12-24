@@ -358,6 +358,21 @@ exec /bin/mv "$@"
 			t.Fatal("missing v0.10.0 install guidance", term, out)
 		}
 	}
+	if strings.Contains(out, "中文别名") || !strings.Contains(out, "线路与审批") {
+		t.Fatal("incorrect instructions for v0.10.0", out)
+	}
+	routes := strings.Replace(fixture, "v0.3.0", "v0.11.0", 1)
+	write("verified", routes)
+	write("sums", fmt.Sprintf("# realmctl v0.11.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(routes))))
+	out = run(true, "MIRROR_TEST=healthy", custom)
+	for _, term := range []string{"线路管理 → 新建线路", "中文别名", "线路健康检测", "自动镜像", "peer name", "全部第三方 API 权限"} {
+		if !strings.Contains(out, term) {
+			t.Fatal("v0.11.0 installer missing", term, out)
+		}
+	}
+	if strings.Contains(out, "线路与审批") {
+		t.Fatal("superseded instructions", out)
+	}
 	if err := os.Symlink(dest, filepath.Join(tmp, "link")); err != nil {
 		t.Fatal(err)
 	}

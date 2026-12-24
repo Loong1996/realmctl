@@ -206,7 +206,7 @@ func (a *app) sshProfiles(action string, args []string) error {
 			if name == "" {
 				return errors.New("别名不能为空")
 			}
-		case len(hosts) == 2 && !strings.ContainsAny(hosts[0], "@:[]") && net.ParseIP(hosts[0]) == nil && strings.ContainsAny(hosts[1], "@:"):
+		case len(hosts) == 2 && !strings.ContainsAny(hosts[0], "@:[]") && net.ParseIP(hosts[0]) == nil && (strings.ContainsAny(hosts[1], "@:") || utf8.RuneCountInString(hosts[0]) != len(hosts[0])):
 			name, hosts = hosts[0], hosts[1:]
 		}
 	}

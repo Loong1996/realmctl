@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,8 +85,23 @@ func validFingerprint(fp string) bool {
 	b, err := base64.RawStdEncoding.Strict().DecodeString(strings.TrimPrefix(fp, "SHA256:"))
 	return err == nil && len(b) == sha256.Size && "SHA256:"+base64.RawStdEncoding.EncodeToString(b) == fp
 }
+
+// Alias keys never reach OpenSSH. Resolve them through the approved profile
+// before parsing the endpoint; the SSH host and user grammar stays ASCII.
+var profileAlias = regexp.MustCompile(`^[\p{Han}A-Za-z0-9_][\p{Han}A-Za-z0-9_.·（） -]{0,63}$`)
+
 func validAlias(s string) bool {
-	return len(s) > 0 && len(s) <= 64 && hostName.MatchString(s) && net.ParseIP(s) == nil && !strings.EqualFold(s, "none")
+	return profileAlias.MatchString(s) && strings.TrimSpace(s) == s && net.ParseIP(s) == nil && !strings.EqualFold(s, "none")
+}
+
+// A stored jump can also refer to a removed profile. Keep the binding
+// readable so route() can block the connection until it is repaired.
+func validReference(name string) bool {
+	if validAlias(name) {
+		return true
+	}
+	_, err := arguments(name)
+	return err == nil && !strings.EqualFold(name, "none")
 }
 
 func (p Profile) Addr() string {
@@ -115,7 +131,7 @@ func validateHost(host string, port int) error {
 
 func (p Profile) validate() error {
 	if !validAlias(p.Name) {
-		return errors.New("别名须为 1 至 64 位字母、数字、点、下划线或短横线，不能是 IP 或 none")
+		return errors.New("别名请用 1 至 64 个字符，支持中文、英文、数字、空格及 ._-·（），不能是 IP 或 none")
 	}
 	if err := validateHost(p.Host, p.Port); err != nil {
 		return err
@@ -270,7 +286,7 @@ func loadProfiles(dir string) (map[string]sealedProfile, error) {
 			return nil, errProfile
 		}
 		if r.Via != "" {
-			if _, err := arguments(r.Via); err != nil || r.Via == id || strings.EqualFold(r.Via, "none") {
+			if !validReference(r.Via) || r.Via == id {
 				return nil, errProfile
 			}
 		}

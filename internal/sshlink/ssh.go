@@ -133,9 +133,6 @@ func UpdateInventoryAt(dir string, hosts []string, remove bool, revision string)
 	}
 	managed := false
 	for _, host := range hosts {
-		if _, err := arguments(host); err != nil {
-			return err
-		}
 		if _, ok := v.profiles[host]; ok {
 			if !remove {
 				return ErrDuplicate

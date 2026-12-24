@@ -101,7 +101,13 @@ func (c Catalog) CheckRouting(changes []BindingChange, running map[string]Path) 
 			}
 		}
 		link(path.ClientHost, path.ClientPort)
-		for _, h := range path.Hops {
+		for i, h := range path.Hops {
+			// The previous hop records the exact address used to reach
+			// this listener, even when it has no business profile.
+			if i > 0 {
+				via := path.Hops[i-1]
+				link(via.Host, via.Remote)
+			}
 			link(h.Listen, h.Port)
 			for _, addr := range c.Profiles[h.Server].Addresses {
 				link(addr.Host, h.Port)

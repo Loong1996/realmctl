@@ -137,7 +137,7 @@ func (db *DB) updateLocked(fn func(*Catalog) error) error {
 	if err = fn(&next); err != nil {
 		return err
 	}
-	if len(next.Profiles) > MaxProfiles || len(next.Owners)+db.claims.owners > MaxBindings || len(next.Paths)+db.claims.paths > MaxPaths || len(next.Points) > 2048 {
+	if len(next.PanelChecks) > MaxProfiles || len(next.Profiles) > MaxProfiles || len(next.Owners)+db.claims.owners > MaxBindings || len(next.Paths)+db.claims.paths > MaxPaths || len(next.Points) > 2048 {
 		return ErrCapacity
 	}
 	for id := range next.Applied {

@@ -40,3 +40,19 @@ func TestSSHAliasFormsAndBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHChineseAlias(t *testing.T) {
+	for _, args := range [][]string{{"香港入口", "root@192.0.2.11:56530"}, {"香港入口", "192.0.2.11"}, {"--alias", "香港入口", "--host", "192.0.2.11"}, {"香港入口=192.0.2.11"}} {
+		a := app{dataDir: t.TempDir()}
+		if err := a.ssh(append([]string{"allow"}, args...)); err != nil {
+			t.Fatal(err)
+		}
+		v, err := sshlink.Routes(a.dataDir)
+		if err != nil || !slices.Equal(v.Hosts, []string{"香港入口"}) || v.Profiles["香港入口"].Host != "192.0.2.11" {
+			t.Fatal("incorrect inventory", err)
+		}
+		if err = a.ssh([]string{"remove", "香港入口"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

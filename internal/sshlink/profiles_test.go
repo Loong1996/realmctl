@@ -186,8 +186,8 @@ func TestPasswordPinRotationAndKeyJump(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	a, _, counter, hop := sshFixture(t, "front")
-	b, key, _, last := sshFixture(t, "ix")
+	a, _, counter, hop := sshFixture(t, "香港 · 前置 01")
+	b, key, _, last := sshFixture(t, "东京中转（专线）")
 	secret := Credential{Password: "test-only pass with 空格"}
 	id, err := Fingerprint(ctx, dir, a.Host, a.Port, "")
 	if err != nil || id.Fingerprint != a.Fingerprint || counter.Load() != 0 {
@@ -289,5 +289,50 @@ func TestPasswordPinRotationAndKeyJump(t *testing.T) {
 	}
 	if err = TestLogin(ctx, dir, b.Name); err == nil {
 		t.Fatal("fell back from removed jump")
+	}
+}
+
+func TestChineseAliasIsNotAnSSHDestination(t *testing.T) {
+	dir := t.TempDir()
+	for _, bad := range []string{"-香港", "香港\n注释", " 香港", "香港 ", "主机;参数", "香港@内网", "香港:22", "香港/节点", "根#1", "none", "192.0.2.31", strings.Repeat("界", 65)} {
+		if _, err := ParseProfile(bad, "root@192.0.2.33"); err == nil {
+			t.Fatalf("accepted unsafe name %q", bad)
+		}
+	}
+	if _, err := arguments("香港入口"); err == nil {
+		t.Fatal("alias was interpreted as an SSH host")
+	}
+	for i, name := range []string{strings.Repeat("深", 64), "日本中转 · 02"} {
+		profile, err := ParseProfile(name, []string{"root@192.0.2.11:10022", "ops@192.0.2.12:20022"}[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			profile.Via = strings.Repeat("深", 64)
+		}
+		if err = SaveProfile(dir, profile, Credential{}, testView(t, dir).Revision, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := command(context.Background(), dir, "日本中转 · 02", "", "true")
+	if err != nil || c.Args[4] != "root@192.0.2.11:10022" || strings.Contains(strings.Join(c.Args, " "), "日本中转") || !strings.HasSuffix(strings.Join(c.Args, " "), "-l ops -p 20022 192.0.2.12 true") {
+		t.Fatal("unexpected SSH arguments", err)
+	}
+	if err = UpdateInventory(dir, []string{"legacy"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = SetJump(dir, "legacy", "日本中转 · 02", testView(t, dir).Revision); err == nil {
+		t.Fatal("allowed jump chain")
+	}
+	if err = SetJump(dir, "legacy", strings.Repeat("深", 64), testView(t, dir).Revision); err != nil {
+		t.Fatal(err)
+	}
+	if err = UpdateInventory(dir, []string{strings.Repeat("深", 64)}, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"legacy", "日本中转 · 02"} {
+		if Allowed(dir, name) == nil {
+			t.Fatal("lost blocked jump", name)
+		}
 	}
 }

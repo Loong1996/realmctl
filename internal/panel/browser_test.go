@@ -165,6 +165,22 @@ func fleetFixture(t *testing.T) (string, *api.Server) {
 	}
 	return root, a
 }
+func TestQuickRoutesBrowser(t *testing.T) {
+	engine := os.Getenv("REALMCTL_TEST_BROWSER")
+	if engine == "" {
+		t.Skip("set REALMCTL_TEST_BROWSER for quick route creation")
+	}
+	panel, service := fleetFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); service.MonitorIntegrations(ctx) }()
+	defer func() { cancel(); <-done }()
+	cmd := exec.CommandContext(ctx, "python3", "testdata/quick_routes.py", panel, engine)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", engine, err, out)
+	}
+}
+
 func TestFleetBrowser(t *testing.T)     { fleetBrowser(t, "testdata/fleet.py") }
 func TestLocalNameBrowser(t *testing.T) { fleetBrowser(t, "testdata/local_name.py") }
 

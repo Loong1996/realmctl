@@ -373,6 +373,46 @@ func (s *Server) runProbe(parent context.Context, probe pendingProbe) {
 func (s *Server) measure(ctx context.Context, c workflow.Catalog, p workflow.Path, timeout time.Duration) workflow.Sample {
 	return s.measureWith(ctx, c, p, timeout, s.loadNode)
 }
+
+// A path made from a saved server address has no application profile.
+// Reconstruct only the exact saved endpoint for this measurement, without
+// writing to the shared catalog or enabling probes by default.
+func healthProfile(c workflow.Catalog, p workflow.Path, index int) (workflow.Profile, bool) {
+	h := p.Hops[index]
+	profile, explicit := panelProfile(c, h.Server)
+	key := h.Address
+	if index == 0 {
+		key = p.ClientAddress
+	}
+	if p.App != "local-management" || key != serverAddressID {
+		return profile, explicit
+	}
+	host, port := p.ClientHost, p.ClientPort
+	if index > 0 {
+		host, port = p.Hops[index-1].Host, p.Hops[index-1].Remote
+	}
+	if explicit {
+		// A profile registered later must still cover this exact endpoint.
+		for _, a := range profile.Addresses {
+			if a.Host != host || a.Port(h.Port) != port || index == 0 && a.Kind == "private" || index > 0 && a.Kind == "client" {
+				continue
+			}
+			a.ID = serverAddressID
+			profile.Addresses = []workflow.Address{a}
+			return profile, true
+		}
+		return profile, false
+	}
+	profile.Addresses = []workflow.Address{{ID: serverAddressID, Kind: "public", Host: host}}
+	profile.Ports = []integration.Range{{Start: h.Port}}
+	if index+1 < len(p.Hops) {
+		profile.Next = []string{p.Hops[index+1].Server}
+	} else {
+		profile.Targets = []workflow.Target{{Host: h.Host, Ports: []integration.Range{{Start: h.Remote}}}}
+	}
+	return profile, true
+}
+
 func (s *Server) measureWith(ctx context.Context, c workflow.Catalog, p workflow.Path, timeout time.Duration, load func(context.Context, string) (NodeSummary, model.LinkedServer, int)) workflow.Sample {
 	v := workflow.Reading(p, time.Now().UTC(), s.flows.Limits())
 	fail := func(state, code string, hop int) workflow.Sample {
@@ -390,13 +430,22 @@ func (s *Server) measureWith(ctx context.Context, c workflow.Catalog, p workflow
 	var unresolved bool
 	for i, h := range p.Hops {
 		index := i + 1
-		profile, ok := c.Profiles[h.Server]
+		profile, ok := healthProfile(c, p, i)
 		if !ok || profile.PortReason(h.Port) != "" || len(profile.Listen) > 0 && !slices.Contains(profile.Listen, h.Listen) || !workflow.Supports(profile.Protocols, p.TCP, p.UDP) {
 			return fail("drift", "profile_changed", index)
 		}
 		n, peer, status := load(ctx, h.Server)
 		if status != 200 {
 			return fail("unknown", "management_unavailable", index)
+		}
+		if _, explicit := c.Profiles[h.Server]; !explicit && len(profile.Addresses) > 0 {
+			host, err := ops.BusinessHost(n.EntryHost)
+			if err != nil || host != profile.Addresses[0].Host {
+				if i == 0 {
+					return fail("drift", "entry_changed", 1)
+				}
+				return fail("drift", "next_changed", i)
+			}
 		}
 		rule, found := ruleMap(n)[h.Rule]
 		if !found {
@@ -410,8 +459,9 @@ func (s *Server) measureWith(ctx context.Context, c workflow.Catalog, p workflow
 		}
 		if i+1 < len(p.Hops) {
 			target := p.Hops[i+1]
-			a, ok := c.Profiles[target.Server].Address(target.Address, false)
-			if !slices.Contains(profile.Next, target.Server) || !ok || a.Host != rule.RemoteHost || a.Port(target.Port) != rule.RemotePort {
+			downstream, valid := healthProfile(c, p, i+1)
+			a, ok := downstream.Address(target.Address, false)
+			if !valid || !slices.Contains(profile.Next, target.Server) || !ok || a.Host != rule.RemoteHost || a.Port(target.Port) != rule.RemotePort {
 				return fail("drift", "next_changed", index)
 			}
 		} else if !profile.Destination(rule) {
@@ -465,7 +515,7 @@ func (s *Server) measureWith(ctx context.Context, c workflow.Catalog, p workflow
 		return fail("unknown", "no_hops", 0)
 	}
 	first := p.Hops[0]
-	front := c.Profiles[first.Server]
+	front, _ := healthProfile(c, p, 0)
 	a, ok := front.Address(p.ClientAddress, true)
 	if !ok || a.Host != p.ClientHost || a.Port(first.Port) != p.ClientPort {
 		return fail("drift", "entry_changed", 1)

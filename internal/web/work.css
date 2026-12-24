@@ -192,3 +192,65 @@
 .jump-routes button { display: block; width: 100%; padding: 14px; text-align: start; }
 .jump-routes button + button { border-top: 1px solid var(--line); }
 .jump-routes .hint { color: var(--red); }
+
+/* A continuous path connects the selectable machines to the destination. */
+.route-chain { --rail: 22px; display: grid; grid-template-columns: minmax(0,1fr); padding: 12px 18px 16px; border-radius: 22px; background: var(--group); box-shadow: var(--bevel); }
+.route-hops, .hop-settings, .route-hop, .profile-options[open], .route-advanced-row, .line-options {
+  display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 10px;
+}
+.route-hops { gap: 0; }
+.route-hop, .route-add { position: relative; padding: 0 0 14px var(--rail); gap: 7px; }
+.route-hop.destination, .route-add { padding-bottom: 1px; }
+.route-hop:not(.destination)::before, .route-add::before {
+  position: absolute; content: ""; left: 5px; top: 19px; height: 100%;
+  width: 2px; background: color-mix(in srgb, var(--blue) 30%, transparent);
+}
+.route-hop::after { content: ""; position: absolute; top: 14px; left: 1px; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb,var(--blue) 10%,transparent); }
+.route-hop.destination::after { background: var(--green); }
+.route-hop > .tool-line { gap: 6px; flex-wrap: nowrap; min-height: 38px; margin: 0; }
+.route-hop > .tool-line > strong { flex: none; font-size: 15px; }
+.route-hop .icon-btn { color: var(--blue); flex: none; width: 34px; height: 34px; }
+.route-value { flex: 1; min-width: 0; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; overflow-wrap: anywhere; }
+.route-value .link { font-size: 13px; min-height: 32px; padding-inline: 4px; }
+.route-add .link { padding: 0; font-size: 14px; }
+.route-add .hint { margin: 0 0 4px; }
+.route-meta, .route-choose { display: grid; grid-template-columns: minmax(0,1fr) minmax(145px,30%); gap: 12px; }
+.route-meta { margin-inline: 3px; }
+.route-editor :is(.route-meta, .route-choose) > *, .route-editor .field { min-width: 0; }
+.route-editor .route-chain .field { font-size: 13px; color: var(--muted); gap: 5px; font-weight: 400; }
+.route-editor .route-chain .field :is(input,select) { color: var(--ink); }
+.route-editor .route-chain .route-choose :is(input,select) { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); }
+.route-extra > summary, .profile-options > summary { color: var(--blue); font-size: 14px; cursor: pointer; }
+.route-extra > .work-form { margin-top: 10px; }
+.route-advanced-row { padding-block: 8px; border-top: 1px solid var(--line); }
+.route-advanced-row strong { overflow-wrap: anywhere; }
+.probe-control { padding: 10px 14px; border-radius: 16px; background: var(--field); }
+.probe-control label { display: flex; gap: 10px; align-items: center; justify-content: space-between; font-size: 15px; cursor: pointer; min-height: 34px; }
+.probe-control .hint,.line-options > .hint { margin: 4px 0 0; }
+.line-options { border-top: 1px solid var(--line); padding-top: 14px; gap: 6px; }
+.line-options .tool-line { margin: 0; justify-content: space-between; }
+.line-options .btn { font-size: 14px; padding-inline: 0; }
+.server-lines .work-body { overflow-wrap: anywhere; }
+.server-lines .work-body > * { min-width: 0; }
+.inventory-sheet.work-sheet { width: min(920px,95vw); }
+.inventory-sheet .work-body { container: workspace / inline-size; }
+.inventory-sheet .work-search select { min-width: 0; }
+.inventory-sheet .work-machine .tool-line { flex-wrap: wrap; gap: 4px; }
+@media(max-width: 640px) {
+  .route-chain { --rail: 18px; padding: 9px 12px 13px; }
+  .route-meta, .route-choose { grid-template-columns: minmax(0,1fr) minmax(105px,34%); gap: 7px; }
+  .route-editor .route-chain .route-choose :is(input,select), .route-meta :is(input,select) { padding-inline: 8px; font-size: 15px; }
+  .route-hop .icon-btn { width: 31px; height: 34px; }
+  .route-hop > .tool-line { gap: 2px; }
+  .route-value { font-size: 12px; margin-left: 5px; }
+  .route-value .link { font-size: 12px; padding-inline: 0; }
+  .inventory-sheet .work-machine { padding-inline: 12px; }
+}
+@media(max-width: 380px) {
+  .route-meta, .route-choose { grid-template-columns: minmax(0,1fr) 93px; }
+  .route-hop > .tool-line { flex-wrap: wrap; }
+  .route-hop .route-value { order: 1; flex-basis: 100%; margin: 0; }
+  .route-hop > .tool-line > strong { margin-right:auto; }
+  .inventory-sheet .work-machine { grid-template-columns: minmax(0,1fr); }
+  .inventory-sheet .work-machine > .tool-line { grid-area:auto; justify-self:start; }
+}

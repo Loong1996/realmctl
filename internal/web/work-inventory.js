@@ -14,7 +14,25 @@ const optionalRanges = (value) => (value.trim() ? ranges(value) : undefined);
 const chosen = (list) => (list?.length === 1 ? list[0] : "both");
 const readProtocol = (select) => (select.value === "both" ? ["tcp", "udp"] : [select.value]);
 
-export async function inventory(work) {
+// Server settings and the optional multi-server list share one editor.
+export function openInventory(onDone) {
+  const sheet = workSheet("服务器线路设置", "inventory-sheet");
+  const work = {
+    view: sheet.body,
+    signal: sheet.signal,
+    reload() {
+      if (sheet.signal.aborted) return;
+      sheet.run(async () => {
+        sheet.loading();
+        await inventory(work);
+      });
+    },
+  };
+  work.reload();
+  if (onDone) sheet.dlg.addEventListener("close", onDone, { once: true });
+}
+
+async function inventory(work) {
   const { view, signal } = work;
   const result = await request(base, "GET", undefined, signal);
   if (signal.aborted) return;
@@ -26,7 +44,7 @@ export async function inventory(work) {
     [
       ["", "全部服务器"],
       ["registered", "已登记"],
-      ["new", "待登记"],
+      ["new", "默认设置"],
       ["allowed", "允许应用"],
     ],
     "",
@@ -75,18 +93,22 @@ export async function inventory(work) {
           h(
             "div",
             {},
-            p.roles?.join(" · ") || (n.registered ? "未指定角色" : "待登记"),
+            p.roles?.join(" · ") || (n.registered ? "未指定角色" : "默认设置"),
             hint(n.registered ? (p.allow_apps ? "可授权给应用" : "仅面板") : "沿用已有授权"),
           ),
           h(
             "div",
             {},
-            h("bdi", {}, p.addresses?.map((a) => a.host).join("、") || "未登记业务地址"),
+            h(
+              "bdi",
+              {},
+              p.addresses?.map((a) => a.host).join("、") || (n.registered ? "无线路地址" : "沿用服务器地址"),
+            ),
             hint(p.ports?.length ? "端口池 " + rangeText(p.ports) : "未设端口池"),
           ),
           line(
             secondary("端口", () => inspectPorts(n)),
-            button(n.registered ? "编辑" : "登记", null, () => editProfile(work, n, result.items), "link"),
+            button(n.registered ? "编辑" : "高级设置", null, () => editProfile(work, n, result.items), "link"),
           ),
         );
       }),
@@ -97,7 +119,7 @@ export async function inventory(work) {
   search.oninput = filter.onchange = () => load(0);
   view.replaceChildren(
     h("div", { class: "work-search" }, search, filter),
-    hint("业务地址用于提供入口和编排转发。SSH 登录与设备配对在服务器管理中维护。"),
+    hint("普通线路直接使用服务器的对外地址。只有需要额外地址、端口池或第三方范围时才需要登记。"),
     rows,
     foot,
   );
@@ -141,7 +163,7 @@ function collection(title, verb, initial, max, create) {
   };
 }
 
-function addressRow(a, common, signal) {
+function addressRow(a, common, signal, first) {
   const kind = pick(
     "地址用途",
     [
@@ -151,25 +173,25 @@ function addressRow(a, common, signal) {
     ],
     a.kind || "public",
   );
-  const id = input("地址标识", a.id || "addr-" + crypto.getRandomValues(new Uint32Array(1))[0].toString(16), "", {
-    maxlength: 64,
-    pattern: "[A-Za-z0-9_\\-]+",
-    required: true,
-    readonly: !!a.id,
-  });
+  // Retain existing IDs referenced by saved paths and external clients.
+  const id =
+    a.id ||
+    "addr-" + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const host = input("业务主机", a.host, "edge.example.com", { required: true });
-  const reuse = h("div",{class:"address-reuse"});
-  if (!a.id) {
+  const reuse = h("div", { class: "address-reuse" });
+  {
     let typed = false;
-    host.addEventListener("input",()=>{typed=true;});
-    common().then(value=>{
+    host.addEventListener("input", () => {
+      typed = true;
+    });
+    common().then((value) => {
       if (signal.aborted || !usable(value)) return;
-      if (!typed && !host.value && kind.value === "public") {
-        host.value=value;
+      if (!a.id && first && !typed && !host.value && kind.value === "public") {
+        host.value = value;
         reuse.append(hint("已带入这台服务器的对外地址。请核对用途，保存后加入线路资料。"));
-        host.addEventListener("input",()=>reuse.replaceChildren(),{once:true});
-      } else {
-        reuse.append(button("使用对外地址 "+value,null,()=>fill(host,value),"link"));
+        host.addEventListener("input", () => reuse.replaceChildren(), { once: true });
+      } else if (host.value !== value) {
+        reuse.append(button("使用对外地址 " + value, null, () => fill(host, value), "link"));
       }
     });
   }
@@ -180,9 +202,14 @@ function addressRow(a, common, signal) {
   );
   return {
     fields: [
-      grid(field("地址用途", kind), field("稳定标识", id)),
-      field("域名或 IP", host),reuse,
-      field("NAT 映射", nat, "监听端口=对外端口。未列出的端口保持不变。"),
+      grid(field("域名或 IP", host), field("地址用途", kind)),
+      reuse,
+      h(
+        "details",
+        { class: "work-help", open: !!a.mappings?.length },
+        h("summary", {}, "NAT 端口映射"),
+        field("端口对应关系", nat, "监听端口=对外端口。未列出的端口保持不变。"),
+      ),
     ],
     read() {
       const mappings = comma(nat.value).map((k) => {
@@ -190,7 +217,7 @@ function addressRow(a, common, signal) {
         if (!m) throw new Error("NAT 端口请按 20001=443 填写。");
         return { listen_port: +m[1], client_port: +m[2] };
       });
-      return { id: id.value.trim(), host: host.value.trim(), kind: kind.value, mappings };
+      return { id, host: host.value.trim(), kind: kind.value, mappings };
     },
   };
 }
@@ -203,9 +230,34 @@ function targetRow(t) {
     read: () => ({ host: host.value.trim(), ports: ranges(ports.value), protocols: readProtocol(protocol) }),
   };
 }
-function editProfile(work, n, list) {
+// Mixed existing consent is left intact until explicitly changed.
+export function probeControl(p) {
+  const input = h("input", { type: "checkbox", role: "switch", class: "switch", "aria-label": "线路健康检测" });
+  const note = hint();
+  let entry = !!p.probe_entry,
+    targets = !!p.probe_targets;
+  function set(a, b) {
+    entry = a;
+    targets = b;
+    input.checked = a || b;
+    note.textContent =
+      a !== b
+        ? "保留原设置，当前仅检测" + (a ? "客户端入口。" : "下一跳。") + "关闭后重新开启会同时允许两项。"
+        : "管理端测试入口，转发机测试下一跳的 TCP 连通性。定时检测在「线路管理 → 高级设置」开启。";
+  }
+  set(entry, targets);
+  input.onchange = () => set(input.checked, input.checked);
+  return {
+    input,
+    set,
+    read: () => ({ probe_entry: entry, probe_targets: targets }),
+    element: h("div", { class: "probe-control" }, h("label", {}, "线路健康检测", input), note),
+  };
+}
+
+export function editProfile(work, n, list) {
   const p = n.profile;
-  const w = workSheet("业务资料 · " + n.name, "work-profile");
+  const w = workSheet("高级线路设置 · " + n.name, "work-profile");
   const info = [
     ["group", "服务器分组"],
     ["roles", "角色", "前置机, IX"],
@@ -224,13 +276,16 @@ function editProfile(work, n, list) {
     return field(name, inputs[key]);
   });
   const allow = check("允许已获授权的第三方应用使用", "allow", p.allow_apps);
-  const entry = check("允许从管理端检测客户端 TCP 入口", "entry", p.probe_entry);
-  const targets = check("允许从转发机检测已登记的下一跳", "targets", p.probe_targets);
+  const probe = probeControl(p);
   let current;
-  const common = () => current ??= call(n.server_id,"/api/rules","GET",undefined,undefined,w.signal)
-    .then(data=>data.entry_host).catch(()=>"");
-  const addresses = collection("业务地址", "添加业务地址", p.addresses || (n.registered ? [] : [{}]), 32,
-    a=>addressRow(a,common,w.signal));
+  const common = () =>
+    (current ??= call(n.server_id, "/api/rules", "GET", undefined, undefined, w.signal)
+      .then((data) => data.entry_host)
+      .catch(() => ""));
+  let addressCount = 0;
+  const addresses = collection("线路地址", "添加地址", p.addresses || (n.registered ? [] : [{}]), 32, (a) =>
+    addressRow(a, common, w.signal, addressCount++ === 0),
+  );
   const origins = collection("落地目标", "添加落地目标", p.targets || [], 128, targetRow);
   const listen = input("允许的监听 IP", p.listen_addresses?.join(", "), "0.0.0.0, ::");
   const proto = pick("允许的协议", protocols, chosen(p.protocols));
@@ -245,36 +300,41 @@ function editProfile(work, n, list) {
   const form = h(
     "form",
     { class: "work-form", onsubmit: (e) => e.preventDefault() },
+    hint("此处用于限制可用地址、端口和落地范围。普通转发使用对外地址即可。"),
     allow,
     hint("关闭后，原授权中的这台服务器也将对第三方不可见。已有转发继续运行。"),
-    grid(...fields.slice(0, 2)),
-    h("details", { class: "work-help" }, h("summary", {}, "标签、地区和运营商"), grid(...fields.slice(2))),
-    h("h3", {}, "业务地址"),
-    hint("客户端可使用公网业务或仅客户端地址。中转可使用公网或内网业务地址。"),
+    h("h3", {}, "线路地址"),
+    hint("公网可用于入口和中转。内网只供上一跳访问。仅客户端地址只用于入口。"),
     addresses.element,
-    h("h3", {}, "监听与端口池"),
-    grid(field("允许的监听 IP", listen), field("允许的协议", proto)),
-    field("可用端口范围", pool, "支持单个端口、范围和步长，例如 20000-20998/2。留空不额外限制手动端口。"),
-    grid(field("保留端口", reserved), field("排除端口", excluded)),
+    h(
+      "details",
+      { class: "work-help profile-options" },
+      h("summary", {}, "监听与端口池"),
+      grid(field("允许的监听 IP", listen), field("允许的协议", proto)),
+      field("可用端口范围", pool, "支持单个端口、范围和步长，例如 20000-20998/2。留空不额外限制手动端口。"),
+      grid(field("保留端口", reserved), field("排除端口", excluded)),
+    ),
     h("h3", {}, "允许的下一跳和落地"),
     next.length ? links : hint("没有其他已配对设备。"),
     origins.element,
-    h("h3", {}, "检测授权"),
-    entry,
-    targets,
+    h("details", { class: "work-help profile-options" }, h("summary", {}, "分组、标签与运营商"), grid(...fields)),
+    probe.element,
   );
   w.body.replaceChildren(form);
   const save = button(
-    "保存资料",
+    "保存线路设置",
     "check",
     () =>
       w.run(
         async () => {
+          for (const control of form.elements)
+            if (!control.validity.valid) {
+              for (let d = control.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
+            }
           if (!form.reportValidity()) return;
           const value = {
             allow_apps: allow.firstChild.checked,
-            probe_entry: entry.firstChild.checked,
-            probe_targets: targets.firstChild.checked,
+            ...probe.read(),
             addresses: addresses.read(),
             targets: origins.read(),
             next_servers: checked(links),
@@ -288,7 +348,7 @@ function editProfile(work, n, list) {
             value[key] = ["roles", "tags"].includes(key) ? comma(inputs[key].value) : inputs[key].value.trim();
           if (
             !(await confirmAction(
-              "保存 " + n.name + " 的业务资料？",
+              "保存 " + n.name + " 的线路设置？",
               "已有转发保持原样，待处理申请将重新校验。" +
                 (value.allow_apps ? "已获授权的应用可按新范围使用这台服务器。" : "第三方应用将无法使用这台服务器。"),
               "确认保存",
@@ -297,7 +357,7 @@ function editProfile(work, n, list) {
           )
             return;
           await request(base + "/" + n.server_id, "PUT", value, undefined, n.revision);
-          toast("已保存业务资料");
+          toast("已保存线路设置");
           w.dlg.close();
           work.reload();
         },
@@ -309,7 +369,7 @@ function editProfile(work, n, list) {
   w.actions(save);
 }
 
-function inspectPorts(n) {
+export function inspectPorts(n) {
   const w = workSheet("端口资源 · " + n.name, "work-port");
   const url = base + "/" + n.server_id + "/ports";
   w.run(async () => {
@@ -319,7 +379,7 @@ function inspectPorts(n) {
       result = await request(url, "GET", undefined, w.signal);
     } catch (err) {
       w.body.replaceChildren(hint("当前无法核对端口。"));
-      throw new Error(meaning(err.message));
+      throw new Error(meaning(err.message), { cause: err });
     }
     const first = (result.pools || [])[0]?.start || 0;
     const ip = input("检测监听 IP", n.profile.listen_addresses?.[0] || "0.0.0.0");
@@ -351,7 +411,7 @@ function inspectPorts(n) {
             );
             output.scrollIntoView({ block: "nearest" });
           } catch (e) {
-            throw new Error(meaning(e.message));
+            throw new Error(meaning(e.message), { cause: e });
           }
         }, check),
       "primary",

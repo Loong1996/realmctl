@@ -93,6 +93,8 @@ def exercise(browser, address):
     expect(join.get_by_label("登录账号", exact=True)).to_have_value("tester")
     expect(join.get_by_label("SSH 端口", exact=True)).to_have_value(ssh_port)
     expect(join.get_by_label("主机别名")).to_have_attribute("placeholder", alias)
+    alias = "香港 · 中转 01"
+    join.get_by_label("主机别名").fill(alias)
     check("ssh-add", join)
     click(join, "获取主机指纹")
     expect(join).to_contain_text(pin)

@@ -150,7 +150,7 @@ export function sshList(work, data, reload, select) {
 export function editHost(data, base, reload, legacy = "", joining = null) {
   const match = /^(?:([^@]+)@)?(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(legacy);
   const w = joining || workSheet(base ? "编辑 SSH 主机" : "添加 SSH 主机", "ssh-editor");
-  const alias = input("主机别名", base?.name, joining ? "可选，按地址自动生成" : "例如 edge-hk", {
+  const alias = input("主机别名", base?.name, joining ? "选填，例如 香港入口" : "例如 香港入口", {
     required: !joining,
     maxlength: 64,
     disabled: !!base,
@@ -245,7 +245,7 @@ export function editHost(data, base, reload, legacy = "", joining = null) {
     { class: "work-form", autocomplete: "off", onsubmit: (e) => e.preventDefault() },
     legacy && hint("从 " + legacy + " 创建别名。请检查实际账号和端口，原条目及配对保留。"),
     joining && h("div", { class: "host-and-port" }, field("SSH 地址", host), field("SSH 端口", port)),
-    grid(field("主机别名", alias), data.hosts.length || via.value || !joining ? field("管理跳板", via) : null),
+    grid(field("主机别名", alias, base ? "" : "支持中文，例如 香港入口 01"), data.hosts.length || via.value || !joining ? field("管理跳板", via) : null),
     !joining && h("div", { class: "host-and-port" }, field("SSH 地址", host), field("SSH 端口", port)),
     grid(field("登录账号", user), field("登录方式", auth)),
     box,
@@ -305,7 +305,7 @@ export function editHost(data, base, reload, legacy = "", joining = null) {
       );
   }
   function changedHost() {
-    if (joining) alias.placeholder=normalized() ? suggestedName() : "可选，按地址自动生成";
+    if (joining) alias.placeholder=normalized() ? suggestedName() : "选填，留空按地址生成";
     pin = "";
     algorithm = "";
     original = false;

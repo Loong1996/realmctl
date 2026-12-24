@@ -71,3 +71,26 @@ func TestLoopThroughRelayAndNAT(t *testing.T) {
 	}
 	check(&Path{ID: "neutral", UDP: true, Hops: []Hop{{Server: "D", Port: 30300, Host: "192.0.2.10", Remote: 443}}}, nil)
 }
+
+func TestCycleThroughServerAddressWithoutInventory(t *testing.T) {
+	c := NewCatalog()
+	path := Path{ID: "first", TCP: true, ClientHost: "entry.example.org", ClientPort: 3030, Hops: []Hop{
+		{Server: "entry", Listen: "0.0.0.0", Port: 3030, Host: "10.0.0.3", Remote: 3030},
+		{Server: "relay", Listen: "0.0.0.0", Port: 3030, Host: "10.0.0.3", Remote: 3030},
+	}}
+	if err := c.CheckRouting([]BindingChange{{After: &path}}, nil); err != ErrLoop {
+		t.Fatal("undetected relay loop", err)
+	}
+	path.Hops[1].Host = "other.example.org"
+	c.Paths[path.ID] = path
+	other := Path{ID: "second", TCP: true, ClientHost: "other.example.org", ClientPort: 3030, Hops: []Hop{
+		{Server: "other", Listen: "0.0.0.0", Port: 3030, Host: "10.0.0.3", Remote: 3030},
+	}}
+	if err := c.CheckRouting([]BindingChange{{After: &other}}, nil); err != ErrLoop {
+		t.Fatal("undetected shared loop", err)
+	}
+	other.TCP, other.UDP = false, true
+	if err := c.CheckRouting([]BindingChange{{After: &other}}, nil); err != nil {
+		t.Fatal(err)
+	}
+}

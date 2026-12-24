@@ -2,8 +2,7 @@ import { request } from "./api.js";
 import { h, button, confirmAction, toast } from "./ui.js";
 import { bytes, check, field, hint, line, workSheet } from "./shared.js";
 import { grid, input, lookup, meaning, numeric, pager, secondary, timeText } from "./work-parts.js";
-export { inventory } from "./work-inventory.js";
-export { points } from "./work-points.js";
+import { points } from "./work-points.js";
 
 const sections = [
   [
@@ -261,7 +260,11 @@ export async function resources(work) {
         h("h2", {}, "单机回执"),
         secondary("核对回执", () => receipts(work), "history"),
       ),
-      hint("原单机接口尚有 ", data.direct_unresolved, " 份操作需要核对。线路和审批任务请在「变更审批」查看。"),
+      hint(
+        "原单机接口尚有 ",
+        data.direct_unresolved,
+        " 份操作需要核对。线路任务请在" + (work.reviewing ? "「变更审批」" : "「执行记录」") + "查看。",
+      ),
     ),
     h(
       "section",
@@ -288,7 +291,7 @@ export async function resources(work) {
     h(
       "section",
       {},
-      h("h2", {}, "检测任务"),
+      line(h("h2", {}, "检测任务"), secondary("测试点", points, "globe")),
       h(
         "div",
         { class: "group work-reading" },
@@ -359,11 +362,7 @@ function receipts(work) {
         return h(
           "section",
           { class: "work-hop group" },
-          line(
-            h("strong", {}, lookup(work.names, row.server_id)),
-            meaning(row.action),
-            hint(timeText(row.created_at)),
-          ),
+          line(h("strong", {}, lookup(work.names, row.server_id)), meaning(row.action), hint(timeText(row.created_at))),
           hint("应用 ", row.app_id),
           hint("操作 ", row.operation_id),
           row.rule_ids?.length > 0 && hint("规则 ", row.rule_ids.join("、")),
