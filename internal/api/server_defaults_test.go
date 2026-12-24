@@ -31,10 +31,12 @@ func TestPanelServerAddressPath(t *testing.T) {
 	path.Spec.Hops[1].Address = serverAddressID
 	in := workflow.Intent{Paths: []workflow.PathEdit{path}}
 	app := newClient(hub, fullGrant("local"), fullGrant(id))
-	planned(t, app, "paths", in, 403)
+	planned(t, app, "paths", in, 200)
+	readOnly := newClient(hub, integration.Grant{Server: "local", Scopes: []string{"servers:read", "paths:read"}}, integration.Grant{Server: id, Scopes: []string{"servers:read", "paths:read"}})
+	planned(t, readOnly, "paths", in, 403)
 	var delegate struct{ Key string }
 	hub.getResult(hub.send("POST", "/api/users", map[string]any{"name": "额外管理员", "role": "admin"}, "", 200), &delegate)
-	apiClient{n: hub, key: delegate.Key}.request("POST", "/api/work/preview", in, "", "", 403)
+	apiClient{n: hub, key: delegate.Key}.request("POST", "/api/work/preview", in, "", "", 200)
 	preview := func() ticket {
 		t.Helper()
 		result := client.request("POST", "/api/work/preview", in, "", "", 200)
@@ -75,7 +77,7 @@ func TestPanelServerAddressPath(t *testing.T) {
 	if len(c.Profiles) != 0 || len(c.PanelChecks) != 0 || p.ClientHost != "hk.example.org" || p.ClientPort != 22340 || p.Hops[0].Host != "10.22.0.6" || p.Hops[0].Remote != 22340 || p.Hops[1].Host != "192.0.2.6" {
 		t.Fatal("wrong path", p)
 	}
-	planned(t, app, "paths", in, 403)
+	planned(t, readOnly, "paths", in, 403)
 	measure := func() workflow.Sample {
 		return hub.api.measureWith(context.Background(), c, p, time.Second, func(ctx context.Context, id string) (NodeSummary, model.LinkedServer, int) {
 			node, link, status := hub.api.loadNode(ctx, id)
@@ -174,7 +176,7 @@ func TestPanelChecksUseOnlyCurrentBoundPath(t *testing.T) {
 	}
 	node.EntryHost = "127.0.0.1"
 	path.App = "not-panel"
-	if state := measure(); state.State != "drift" || state.Code != "profile_changed" {
+	if state := measure(); state.State != "unverified" || state.Entry != "unverified" || state.Hops[0].Target != "unverified" {
 		t.Fatal("panel setting applied to other app", state)
 	}
 }

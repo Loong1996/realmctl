@@ -25,10 +25,8 @@ func newLab(t *testing.T, mode string) lab {
 	relay := strings.TrimPrefix(a.pair(ix.issue("manage"), "IX"), "/api/peers/servers/")
 	for id, addr := range map[string]string{"local": "edge-a.example.org", eb: "edge-b.example.org", relay: "ix.example.org"} {
 		p := inventory(addr)
-		if id != relay {
-			p.Next = []string{relay}
-			p.Targets = nil
-		} else {
+		p.Targets = nil
+		if id == relay {
 			p.Ports = []integration.Range{{Start: 30000, End: 31000}}
 		}
 		appProfile(t, a, id, p)
@@ -123,7 +121,13 @@ func TestPathDenyLoopsAndStalePreview(t *testing.T) {
 	l := newLab(t, "direct")
 	in := l.two()
 	in.Paths[1].Spec.Host = "127.0.0.1"
-	planned(t, l.client, "paths", in, 403)
+	planned(t, l.client, "paths", in, 409)
+	in.Paths[1].Spec.Hops[1].Port = 30009
+	planned(t, l.client, "paths", in, 200)
+	restricted := scopedGrant(l.relayID)
+	restricted.Policies = []integration.Policy{{Mode: "direct"}, {Mode: "deny", Targets: []string{"127.0.0.1"}}}
+	deniedClient := newClient(l.hub, scopedGrant("local"), scopedGrant(l.edgeID), restricted)
+	planned(t, deniedClient, "paths", in, 403)
 	in = l.two()
 	in.Paths[1].Spec.Hops[1].Server = l.edgeID
 	planned(t, l.client, "paths", in, 409)

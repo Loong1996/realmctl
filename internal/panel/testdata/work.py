@@ -139,16 +139,12 @@ def exercise(browser, panel, external):
             "20000-21999" if local else "30000-30999"
         )
         if local:
-            card.get_by_label("东京中转").check()
             card.get_by_text("NAT 端口映射", exact=True).click()
             card.get_by_label("NAT 端口映射").fill("20001=41001")
             card.get_by_label("保留端口", exact=True).fill("20005")
-            # A local landing is also used by the rule-only service account.
         else:
             card.get_by_label("地址用途", exact=True).select_option("private")
-        click(card, "添加落地目标")
-        card.get_by_label("允许的落地地址").fill("192.0.2.6")
-        card.get_by_label("允许的目标端口").fill("443")
+        expect(card.get_by_text("允许的下一跳和落地")).to_have_count(0)
         if local:
             record("business", ".work-profile")
         click(card, "保存线路设置")
@@ -179,11 +175,9 @@ def exercise(browser, panel, external):
     click(sheet, "添加中转")
     sheet.get_by_label("第 2 跳服务器").select_option(label="东京中转")
     sheet.get_by_label("第 2 跳监听端口").fill("30001")
-    sheet.get_by_label("落地端口", exact=True).fill("8888")
-    sheet.get_by_label("已登记落地目标", exact=True).select_option("0")
-    expect(sheet.get_by_label("落地地址", exact=True)).to_have_value("192.0.2.6")
-    expect(sheet.get_by_label("落地端口", exact=True)).to_have_value("443")
+    expect(sheet.get_by_label("已登记落地目标", exact=True)).to_have_count(0)
     sheet.get_by_label("落地地址", exact=True).fill("192.0.2.6")
+    sheet.get_by_label("落地端口", exact=True).fill("443")
     sheet.get_by_text("批量生成", exact=True).click()
     sheet.get_by_label("生成线路数").fill("3")
     page.keyboard.press("Escape")

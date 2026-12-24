@@ -219,12 +219,15 @@ def exercise(browser, panel, origin):
     create("自助转发", "自主管理")
     local.check()
     key, grants = finish(True)
-    assert grants[0]["own_only"] and "rules:write" not in grants[0]["scopes"]
+    assert (
+        grants[0]["own_only"]
+        and "policies" not in grants[0]
+        and "rules:write" not in grants[0]["scopes"]
+    )
     empty = api(key, audit_path)
     assert not empty["items"] and empty["can_create"]
     api(key, audit_path + "/rulea", expected=404)
-    api(key, audit_path, "POST", rule(24500, dest=443), 403)
-    api(key, audit_path, "POST", rule(24500))
+    api(key, audit_path, "POST", rule(24500, dest=443))
     owned = api(key, audit_path)["items"]
     assert (
         len(owned) == 1
@@ -397,6 +400,8 @@ def exercise(browser, panel, origin):
     # An offline node must not cause a partial grant or turn a filter into "all".
     create("断线重试", "启停管理")
     click(app, "全选")
+    app.get_by_text("批量指定规则", exact=True).click()
+    app.get_by_label("批量筛选规则").fill("443,22000-22099")
     changes = []
 
     def observe(request):
@@ -534,8 +539,8 @@ def exercise(browser, panel, origin):
     expect(old_row).to_be_visible()
     assert set(api(old_key, "/capabilities")["scopes"]) == set(catalog)
 
-    # Newly installed, empty machine. A grant is allowed, but missing
-    # business inventory must never turn into unrestricted rule writes.
+    # Newly installed, empty machine. Full management works immediately
+    # without needing separate business inventory or destination registration.
     create("新机接入", "完整管理")
     local.check()
     page.route(
@@ -543,17 +548,18 @@ def exercise(browser, panel, origin):
         lambda route: route.fulfill(status=200, json={"rules": []}),
     )
     click(app, "创建应用")
-    expect(confirm).to_contain_text("还没有转发目标")
+    expect(confirm).not_to_contain_text("还没有转发目标")
     click(confirm, "确认授权")
     fresh_key = app.get_by_label("应用密钥").input_value()
     click(app, "已保存，返回列表")
     page.unroute(panel + "/api/rules")
     assert set(api(fresh_key, "/capabilities")["scopes"]) == set(catalog)
-    assert not api(fresh_key, audit_path)["can_create"]
-    api(fresh_key, audit_path, "POST", rule(26502), 403)
+    assert api(fresh_key, audit_path)["can_create"]
+    created = api(fresh_key, audit_path, "POST", rule(26502))
+    api(fresh_key, audit_path + "/" + created["rule_id"], "DELETE")
 
-    # A manually maintained target allowlist is authoritative. Never fall
-    # back to the current rule list when profile access has been disabled.
+    # Profile port pools and app-access toggles remain enforced while all
+    # destinations and next hops are permitted without a whitelist.
 
     def register(allow):
         url = panel + "/api/work/profiles"
@@ -565,13 +571,6 @@ def exercise(browser, panel, origin):
             data={
                 "allow_apps": allow,
                 "ports": [{"start": 26000, "end": 26999}],
-                "targets": [
-                    {
-                        "host": "192.0.2.48",
-                        "ports": [{"start": 8081}],
-                        "protocols": ["tcp"],
-                    }
-                ],
             },
         )
         assert result.ok, result.status
@@ -584,8 +583,8 @@ def exercise(browser, panel, origin):
     register(True)
     key, grants = finish(True)
     assert "policies" not in grants[0]
-    api(key, audit_path, "POST", rule(26502), 403)
     api(key, audit_path, "POST", rule(25002, "192.0.2.48", 8081), 403)
+    api(key, audit_path, "POST", rule(26501))
     api(key, audit_path, "POST", rule(26502, "192.0.2.48", 8081))
     assert not errors, errors
     ctx.close()

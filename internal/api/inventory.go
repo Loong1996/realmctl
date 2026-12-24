@@ -11,6 +11,7 @@ import (
 
 	"realmctl/internal/integration"
 	"realmctl/internal/model"
+	"realmctl/internal/ops"
 	"realmctl/internal/workflow"
 )
 
@@ -222,16 +223,9 @@ func eligible(c workflow.Catalog, g integration.Grant, action string) (workflow.
 	if action == "create" && g.MaxRules > 0 && len(g.Owned) >= g.MaxRules {
 		return workflow.Refuse("rule_limit"), false
 	}
-	_, registered := c.Profiles[g.Server]
 	direct, request := len(g.Policies) == 0, false
-	if !registered && direct && !workflow.LegacyEndpoints(g) {
-		return workflow.Refuse("profile_required"), false
-	}
 	for _, row := range g.Policies {
 		if len(row.Actions) > 0 && !slices.Contains(row.Actions, action) {
-			continue
-		}
-		if !registered && (len(row.Targets) == 0 || len(row.Next) != 0) {
 			continue
 		}
 		switch row.Mode {
@@ -295,8 +289,12 @@ func ability(c workflow.Catalog, p integration.Principal, g integration.Grant, n
 	return result
 }
 func quoteHash(v any) string { return `"` + workflow.Hash(v) + `"` }
-func visibleProfile(p integration.Principal, g integration.Grant, c workflow.Catalog) workflow.Profile {
-	profile := c.Profiles[g.Server]
+func visibleProfile(p integration.Principal, g integration.Grant, c workflow.Catalog, n NodeSummary) workflow.Profile {
+	source, registered := c.Profiles[g.Server]
+	profile := source
+	if !registered {
+		profile.AllowApps = true
+	}
 	profile.Addresses = nil
 	profile.Next = nil
 	profile.Targets = nil
@@ -308,17 +306,14 @@ func visibleProfile(p integration.Principal, g integration.Grant, c workflow.Cat
 	if !g.Has("targets:read") {
 		profile.Listen = nil
 	}
-	for _, a := range c.Profiles[g.Server].Addresses {
-		if a.Kind != "private" || g.Has("targets:read") {
-			profile.Addresses = append(profile.Addresses, a)
-		}
-	}
-	if g.Has("targets:read") {
-		for _, id := range c.Profiles[g.Server].Next {
-			if ng, ok := p.Grant(id); ok && c.Enabled(ng) && ng.Has("business:read") {
-				profile.Next = append(profile.Next, id)
+	if registered {
+		for _, a := range source.Addresses {
+			if a.Kind != "private" || g.Has("targets:read") {
+				profile.Addresses = append(profile.Addresses, a)
 			}
 		}
+	} else if host, err := ops.BusinessHost(n.EntryHost); err == nil {
+		profile.Addresses = []workflow.Address{{ID: serverAddressID, Kind: "public", Host: host}}
 	}
 	return profile
 }
@@ -380,7 +375,7 @@ func (v *externalRequest) device(g integration.Grant, kind string) {
 	default:
 		out := map[string]any{"id": g.Server, "name": v.server.serverNames()[g.Server], "online": true, "realm_running": n.RealmRunning, "permissions": w}
 		if g.Has("business:read") {
-			out["business"] = visibleProfile(v.app, g, c)
+			out["business"] = visibleProfile(v.app, g, c, n)
 		}
 		v.w.Header().Set("ETag", quoteHash(out))
 		v.send(200, out)

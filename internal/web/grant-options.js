@@ -118,7 +118,7 @@ export function grantOptions(directory, seed, changed, available = allScopes) {
     field(
       "允许目标",
       targets,
-      "留空沿用业务资料。未登记时限于现有目标。可粘贴多个主机:端口，指定目标支持 TCP 和 UDP。",
+      "留空不限制转发目标。可按需粘贴多个主机:端口，指定目标支持 TCP 和 UDP。",
     ),
   );
   const inherited =

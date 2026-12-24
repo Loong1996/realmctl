@@ -116,7 +116,7 @@ function rowEditor(source, directory, drop) {
     grid(field("目标地址", target), field("目标端口", dest)),
     hint("操作类型，留空适用全部动作"),
     ops,
-    hint("下一跳，留空仍须符合业务资料"),
+    hint("限定下一跳服务器，留空不限制"),
     next,
   );
   return {

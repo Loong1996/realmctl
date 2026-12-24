@@ -197,9 +197,6 @@ def exercise(browser, url):
         ],
         "probe_entry": True,
         "allow_apps": False,
-        "targets": [
-            {"host": "192.0.2.6", "ports": [{"start": 443}], "protocols": ["tcp"]}
-        ],
     }
     api("/work/profiles/" + relay, saved, profile(relay)["revision"])
     click(manager, "地址与线路设置")
@@ -213,10 +210,7 @@ def exercise(browser, url):
     click(page.locator("dialog.confirm[open]"), "确认保存")
     expect(advanced).to_have_count(0)
     current = profile(relay)["profile"]
-    assert (
-        current["addresses"] == saved["addresses"]
-        and current["targets"] == saved["targets"]
-    )
+    assert current["addresses"] == saved["addresses"]
     assert (
         current["group"] == "亚太"
         and current["probe_entry"]

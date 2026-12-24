@@ -5,7 +5,7 @@ import { input } from "./work-parts.js";
 import { allScopes } from "./grant-scopes.js";
 import { grantOptions } from "./grant-options.js";
 import { ruleScope } from "./grant-rules.js";
-import { changesRules, identify, oldRulePreset, presetName, ruleFilter, targetPolicies } from "./grant-presets.js";
+import { changesRules, identify, oldRulePreset, presetName, ruleFilter } from "./grant-presets.js";
 
 const countLabel = (g) =>
   [g.rule_ids && g.rule_ids.length + " 条可见", g.write_ids && g.write_ids.length + " 条可操作"]
@@ -325,7 +325,7 @@ export function grantEditor(directory, source, work, available = allScopes) {
     overrides.hidden = !individual;
     explanation.textContent = individual + " 台使用单独设置，上方预设不会覆盖。";
     warning.hidden = !managed;
-    warning.textContent = "规则变更受服务器的高级线路设置限制。未登记时沿用现有目标及端口，也可自行限定目标。";
+    warning.textContent = "默认允许转发到任意下一跳和落地目标。如需限制端口池或特定目标，可在服务器线路设置或上方「限定转发目标」中配置。";
   }
   search.oninput = group.onchange = refresh;
   refresh();
@@ -352,51 +352,31 @@ export function grantEditor(directory, source, work, available = allScopes) {
       });
     let catalog;
     if (plans.some((p) => p.resolve)) {
-      progress.textContent = "正在核对服务器业务资料…";
+      progress.textContent = "正在核对服务器线路设置…";
       const response = await request("/api/work/profiles", "GET", undefined, signal);
       catalog = new Map((response.items || []).map((p) => [p.server_id, p]));
     }
-    const pending = plans.filter((p) => p.resolve || p.match);
+    for (const { node, resolve } of plans) {
+      if (!resolve) continue;
+      const info = catalog?.get(node.id);
+      if (!info) throw new Error(node.name + " 的线路资料不可用，请刷新后重试。");
+      if (info.registered && !info.profile.allow_apps)
+        throw new Error(node.name + " 的高级线路设置未允许第三方应用访问。");
+    }
+    const pending = plans.filter((p) => p.match);
     const total = pending.length;
     async function prepare() {
       while (pending.length) {
         const plan = pending.shift();
-        const { node, grant, resolve, match } = plan;
-        progress.textContent = "正在核对 " + node.name + "（" + (total - pending.length) + " / " + total + "）…";
-        const info = catalog?.get(node.id);
-        if (resolve && !info) throw new Error(node.name + " 的业务资料不可用，请刷新后重试。");
-        if (resolve && info.registered && !info.profile.allow_apps)
-          throw new Error(node.name + " 的业务资料未允许第三方应用访问。");
-        const fallback = resolve && !info.registered && !grant.policies?.length;
-        if (!fallback && !match) continue;
+        const { node, grant } = plan;
+        progress.textContent = "正在筛选 " + node.name + "（" + (total - pending.length) + " / " + total + "）…";
         let rules;
         try {
           rules = await load(node.id);
         } catch {
           throw new Error("无法读取 " + node.name + " 的现有规则，未更改授权。");
         }
-        if (match) applyFilter(grant, rules, node.name);
-        if (fallback) {
-          // A brand-new server has no endpoint from which to derive a
-          // policy. An explicit mode keeps writes blocked by the daemon
-          // until an allowed business profile or target is configured.
-          if (
-            !rules.length &&
-            !grant.rule_ids &&
-            !grant.write_ids &&
-            grant.mode &&
-            grant.scopes.length === available.length
-          ) {
-            plan.needsTargets = true;
-            continue;
-          }
-          if (grant.rule_ids) rules = rules.filter((r) => grant.rule_ids.includes(r.id));
-          try {
-            grant.policies = targetPolicies(rules, grant.mode);
-          } catch (e) {
-            throw new Error(node.name + " · " + e.message, { cause: e });
-          }
-        }
+        applyFilter(grant, rules, node.name);
       }
     }
     // Finish all started reads before releasing the edit guard on failure.
@@ -412,7 +392,6 @@ export function grantEditor(directory, source, work, available = allScopes) {
     if (failure) throw failure.reason;
     return {
       grants: plans.map((p) => p.grant),
-      needsTargets: plans.filter((p) => p.needsTargets).map((p) => p.node.name),
     };
   }
   async function value() {

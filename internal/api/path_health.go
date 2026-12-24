@@ -379,12 +379,18 @@ func (s *Server) measure(ctx context.Context, c workflow.Catalog, p workflow.Pat
 // writing to the shared catalog or enabling probes by default.
 func healthProfile(c workflow.Catalog, p workflow.Path, index int) (workflow.Profile, bool) {
 	h := p.Hops[index]
-	profile, explicit := panelProfile(c, h.Server)
+	var profile workflow.Profile
+	var explicit bool
+	if p.App == "local-management" {
+		profile, explicit = panelProfile(c, h.Server)
+	} else {
+		profile, explicit = c.Profiles[h.Server]
+	}
 	key := h.Address
 	if index == 0 {
 		key = p.ClientAddress
 	}
-	if p.App != "local-management" || key != serverAddressID {
+	if key != serverAddressID {
 		return profile, explicit
 	}
 	host, port := p.ClientHost, p.ClientPort
@@ -405,11 +411,6 @@ func healthProfile(c workflow.Catalog, p workflow.Path, index int) (workflow.Pro
 	}
 	profile.Addresses = []workflow.Address{{ID: serverAddressID, Kind: "public", Host: host}}
 	profile.Ports = []integration.Range{{Start: h.Port}}
-	if index+1 < len(p.Hops) {
-		profile.Next = []string{p.Hops[index+1].Server}
-	} else {
-		profile.Targets = []workflow.Target{{Host: h.Host, Ports: []integration.Range{{Start: h.Remote}}}}
-	}
 	return profile, true
 }
 
@@ -461,10 +462,10 @@ func (s *Server) measureWith(ctx context.Context, c workflow.Catalog, p workflow
 			target := p.Hops[i+1]
 			downstream, valid := healthProfile(c, p, i+1)
 			a, ok := downstream.Address(target.Address, false)
-			if !valid || !slices.Contains(profile.Next, target.Server) || !ok || a.Host != rule.RemoteHost || a.Port(target.Port) != rule.RemotePort {
+			if !valid || !ok || a.Host != rule.RemoteHost || a.Port(target.Port) != rule.RemotePort {
 				return fail("drift", "next_changed", index)
 			}
-		} else if !profile.Destination(rule) {
+		} else if rule.RemoteHost != h.Host || rule.RemotePort != h.Remote {
 			return fail("drift", "target_changed", index)
 		}
 		live, measured := n.Live.Rules[h.Rule]

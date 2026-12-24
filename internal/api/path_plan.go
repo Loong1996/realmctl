@@ -25,21 +25,20 @@ func sameEndpoint(x, y model.Rule) bool {
 }
 func synthetic(id string) bool { return strings.HasPrefix(id, "@") }
 
-// This ID cannot collide with user-defined address IDs. Only the local
-// owner may choose the saved forwarding address in place of a profile.
-// The node revision binds that choice to the exact preview. No application
-// permissions, probe permissions or global profiles are created here.
+// This ID cannot collide with user-defined address IDs. When a server has no
+// registered business profile, authorized callers may use its default
+// forwarding address directly. The node revision binds that choice to the
+// exact preview without implicitly creating a business profile.
 const serverAddressID = "@server"
-
-func (b *pathBuilder) canUseDefault(server string) bool {
-	return b.p.Source == "panel" && b.p.Subject == "owner" && b.grants[server].Internal
-}
 
 func (b *pathBuilder) address(server, key string, entry bool) (workflow.Address, bool) {
 	if profile, registered := b.c.Profiles[server]; registered {
+		if key == serverAddressID {
+			key = ""
+		}
 		return profile.Address(key, entry)
 	}
-	if key != serverAddressID || !b.canUseDefault(server) {
+	if key != "" && key != serverAddressID {
 		return workflow.Address{}, false
 	}
 	host, err := ops.BusinessHost(b.nodes[server].EntryHost)
@@ -53,9 +52,6 @@ func (b *pathBuilder) permit(server, id string) *planFault {
 	g := b.grants[server]
 	if !g.Has("paths:write") || !g.Has("paths:read") || !g.Has("targets:read") || g.Mode == integration.ReadOnly || len(g.Paths) > 0 && !slices.Contains(g.Paths, id) {
 		return fault(403, "path_denied")
-	}
-	if _, ok := b.c.Profiles[server]; !ok && !b.canUseDefault(server) {
-		return fault(403, "profile_required")
 	}
 	return nil
 }

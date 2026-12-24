@@ -227,7 +227,7 @@ export function showApps(ctx) {
     name.focus();
     actions(back(), change(app ? "保存权限" : "创建应用", "check", async () => {
       if (!name.value.trim()) throw new Error("请输入应用名称。");
-      const { grants, needsTargets } = await grant.value();
+      const { grants } = await grant.value();
       const payload = {
         name: name.value.trim(), kind: kind.value, tenant: tenant.value.trim(),
         ...(duration.value === "permanent" ? {permanent:true} : {
@@ -251,7 +251,6 @@ export function showApps(ctx) {
             "div",
             { class: "grant-review" },
             "共 " + payload.grants.length + " 台服务器。请核对可见规则、操作范围和审批要求。",
-            needsTargets.length > 0 && hint(needsTargets.slice(0,3).join("、") + (needsTargets.length>3?"等 "+needsTargets.length+" 台":"") + " 还没有转发目标。可先保存授权，登记业务资料或指定允许目标后才能写入规则。"),
             message,
           ),
           "确认授权",

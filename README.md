@@ -8,7 +8,7 @@
 
 每台转发机各放一份。如果只有 A 能访问内网的 B，在 B 上授权 A 后，从 A 的面板切换到 B 即可管理 B。B 可以同时授权多个管理端，A 也可以管理多台被控服务器。服务器管理默认关闭。
 
-**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.11.0 发布说明](docs/releases/v0.11.0.md)
+**[下载最新版本](https://github.com/Loong1996/realmctl/releases/latest)** · [一键安装](#一键安装) · [日志、磁盘占用与 API 安全](docs/operations.md) · [v0.11.1 发布说明](docs/releases/v0.11.1.md)
 
 **[第三方接入与独立应用密钥](docs/open-api.md)** · [OpenAPI 3.1.1](internal/web/openapi.yaml) · [Python / TypeScript / PHP 客户端](sdk/README.md) · [OAuth、Webhook 与出站连接器](docs/integration-protocol.md)
 
@@ -28,7 +28,7 @@
 
 打开「全局总览 → 线路管理 → 新建线路」，选入口服务器、填监听端口，需要时点「添加中转」，最后填落地地址和端口。预览会列出每台服务器的变更，确认后按下游优先顺序执行。
 
-**本机所有者可以直接使用服务器的对外地址**，无需提前逐台登记业务资料。地址缺失时点这一跳的地球图标补全。没有端口池时，中转端口可留空沿用入口端口。已登记的高级设置和第三方授权范围继续生效。
+**管理员和已获授权的应用都可以直接使用服务器的对外地址**，所有下一跳和落地目标默认直接允许，无需提前逐台登记业务资料。地址缺失时点这一跳的地球图标补全。没有端口池时，中转端口可留空沿用入口端口。已登记的端口池与第三方授权范围继续生效。
 
 ![按实际流向选择入口、中转和落地](docs/images/route-quick.webp)
 
@@ -69,7 +69,7 @@ python3 sdk/python/example.py --key-file ./dashboard.key --server local
 
 **已接管但提示「配对未完成」？** 先升级管理端 A。用本机所有者账号打开「全局总览 → 批量升级 → 继续配对」。核对主机、权限和目录后确认，A 会通过已保存的 SSH 登录信息更新 B 并配对。若没有待配对记录，选择「接管」并勾选 B 即可。[查看恢复步骤](docs/adoption.md#继续上次未完成的配对)
 
-**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.11.0。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
+**B 已经手动安装了旧版？** 先把管理端 A 的核心服务和面板更新到 v0.11.1。在「全局总览 → 批量升级 → 接管」选择 B，将「接管后配对」设为「自动配对 · 可管理」，点「检查并预览」。核对原程序目录、数据目录和版本后再确认。此前提示「发现已有服务或安装目录」的目标也可从失败页直接进入「接管已有安装」。
 
 ![接管目标机前核对原程序和数据目录，示例数据](docs/images/adopt-review.webp)
 
@@ -153,15 +153,15 @@ sudo ./realmctl panel account set admin
 
 **已经有 `update` 命令**时，在原程序目录备份程序和数据，执行 `sudo ./realmctl update`。从 v0.6.0 首次升级，如需镜像加速，执行 `sudo env REALMCTL_MIRROR=auto ./realmctl update`。按提示重启核心服务，重新打开面板。重启可能中断现有连接。
 
-**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.11.0。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
+**使用脚本升级现有安装**时，先备份程序和 `data/`。以下命令固定到 v0.11.1。把 `install_dir` 和 `data_dir` 改为实际程序和数据目录，核对预览及备份后再执行最后一行。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.11.0/install.sh -o install-v0.11.0.sh
-less install-v0.11.0.sh
+curl -fsSL https://github.com/Loong1996/realmctl/releases/download/v0.11.1/install.sh -o install-v0.11.1.sh
+less install-v0.11.1.sh
 install_dir="$HOME/realmctl"
 data_dir="$install_dir/data"
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.11.0 REALMCTL_CHECK_ONLY=1 sh install-v0.11.0.sh
-REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.11.0 sh install-v0.11.0.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.11.1 REALMCTL_CHECK_ONLY=1 sh install-v0.11.1.sh
+REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.11.1 sh install-v0.11.1.sh
 ```
 
 脚本核对本机程序的 SHA-256。如果提示流量主文件超过 112 MiB 或近期增量超过 16 MiB，请先阅读[升级与恢复](docs/releases/v0.4.0-upgrade.md)，核对计量历史。相同构建会跳过程序下载和替换，依然按选项处理 Realm、依赖和补全。在 SSH 托管目录中，脚本与批量升级和回滚共用文件锁。已有服务请在维护窗口重启 `serve`，重新打开 `panel`。使用 systemd 默认单元时，确认工作目录无误后执行 `sudo systemctl restart realmctl.service`。随后运行 `sudo ./realmctl reload` 核对实际规则更新方式。
@@ -169,7 +169,7 @@ REALMCTL_HOME="$install_dir" REALMCTL_DATA="$data_dir" REALMCTL_VERSION=v0.11.0 
 | 选项 | 含义 |
 |---|---|
 | `REALMCTL_CHECK_ONLY=1` | 只预览版本、架构、安装目录和计划。默认读取官方校验清单，不下载程序、不写入安装目录、不安装依赖或补全 |
-| `REALMCTL_VERSION=v0.11.0` | 选择指定版本。省略时使用最新正式版 |
+| `REALMCTL_VERSION=v0.11.1` | 选择指定版本。省略时使用最新正式版 |
 | `REALMCTL_HOME=/opt/realmctl` | 指定程序目录。省略时使用当前用户的 `~/realmctl` |
 | `REALMCTL_DATA=/var/lib/realmctl` | 指定数据目录，默认使用安装目录下的 `data/`。显式安装服务时将此路径传给服务，不迁移数据 |
 | `REALMCTL_INSTALL_REALM=auto` | 默认仅在缺少可执行的 Realm 时安装。`always` 强制安装配套版本，`never` 跳过 |

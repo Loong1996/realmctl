@@ -1,7 +1,7 @@
 // Read a server's saved forwarding address only when it is actually selected.
 // No SSH login, administrative port or panel hostname is a route destination.
 import { h, button, iconButton } from "./ui.js";
-import { field, line, pick, hint, call } from "./shared.js";
+import { field, line, pick, call } from "./shared.js";
 import { grid, input, numeric } from "./work-parts.js";
 import { request } from "./api.js";
 import { address } from "./ports.js";
@@ -15,7 +15,7 @@ const kinds = { public: "公网", private: "内网", client: "客户端" };
 export function routeHops(work, w, directory, modified) {
   const { ctx } = work;
   const machines = new Map(work.names.map((n) => [n.id, n]));
-  const canDefault = ctx.owner && directory.server_defaults;
+  const canDefault = !!directory.server_defaults;
   const rows = [];
   const cache = new Map();
   const el = h("div", { class: "route-hops" });
@@ -30,8 +30,7 @@ export function routeHops(work, w, directory, modified) {
     },
     "link",
   );
-  const noNext = hint();
-  const insert = h("div", { class: "route-add" }, addButton, noNext);
+  const insert = h("div", { class: "route-add" }, addButton);
   const machinesByID = new Map(directory.items.map((item) => [item.server_id, item]));
   const info = (row) => machinesByID.get(row.server.value);
   const portAt = (i) =>
@@ -47,9 +46,7 @@ export function routeHops(work, w, directory, modified) {
   const permitted = (n, i) => {
     const id = n.server_id;
     if (!machines.has(id) || machines.get(id).role === "read" || (!n.registered && !canDefault)) return false;
-    if (rows.some((row, j) => j !== i && row.server.value === id)) return false;
-    const prev = i > 0 && info(rows[i - 1]);
-    return !prev?.registered || (n.registered && prev.profile.next_servers?.includes(id));
+    return !rows.some((row, j) => j !== i && row.server.value === id);
   };
 
   function showEndpoint(row, i) {
@@ -88,7 +85,7 @@ export function routeHops(work, w, directory, modified) {
     const item = info(row);
     const id = item.server_id;
     if (item.registered) {
-      editProfile({ reload: () => refreshOne(row) }, item, [...machinesByID.values()]);
+      editProfile({ reload: () => refreshOne(row) }, item);
     } else {
       editEntry(ctx, id === "local" ? null : machines.get(id), item.name, () => refreshOne(row));
     }
@@ -104,7 +101,7 @@ export function routeHops(work, w, directory, modified) {
     row.more.hidden = true;
     if (!permitted(item, i)) {
       row.result.textContent =
-        machines.get(id)?.role === "read" ? "仅可读，请更换服务器" : "请更换服务器或调整上一跳的允许范围";
+        machines.get(id)?.role === "read" ? "仅可读，请更换服务器" : "已用于其他跳，请更换服务器";
       return;
     }
     function fill(options, reason) {
@@ -208,15 +205,7 @@ export function routeHops(work, w, directory, modified) {
     el.replaceChildren(...rows.map((row) => row.wrapper));
     const canAdd = [...machinesByID.values()].some((n) => permitted(n, rows.length));
     addButton.disabled = !canAdd || rows.length >= 8;
-    const unused = [...machinesByID.values()].some(
-      (n) =>
-        machines.has(n.server_id) &&
-        machines.get(n.server_id).role !== "read" &&
-        !rows.some((row) => row.server.value === n.server_id),
-    );
-    insert.hidden = !unused || rows.length === 8;
-    noNext.hidden = canAdd || rows.length === 8 || !info(rows.at(-1))?.registered;
-    noNext.textContent = "需要更多中转时，请在高级线路设置中允许下一跳。";
+    insert.hidden = !canAdd || rows.length === 8;
     updatePorts();
   }
   function add(link) {
@@ -256,7 +245,7 @@ export function routeHops(work, w, directory, modified) {
     for (const [i, row] of rows.entries()) {
       const item = info(row);
       if (!item || !permitted(item, i))
-        throw new Error("第 " + (i + 1) + " 跳不可用，请选择没有重复、已允许的可管理服务器。");
+        throw new Error("第 " + (i + 1) + " 跳不可用，请选择没有重复的可管理服务器。");
       if (!row.address.value) throw new Error(item.name + " 缺少可用地址，请点这一跳的地球图标设置。");
       if (!portAt(i) && !item.profile.ports?.length) throw new Error("请填写 " + item.name + " 的监听端口。");
     }

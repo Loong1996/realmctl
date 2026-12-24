@@ -766,6 +766,8 @@ export interface components {
         ServerId: string;
         /** @example f0417b03 */
         RuleId: string;
+        /** @example addr-f0417b03 */
+        AddressId: string;
         OperationId: string;
         RequestId: string;
         /** @description 完整强校验值，含双引号。绑定当前节点配置、应用权限与资源。 */
@@ -1143,7 +1145,7 @@ export interface components {
             client_port: number;
         };
         BusinessAddress: {
-            id: components["schemas"]["RuleId"];
+            id: components["schemas"]["AddressId"];
             /** @enum {string} */
             kind: "public" | "private" | "client";
             host: string;
@@ -1273,18 +1275,18 @@ export interface components {
             listen_addr: string;
             /** @description 0 表示从端口池选择。 */
             listen_port?: number;
-            address_id?: components["schemas"]["RuleId"];
+            address_id?: components["schemas"]["AddressId"];
             rule_id?: components["schemas"]["RuleId"];
             start?: number;
             step?: number;
         };
-        /** @description 至少一种协议。最终目标必须已登记。更新提交完整对象，external_id 一经创建不能修改。 */
+        /** @description 至少一种协议。更新提交完整对象，external_id 一经创建不能修改。 */
         PathInput: {
             name: string;
             group?: string;
             priority?: number;
             external_id?: string;
-            client_address_id?: components["schemas"]["RuleId"];
+            client_address_id?: components["schemas"]["AddressId"];
             tcp?: boolean;
             udp?: boolean;
             enabled: boolean;
@@ -1331,7 +1333,7 @@ export interface components {
             listen_addr?: string;
             remote_host?: string;
             remote_port?: number;
-            address_id?: components["schemas"]["RuleId"];
+            address_id?: components["schemas"]["AddressId"];
         };
         /** @description 客户端、真实地址及规则标识按权限投影。计划中的新线路尚无版本和创建时间。 */
         Path: {
@@ -1340,7 +1342,7 @@ export interface components {
             group: string;
             priority: number;
             external_id?: string;
-            client_address_id?: components["schemas"]["RuleId"];
+            client_address_id?: components["schemas"]["AddressId"];
             tcp: boolean;
             udp: boolean;
             enabled: boolean;

@@ -90,12 +90,10 @@ func batchDecision(c workflow.Catalog, p integration.Principal, g integration.Gr
 		if e.Rule != nil {
 			next := desired(r, e)
 			dest := c.Next(g, next)
-			if !path && dest != "" {
-				// A bare rule has no verified downstream listener. Only an exact
-				// registered destination may substitute for a full path.
-				if !c.Profiles[g.Server].Destination(next) {
-					return workflow.Refuse("path_required")
-				}
+			if !path && dest != "" && !c.Endpoint(g, e.Action, next, "").Allowed() && c.Endpoint(g, e.Action, next, dest).Allowed() {
+				// A bare rule has no verified downstream listener. When the grant
+				// only authorizes this destination as a managed hop, require a path.
+				return workflow.Refuse("path_required")
 			}
 			if e.Action == "create" {
 				creates++

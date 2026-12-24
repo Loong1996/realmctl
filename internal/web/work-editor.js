@@ -4,7 +4,7 @@ import { address } from "./ports.js";
 import { request } from "./api.js";
 import { h, button, confirmAction, toast } from "./ui.js";
 import { check, field, hint, line, pick, workSheet } from "./shared.js";
-import { grid, input, numeric, rangeText, meaning, diffView } from "./work-parts.js";
+import { grid, input, numeric, meaning, diffView } from "./work-parts.js";
 
 const drafts = new Map();
 export function clearDrafts() {
@@ -72,7 +72,7 @@ export function openPath(work, path) {
   w.run(async () => {
     w.loading();
     const directory = await request("/api/work/profiles", "GET", undefined, w.signal);
-    if (!directory.items.some((n) => n.registered || (work.ctx.owner && directory.server_defaults))) {
+    if (!directory.items.some((n) => n.registered || directory.server_defaults)) {
       w.body.replaceChildren(hint("请让本机所有者设置服务器线路地址，或将管理端核心升级到 v0.11.0。"));
       return;
     }
@@ -99,40 +99,6 @@ export function openPath(work, path) {
     });
     const port = numeric("落地端口", previous?.target_port || path?.hops.at(-1).remote_port || 443, 1);
     pasteEndpoint(host, port);
-    const savedTarget = pick("已登记落地目标", [], "");
-    const targetsField = field("已登记落地目标", savedTarget);
-    let sourceID;
-    function updateTargets() {
-      const last = route.info(rows.at(-1));
-      if (sourceID === last) return;
-      sourceID = last;
-      const targets = last?.profile.targets || [];
-      targetsField.hidden = !targets.length;
-      savedTarget.replaceChildren(
-        h("option", { value: "" }, "手动填写地址和端口"),
-        ...targets.map((t, i) => h("option", { value: String(i) }, t.host + " · " + rangeText(t.ports))),
-      );
-      savedTarget.onchange = () => {
-        if (!savedTarget.value) return;
-        const target = targets[Number(savedTarget.value)];
-        host.value = target.host;
-        const ranges = target.ports || [];
-        const first = ranges[0];
-        if (ranges.length === 1 && (!first.end || first.end === first.start)) port.value = first.start;
-        else if (
-          !ranges.some(
-            (r) =>
-              +port.value >= r.start &&
-              +port.value <= (r.end || r.start) &&
-              (+port.value - r.start) % (r.step || 1) === 0,
-          )
-        )
-          port.value = "";
-        if (target.protocols?.length === 1) proto.value = target.protocols[0];
-        changed();
-      };
-    }
-    host.addEventListener("input", () => (savedTarget.value = ""));
 
     const count = numeric("生成线路数", previous?.count || 1, 1, 50);
     const step = numeric("端口步长", previous?.step || 1, 1, 65535);
@@ -153,7 +119,6 @@ export function openPath(work, path) {
       };
     }
     function changed() {
-      updateTargets();
       if (drafts.size > 16) drafts.delete(drafts.keys().next().value);
       const draft = read();
       for (const [i, row] of rows.entries()) draft.hops[i].listen_port = +row.port.value;
@@ -166,7 +131,6 @@ export function openPath(work, path) {
         rule_id: previous ? hop.rule_id : undefined,
       });
     }
-    updateTargets();
     const draft =
       previous &&
       line(
@@ -195,7 +159,6 @@ export function openPath(work, path) {
           "section",
           { class: "route-hop destination" },
           line(h("strong", {}, "落地服务")),
-          targetsField,
           h("div", { class: "route-choose" }, field("目标地址", host), field("目标端口", port)),
         ),
       ),
@@ -287,7 +250,7 @@ export function bulkPaths(work, items) {
     ],
     "migrate",
   );
-  const host = input("新落地地址", "", "已登记的目标主机", { required: true });
+  const host = input("新落地地址", "", "IP 或域名", { required: true });
   const port = numeric("新落地端口", 443, 1);
   const group = input("新线路分组", "", "留空移出分组", { maxlength: 64 });
   const priority = numeric("新优先级", items[0].priority);

@@ -207,7 +207,6 @@ export function editEntry(ctx, server, name, done) {
                 },
               },
               row,
-              directory.items,
             );
           },
           "link",
@@ -223,7 +222,7 @@ export function editEntry(ctx, server, name, done) {
           ),
           hint(
             row.registered
-              ? "已单独限定线路地址与落地范围。" + (restricted ? "线路地址：" + restricted : "")
+              ? "已使用单独登记的线路设置。" + (restricted ? "线路地址：" + restricted : "")
               : "多地址、NAT 映射、端口池和应用授权按需设置。",
           ),
         );

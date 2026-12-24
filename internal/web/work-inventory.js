@@ -1,7 +1,7 @@
 import { fill, usable } from "./endpoints.js";
 import { request } from "./api.js";
 import { h, button, iconButton, empty, confirmAction, toast } from "./ui.js";
-import { call, check, checked, field, hint, line, pick, selection, workSheet } from "./shared.js";
+import { call, check, field, hint, line, pick, workSheet } from "./shared.js";
 import { comma, grid, input, numeric, pager, ranges, rangeText, secondary, meaning, status } from "./work-parts.js";
 
 const base = "/api/work/profiles";
@@ -108,7 +108,7 @@ async function inventory(work) {
           ),
           line(
             secondary("端口", () => inspectPorts(n)),
-            button(n.registered ? "编辑" : "高级设置", null, () => editProfile(work, n, result.items), "link"),
+            button(n.registered ? "编辑" : "高级设置", null, () => editProfile(work, n), "link"),
           ),
         );
       }),
@@ -119,7 +119,7 @@ async function inventory(work) {
   search.oninput = filter.onchange = () => load(0);
   view.replaceChildren(
     h("div", { class: "work-search" }, search, filter),
-    hint("普通线路直接使用服务器的对外地址。只有需要额外地址、端口池或第三方范围时才需要登记。"),
+    hint("普通线路和已授权应用可直接使用服务器的对外地址。只有需要多地址、NAT 映射、端口池或分组标签时才需要登记。"),
     rows,
     foot,
   );
@@ -221,15 +221,6 @@ function addressRow(a, common, signal, first) {
     },
   };
 }
-function targetRow(t) {
-  const host = input("允许的落地地址", t.host, "origin.example.com", { required: true });
-  const ports = input("允许的目标端口", rangeText(t.ports), "443,8000-8099", { required: true });
-  const protocol = pick("目标协议", protocols, chosen(t.protocols));
-  return {
-    fields: [field("落地地址", host), grid(field("目标端口", ports), field("目标协议", protocol))],
-    read: () => ({ host: host.value.trim(), ports: ranges(ports.value), protocols: readProtocol(protocol) }),
-  };
-}
 // Mixed existing consent is left intact until explicitly changed.
 export function probeControl(p) {
   const input = h("input", { type: "checkbox", role: "switch", class: "switch", "aria-label": "线路健康检测" });
@@ -255,7 +246,7 @@ export function probeControl(p) {
   };
 }
 
-export function editProfile(work, n, list) {
+export function editProfile(work, n) {
   const p = n.profile;
   const w = workSheet("高级线路设置 · " + n.name, "work-profile");
   const info = [
@@ -275,7 +266,7 @@ export function editProfile(work, n, list) {
     inputs[key] = input(name, value, example);
     return field(name, inputs[key]);
   });
-  const allow = check("允许已获授权的第三方应用使用", "allow", p.allow_apps);
+  const allow = check("允许已获授权的第三方应用使用", "allow", n.registered ? p.allow_apps : true);
   const probe = probeControl(p);
   let current;
   const common = () =>
@@ -286,21 +277,15 @@ export function editProfile(work, n, list) {
   const addresses = collection("线路地址", "添加地址", p.addresses || (n.registered ? [] : [{}]), 32, (a) =>
     addressRow(a, common, w.signal, addressCount++ === 0),
   );
-  const origins = collection("落地目标", "添加落地目标", p.targets || [], 128, targetRow);
   const listen = input("允许的监听 IP", p.listen_addresses?.join(", "), "0.0.0.0, ::");
   const proto = pick("允许的协议", protocols, chosen(p.protocols));
   const pool = input("可用端口范围", rangeText(p.ports), "20000-29999");
   const reserved = input("保留端口", rangeText(p.reserved), "22, 2222");
   const excluded = input("排除端口", rangeText(p.excluded), "20443, 20600-20610");
-  const next = list.filter((v) => v.server_id !== n.server_id);
-  const links = selection(
-    "允许的下一跳",
-    next.map((v) => check(v.name, v.server_id, p.next_servers?.includes(v.server_id))),
-  );
   const form = h(
     "form",
     { class: "work-form", onsubmit: (e) => e.preventDefault() },
-    hint("此处用于限制可用地址、端口和落地范围。普通转发使用对外地址即可。"),
+    hint("此处用于设置线路地址、端口池和应用可用范围。所有下一跳和落地目标默认直接允许。"),
     allow,
     hint("关闭后，原授权中的这台服务器也将对第三方不可见。已有转发继续运行。"),
     h("h3", {}, "线路地址"),
@@ -314,9 +299,6 @@ export function editProfile(work, n, list) {
       field("可用端口范围", pool, "支持单个端口、范围和步长，例如 20000-20998/2。留空不额外限制手动端口。"),
       grid(field("保留端口", reserved), field("排除端口", excluded)),
     ),
-    h("h3", {}, "允许的下一跳和落地"),
-    next.length ? links : hint("没有其他已配对设备。"),
-    origins.element,
     h("details", { class: "work-help profile-options" }, h("summary", {}, "分组、标签与运营商"), grid(...fields)),
     probe.element,
   );
@@ -336,8 +318,6 @@ export function editProfile(work, n, list) {
             allow_apps: allow.firstChild.checked,
             ...probe.read(),
             addresses: addresses.read(),
-            targets: origins.read(),
-            next_servers: checked(links),
             listen_addresses: comma(listen.value),
             protocols: readProtocol(proto),
             ports: optionalRanges(pool.value),

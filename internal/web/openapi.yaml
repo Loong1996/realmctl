@@ -2848,6 +2848,11 @@ components:
       pattern: ^[a-zA-Z0-9_-]{1,64}$
       examples:
       - f0417b03
+    AddressId:
+      type: string
+      pattern: ^(@server|[a-zA-Z0-9_-]{1,64})$
+      examples:
+      - addr-f0417b03
     OperationId:
       type: string
       pattern: ^[a-f0-9]{32}$
@@ -3977,7 +3982,7 @@ components:
       - host
       properties:
         id:
-          $ref: '#/components/schemas/RuleId'
+          $ref: '#/components/schemas/AddressId'
         kind:
           type: string
           enum:
@@ -4338,7 +4343,7 @@ components:
           maximum: 65535
           description: 0 表示从端口池选择。
         address_id:
-          $ref: '#/components/schemas/RuleId'
+          $ref: '#/components/schemas/AddressId'
         rule_id:
           $ref: '#/components/schemas/RuleId'
         start:
@@ -4374,7 +4379,7 @@ components:
           type: string
           maxLength: 128
         client_address_id:
-          $ref: '#/components/schemas/RuleId'
+          $ref: '#/components/schemas/AddressId'
         tcp:
           type: boolean
         udp:
@@ -4394,7 +4399,7 @@ components:
           type: integer
           minimum: 1
           maximum: 65535
-      description: 至少一种协议。最终目标必须已登记。更新提交完整对象，external_id 一经创建不能修改。
+      description: 至少一种协议。更新提交完整对象，external_id 一经创建不能修改。
       anyOf:
       - required:
         - tcp
@@ -4517,7 +4522,7 @@ components:
           minimum: 1
           maximum: 65535
         address_id:
-          $ref: '#/components/schemas/RuleId'
+          $ref: '#/components/schemas/AddressId'
     Path:
       type: object
       additionalProperties: false
@@ -4549,7 +4554,7 @@ components:
           type: string
           maxLength: 128
         client_address_id:
-          $ref: '#/components/schemas/RuleId'
+          $ref: '#/components/schemas/AddressId'
         tcp:
           type: boolean
         udp:

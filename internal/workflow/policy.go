@@ -47,8 +47,8 @@ func (c Catalog) addressOf(id, host string) bool {
 }
 func (c Catalog) Next(g integration.Grant, r model.Rule) string {
 	found := ""
-	for _, id := range c.Profiles[g.Server].Next {
-		if c.addressOf(id, r.RemoteHost) {
+	for id := range c.Profiles {
+		if id != g.Server && c.addressOf(id, r.RemoteHost) {
 			if found != "" {
 				return ""
 			}
@@ -159,44 +159,28 @@ func VisibleEndpoint(g integration.Grant, r model.Rule, next string) bool {
 	return any
 }
 
-// The old rules:write grant was explicitly unrestricted. An existing
-// toggle-only grant also remains usable without a business profile.
-func LegacyEndpoints(g integration.Grant) bool {
-	return !g.Limited() && (g.Has("rules:write") || !g.Has("rules:create") && !g.Has("rules:update") && !g.Has("rules:manage_own"))
-}
-
 func (c Catalog) CheckEndpoint(g integration.Grant, r model.Rule, next string) string {
-	p, ok := c.Profiles[g.Server]
 	if !c.Enabled(g) {
 		return "server_denied"
 	}
-	if !ok {
-		if LegacyEndpoints(g) {
-			return ""
+	if p, ok := c.Profiles[g.Server]; ok {
+		if why := p.PortReason(r.ListenPort); why != "" {
+			return why
 		}
-		if len(g.Policies) == 0 || next != "" {
-			return "profile_required"
+		if len(p.Listen) > 0 && !slices.Contains(p.Listen, r.ListenAddr) {
+			return "bind_denied"
 		}
-		return ""
-	}
-	if why := p.PortReason(r.ListenPort); why != "" {
-		return why
-	}
-	if len(p.Listen) > 0 && !slices.Contains(p.Listen, r.ListenAddr) {
-		return "bind_denied"
-	}
-	if !Supports(p.Protocols, r.TCP, r.UDP) {
-		return "protocol_denied"
+		if !Supports(p.Protocols, r.TCP, r.UDP) {
+			return "protocol_denied"
+		}
 	}
 	if next != "" {
-		q, registered := c.Profiles[next]
-		if !registered || !q.AllowApps && !g.Internal || !slices.Contains(p.Next, next) || !c.addressOf(next, r.RemoteHost) {
+		if next == g.Server {
 			return "next_server_denied"
 		}
-		return ""
-	}
-	if !p.Destination(r) {
-		return "target_denied"
+		if q, registered := c.Profiles[next]; registered && (!q.AllowApps && !g.Internal || !c.addressOf(next, r.RemoteHost)) {
+			return "next_server_denied"
+		}
 	}
 	return ""
 }
@@ -259,9 +243,6 @@ func (c Catalog) Endpoint(g integration.Grant, action string, r model.Rule, next
 			}
 			if !matchRule(p, r, next) {
 				continue
-			}
-			if _, ok := c.Profiles[g.Server]; !ok && len(p.Targets) == 0 && len(p.Next) == 0 {
-				return Refuse("target_denied")
 			}
 			matched = true
 			if p.Mode == integration.Request {

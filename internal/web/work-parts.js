@@ -92,7 +92,7 @@ const reasons = {
   configuration_drift: "实际配置与登记不一致",
   invalid_path: "请核对名称、端口和协议",
   entry_denied: "入口地址未授权",
-  next_server_denied: "中转机未列入允许的下一跳",
+  next_server_denied: "下一跳服务器不可用或未允许应用接入",
   target_denied: "目标地址或端口未获准",
   port_out_of_range: "超出端口池",
   ports_exhausted: "没有符合条件的空闲端口",

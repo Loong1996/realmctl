@@ -158,14 +158,6 @@ func (p Profile) PortReason(n int) string {
 	}
 	return ""
 }
-func (p Profile) Destination(r model.Rule) bool {
-	for _, v := range p.Targets {
-		if v.Host == r.RemoteHost && integration.InRanges(v.Ports, r.RemotePort) && Supports(v.Protocols, r.TCP, r.UDP) {
-			return true
-		}
-	}
-	return false
-}
 
 type Owner struct {
 	App         string `json:"app_id"`

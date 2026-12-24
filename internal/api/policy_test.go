@@ -50,7 +50,7 @@ func TestRulePolicyIsSharedAcrossWriteForms(t *testing.T) {
 	g := scopedGrant("local")
 	g.Rules = []string{rid}
 	g.Policies = []integration.Policy{
-		{Mode: "direct", Ports: []integration.Range{{Start: 20000, End: 20039}}, Protocols: []string{"tcp"}},
+		{Mode: "direct", Ports: []integration.Range{{Start: 20000, End: 20039}}, Targets: []string{"192.0.2.6"}, Destination: []integration.Range{{Start: 443}}, Protocols: []string{"tcp"}},
 		{Mode: "request", Ports: []integration.Range{{Start: 20040, End: 20059}}},
 		{Mode: "deny", Ports: []integration.Range{{Start: 20038}}},
 	}
@@ -283,7 +283,7 @@ func TestEffectiveActionDiscovery(t *testing.T) {
 			t.Fatal(data.Body.String())
 		}
 	}
-	check(c, false, false, "deny", "profile_required")
+	check(c, true, false, "direct", "")
 	appProfile(t, n, "local", inventory("edge.example.org"))
 	check(c, true, false, "direct", "")
 	g.Policies = []integration.Policy{
