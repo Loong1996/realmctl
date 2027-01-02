@@ -37,7 +37,7 @@ case "$name" in
         case "$*" in
             'update-host --help') echo '-bridge' ;;
             version)
-                echo "${TAG:-v2.18.0}"
+                echo "${TAG:-v2.18.1}"
                 if [ "${FAULT:-}" = before ]; then : >"$ROOT/changed"; fi ;;
             'update-host --check-setup '*) [ "${DRIFT:-}" != yes ] ;;
             *) exit 41 ;;

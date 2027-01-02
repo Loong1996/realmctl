@@ -16,7 +16,7 @@ const data = '/tmp/node', ctl = '/tmp/controller', credential = '/tmp/registrati
 const drivers = ['native', 'realm', 'gost']
 const result = {arch, network:'none', uid:process.getuid(), versions:{}, traffic:[]}
 const children = new Set()
-let ca, session, password, token, server, node, tcp, udp
+let ca, session, password, newPassword, token, server, node, tcp, udp
 let stage = 'isolation', leaked = false
 
 function check(condition) {
@@ -32,7 +32,7 @@ function start(role, args) {
     let tail = ''
     stream.on('data', bytes => {
       tail += bytes.toString()
-      if ([password, token, session].some(value => value && tail.includes(value))) leaked = true
+      if ([password, newPassword, token, session].some(value => value && tail.includes(value))) leaked = true
       if (tail.includes('公钥指纹')) child.ready = true
       tail = tail.slice(-512)
     })
@@ -177,6 +177,30 @@ async function run() {
   check(pin === await leafFingerprint())
   result.admin_tls = true
   result.unauthenticated_status = 401
+
+  stage = 'first_setup'
+  check((await api('setup/status')).defaults.required)
+  await api('node-packages', undefined, 428)
+  const db = await api('database/health')
+  newPassword = randomBytes(24).toString('base64url')
+  const setup = await api('setup/finish', {
+    password, new_password:newPassword, confirm:true, pending:true,
+    driver:db.driver, profile:db.profile, revision:db.revision, apps_revision:(await api('apps')).revision
+  })
+  check(setup.relogin)
+  // Finishing setup reopens the controller. Retry only the read, never the password rotation.
+  await until(async () => {
+    try {
+      await api('state', undefined, 401)
+      return true
+    } catch (error) {
+      if (['ECONNRESET', 'ECONNREFUSED', 'EPIPE'].includes(error.code)) return false
+      throw error
+    }
+  })
+  session = undefined
+  await api('login', {password:newPassword})
+  check(!(await api('setup/status')).defaults.required && (await api('state')).fingerprint === pin)
 
   stage = 'create_node'
   const catalog = {nodes:[{id:'edge', address:host, bind:host, pool:'24101-24103'}], templates:[], services:[]}

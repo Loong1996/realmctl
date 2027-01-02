@@ -77,8 +77,7 @@ export function Rail({groups, icons, selected, item, errors, children}) {
   // text and loading plugin links can all change overflow without a scroll.
   React.useLayoutEffect(() => {
     const el = rail.current
-    const observer = new ResizeObserver(() => {
-      // A cold deep link may mount before its first theme sheet is ready.
+    const measure = () => {
       if (!el.offsetWidth) {
         positioned.current = false
         return
@@ -88,10 +87,23 @@ export function Rail({groups, icons, selected, item, errors, children}) {
         positioned.current = true
       }
       markEdges(el)
+    }
+    // The login handoff can mount a hidden rail and reveal all its groups
+    // in one frame. WebKit must finish that layout before we observe both
+    // parent and children. Coalesce subsequent resizes outside the callback.
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measure)
     })
-    observer.observe(el)
-    for (const child of el.children) observer.observe(child)
-    return () => observer.disconnect()
+    let frame = requestAnimationFrame(() => {
+      measure()
+      observer.observe(el)
+      for (const child of el.children) observer.observe(child)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
   }, [groups])
   React.useLayoutEffect(() => {
     if (reveal.current) {

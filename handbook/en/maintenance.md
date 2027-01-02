@@ -4,13 +4,13 @@ Back up your data and open `/admin`. In Node maintenance, check the architecture
 
 On Linux, preview with `sudo hopaxis update --check` and run `sudo hopaxis update`. Add `controller` or `node` on a dual-role server. Compose users can also [update the host supervisor](../../docs/compose-supervisor.md). Preview a removal with `sudo hopaxis uninstall --check`. Removal preserves data by default. The `--purge` flag permanently deletes managed data for the selected role. See [local commands](../../docs/manage.md).
 
-In v2.18.0, an online Node checks its verified local cache first. The controller serves the requested version and architecture and retrieves missing packages from authorized sources. Direct GitHub fallback requires both policies to allow it. Explicit mirrors and offline directories take priority. Older Nodes still use their previous download policy for the first upgrade. Compose image delivery requires an updated host service. Open Node maintenance to view progress or generate a single-use command for the original host.
+In v2.18.1, an online Node checks its verified local cache first. The controller serves the requested version and architecture and retrieves missing packages from authorized sources. Direct GitHub fallback requires both policies to allow it. Explicit mirrors and offline directories take priority. Older Nodes still use their previous download policy for the first upgrade. Compose image delivery requires an updated host service. Open Node maintenance to view progress or generate a single-use command for the original host.
 
 After upgrading the entry and relay nodes, show the allowlists on the route map. To check one IX port, open the node details and search the inbound access list. Start route diagnostics and make a real client request. Check TCP and UDP separately. A silent UDP destination may be ignoring empty datagrams. Compare traffic in both directions at each hop. You can subscribe to incidents and recovery by protocol in Notifications.
 
 Native and Docker nodes now allow on-demand measurements and individually approved route tracing by default. Check the actual measurement port in Monitoring before allowing traffic from the adjacent upstream node. Firewall rules stay unchanged. Explicit port choices and restrictions still apply. See the [delivery policy](../../docs/node-mirrors.md) and [diagnostics reference](../../docs/route-health.md).
 
-The online Docker installer enrolls the controller on supported Linux hosts with root and systemd. Authorize other deployments separately. Node upgrades target the running panel version by default. You can choose another compatible release newer than the selected nodes. Native Linux nodes and standalone Docker nodes on v2.18.0 allow binary updates by default. On systemd hosts, new release installations using the Compose wizard also set up image updates. Check node details before enrolling an existing service. The primary administrator can choose a version and target in the Update Center. The commands below only run preflight checks.
+The online Docker installer enrolls the controller on supported Linux hosts with root and systemd. Authorize other deployments separately. Node upgrades target the running panel version by default. You can choose another compatible release newer than the selected nodes. Native Linux nodes and standalone Docker nodes on v2.18.1 allow binary updates by default. On systemd hosts, new release installations using the Compose wizard also set up image updates. Check node details before enrolling an existing service. The primary administrator can choose a version and target in the Update Center. The commands below only run preflight checks.
 
 ## Grant local permission
 
@@ -45,7 +45,7 @@ Program rollback retains current data. Resolve any compatibility warnings about 
 As of v2.15.0 the standard one-click Docker panel installs and upgrades the controller, host CLI and dedicated supervisor together. From v2.14.0, select host synchronization in the old Update Center. For missing commands or supervisors on default installations, verify your backup and the release source, then run the following on the Linux host.
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.0/install.sh | sudo sh -s -- --upgrade-panel
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.1/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 

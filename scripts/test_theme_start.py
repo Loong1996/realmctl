@@ -186,6 +186,16 @@ def exercise(lab):
     expect(app.locator("[data-observe=node]")).to_be_visible()
     app.goto(lab.origin + "/admin?cold=2#external-services", wait_until="networkidle")
     expect(app.locator(".sidebar [data-id=external-services]")).to_be_in_viewport()
+    # The login handoff mounts the rail while the loader is still active.
+    # Keep page error collection enabled through the first visible layout.
+    sign_in = lab.new_page(1360)
+    sign_in.set_viewport_size({"width": 1360, "height": 820})
+    sign_in.goto(lab.origin + "/admin#themes", wait_until="networkidle")
+    sign_in.locator("#password").fill(lab.secret)
+    sign_in.locator("#login [type=submit]").click()
+    expect(sign_in.locator("#theme-market article").first).to_be_visible()
+    settle(sign_in)
+    expect(sign_in.locator(".nav-scroll")).to_be_visible()
     slow_public_views(lab)
     assert not errors, errors
     lab.evidence("theme-start", dict(reload=True, delayed_css=True, implicit=True, bounded_fallback=True,

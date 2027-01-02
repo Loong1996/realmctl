@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 env:
-  VERSION: ${{ inputs.version || 'v2.18.0' }}
+  VERSION: ${{ inputs.version || 'v2.18.1' }}
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   android:

@@ -14,11 +14,11 @@ mkdir -p ./private
 # 把输出的 HOPAXIS_RELEASE_KEY 公钥通过可信渠道配置到 Node。
 # 在可信构建机核对完整发布清单，通过独立渠道取得下面的 64 位摘要。
 : "${APPROVED_SHA256:?请先设置已核验的 SHA256SUMS 摘要}"
-./bin/hopaxis mirror prepare --from ./dist --to ./public --version v2.18.0 \
+./bin/hopaxis mirror prepare --from ./dist --to ./public --version v2.18.1 \
   --sha256 "$APPROVED_SHA256" --key ./private/release.key
 ```
 
-`prepare` 核对清单原始字节和每个受支持文件的 SHA-256，拒绝重复条目、目录跳转、符号链接、无效文件和同名版本覆盖。通过后才将临时目录整体改名为 `public/v2.18.0`。清单签名是对清单原始字节的 Ed25519 签名，标准 Base64 存入 `SHA256SUMS.sig`。制品与版本的对应关系由制作方核实，Node 更新还会检查实际运行版本。不要签署来源不明的文件。
+`prepare` 核对清单原始字节和每个受支持文件的 SHA-256，拒绝重复条目、目录跳转、符号链接、无效文件和同名版本覆盖。通过后才将临时目录整体改名为 `public/v2.18.1`。清单签名是对清单原始字节的 Ed25519 签名，标准 Base64 存入 `SHA256SUMS.sig`。制品与版本的对应关系由制作方核实，Node 更新还会检查实际运行版本。不要签署来源不明的文件。
 
 只复制 `public` 下对应版本的目录到下载站。可以直接用静态站点服务，也可按下列方式在分发机运行只读服务。它支持 GET、HEAD 和断点续传，拒绝目录索引、可写接口和任意文件路径。
 
@@ -30,18 +30,18 @@ hopaxis mirror serve --root /srv/hopaxis/public --listen 127.0.0.1:19811
 
 ## 复用现有控制器的 HTTPS 端口
 
-在控制器本机显式配置 `--release-dir /srv/hopaxis/public` 或 `HOPAXIS_RELEASE_DIR` 后重启。此目录只能包含通过 `mirror prepare` 的公开文件，必须是绝对路径，容器中应只读挂载。选项默认关闭。打开「应用中心 → 国内下载」可切换 Node、控制器或 Docker，获得当前域名下带脚本与清单摘要校验的命令。原版 v2.0.0 脚本不支持镜像隔离，面板不会为其生成安装命令，请使用 v2.18.0 同版制品。
+在控制器本机显式配置 `--release-dir /srv/hopaxis/public` 或 `HOPAXIS_RELEASE_DIR` 后重启。此目录只能包含通过 `mirror prepare` 的公开文件，必须是绝对路径，容器中应只读挂载。选项默认关闭。打开「应用中心 → 国内下载」可切换 Node、控制器或 Docker，获得当前域名下带脚本与清单摘要校验的命令。原版 v2.0.0 脚本不支持镜像隔离，面板不会为其生成安装命令，请使用 v2.18.1 同版制品。
 
 下载路径为 `/releases/<版本>/<文件>`，面向可访问该端口的所有人，不需要管理员 Cookie。控制器限制并发下载，不显示目录列表。目标机需先独立核验和信任控制器的 HTTPS 证书。大规模分发建议把同一目录交给独立静态站点，避免下载占用节点管理带宽。
 
 ## 安装端全程不访问 GitHub
 
-使用 v2.18.0 发布页的脚本。首次下载脚本本身也要核对独立提供的可信摘要。使用旧版发行包时，额外分发新版安装器，原版清单和文件保持原样。具体命令、驱动路径和安装器摘要核验见[国内下载及离线安装](china-install.md)。下面以已有可信脚本为前提。
+使用 v2.18.1 发布页的脚本。首次下载脚本本身也要核对独立提供的可信摘要。使用旧版发行包时，额外分发新版安装器，原版清单和文件保持原样。具体命令、驱动路径和安装器摘要核验见[国内下载及离线安装](china-install.md)。下面以已有可信脚本为前提。
 
 ```sh
 export HOPAXIS_MIRRORS=https://downloads.example.cn,https://backup.example.cn
 export HOPAXIS_MIRROR_ONLY=1
-export HOPAXIS_VERSION=v2.18.0
+export HOPAXIS_VERSION=v2.18.1
 export HOPAXIS_SUMS_SHA256="$APPROVED_SHA256"
 # 在 root 终端中安装 Node。不会自动启动服务。
 sh install.sh node --drivers

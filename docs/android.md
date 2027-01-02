@@ -29,7 +29,7 @@
 客户端仅向当前 HTTPS 源发送 `GET /api/v2/public/mobile`，带 `X-HopAxis-Platform: android`，不读取 WebView Cookie，不附加登录凭据，不跟随重定向。接受最多 4096 字节的 `application/json` 平面对象。下例中的版本仅用于说明格式。
 
 ```json
-{"version":"v2.18.0","android_unsigned":"v2.18.0","url":"https://github.com/Loong1996/HopAxis/releases/tag/v2.18.0"}
+{"version":"v2.18.1","android_unsigned":"v2.18.1","url":"https://github.com/Loong1996/HopAxis/releases/tag/v2.18.1"}
 ```
 
 - 本版提供 `HopAxis-unsigned.apk`。`android_unsigned` 标识未签名包，**须自行签名，不能直接安装或覆盖升级**。发布信息同时含有 `android` 时优先展示该已签名渠道。选中的字段必须与 `version` 和发布页标签完全一致，`ios` 可省略。按数字比较主次版本和补丁号。只有较新的正式版本会自动提示。
@@ -61,7 +61,7 @@
 
 ```sh
 mobile/test.sh android
-python3 -B mobile/tests/android.py --offline --unsigned-only --version v2.18.0
+python3 -B mobile/tests/android.py --offline --unsigned-only --version v2.18.1
 python3 -B mobile/tests/android_icons.py --offline --portal --cache "$ROBOLECTRIC_CACHE"
 ```
 
@@ -102,7 +102,7 @@ python3 mobile/tests/android.py --offline --debug-apk "$out/HopAxis-debug.apk"
 
 主线 CI 只运行 `mobile/test.sh android` 和 `python3 mobile/tests/android.py --offline` 即可完成专项测试。省略 `--debug-apk` 会在临时目录构建开发包、未签名包，并用另一把一次性测试密钥模拟外部签名。测试涵盖模拟 HTTPS 版本检查、异常链接和旧面板、提醒时间与失效、主题图标、面板指纹、设备锁和会话切换。测试会比对两次构建和同一测试密钥两次签名的结果，拒绝错误证书、错误包名、开发证书、未签名、篡改或内容与重建结果不符的包。模拟签名产物随临时目录删除。
 
-两个 Python 入口均支持 `--version v2.18.0`。省略时读取 Android 清单，默认 `v2.18.0`。发布时传入实际的 `v2.MINOR.PATCH` 标签，两个数字均为 0 到 9999，不带多余前导零。清单中的 `versionName` 去掉前缀 `v`，`versionCode` 为 `200000000 + MINOR × 10000 + PATCH`。客户端版本和更新检查同步使用该标签。复验请固定源码、面板资源、平台、Python、JDK 补丁版本及工具缓存。不同构建的开发包使用不同证书，摘要会变化。
+两个 Python 入口均支持 `--version v2.18.1`。省略时读取 Android 清单，默认 `v2.18.1`。发布时传入实际的 `v2.MINOR.PATCH` 标签，两个数字均为 0 到 9999，不带多余前导零。清单中的 `versionName` 去掉前缀 `v`，`versionCode` 为 `200000000 + MINOR × 10000 + PATCH`。客户端版本和更新检查同步使用该标签。复验请固定源码、面板资源、平台、Python、JDK 补丁版本及工具缓存。不同构建的开发包使用不同证书，摘要会变化。
 
 ## 由发布密钥持有人正式签名
 

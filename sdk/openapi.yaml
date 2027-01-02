@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: HopAxis Open API
-  version: 2.18.0
+  version: 2.18.1
   description: |
     后端通过 HTTPS 和控制器签发的 Bearer 密钥调用。read 可读取整个管理域，write 包含读取和目录变更。
     owner 用于业务归属和隔离共享资源，不限制密钥的权限。密钥只保存在受信任的后端。

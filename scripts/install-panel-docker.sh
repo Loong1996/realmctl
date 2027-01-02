@@ -62,7 +62,7 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --advertise https://panel.example.org:9800   Required for remote access
   --profile light|full   Initial applications before setup, default full. The wizard starts with Personal use.
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
-  --version v2.x.y       Default v2.18.0. Other releases may require --sha256
+  --version v2.x.y       Default v2.18.1. Other releases may require --sha256
   --sha256 HEX           SHA-256 of SHA256SUMS, not of the image
   --mirror https://mirror.example.org/releases     Repeat for fallback
   --offline DIRECTORY    SHA256SUMS and Docker image tar.gz, no downloads
@@ -475,7 +475,7 @@ panel_main() {
     project=hopaxis-panel sync_time=0 manage=0
     local updates=1 unit=hopaxis-update-hopaxis-panel-controller.service update_base=/var/lib/hopaxis-updates/hopaxis-panel/controller
     if [[ ${HOPAXIS_ALLOW_UPDATES-1} != 1 ]]; then updates=0; fi
-    version=${HOPAXIS_VERSION:-v2.18.0}
+    version=${HOPAXIS_VERSION:-v2.18.1}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
     official=https://github.com/Loong1996/HopAxis/releases/download
@@ -565,7 +565,7 @@ panel_main() {
     if [[ -z $pin && $version == v2.15.0 ]]; then pin=4b6aeff0fc3245063977db27a4264f07fc1736758fcb43cb3933986a8ab65293; fi
     if [[ -z $pin && $version == v2.16.0 ]]; then pin=53dc00dd0e7b484d7b7f94664ddadd0b7ab7135a983550223bc52f1e0dfbc4fa; fi
     if [[ -z $pin && $version == v2.17.0 ]]; then pin=350a6510348eb60e0505139980b80b208b840951a7b247f78e4294f1943d2fdc; fi
-    if [[ -z $pin && $version == v2.18.0 && $action == install && $check == 0 &&
+    if [[ -z $pin && $version == v2.18.1 && $action == install && $check == 0 &&
           -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
         pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
             --max-filesize 128 --retry 2 \

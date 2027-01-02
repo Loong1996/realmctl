@@ -1,6 +1,6 @@
 # HopAxis
 
-[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.18.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.18.0) · [离线手册](https://loong1996.github.io/HopAxis/HopAxis-handbook.zip)
+[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.18.1](https://github.com/Loong1996/HopAxis/releases/tag/v2.18.1) · [离线手册](https://loong1996.github.io/HopAxis/HopAxis-handbook.zip)
 
 HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**。在模板中配置入口端口池、固定 IX 中转和访问规则。新建线路时选择落地，预览完整路径，提交后逐台核对节点回执。
 
@@ -9,15 +9,15 @@ HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**
   <img src="docs/images/classic-mobile-zh-CN.png" width="22%" alt="经典主题手机版，五条测试线路按模板分组">
 </p>
 
-**v2.18.0 安装与换机**　新装默认 SQLite。一键 Docker 面板可以自动部署 MySQL 8.4 或 PostgreSQL 17，各用独立数据卷，也能连接自备空库。保留数据重装后可直接复用。换机前在「数据库与备份」导出整站迁移包，另存口令、SHA-256 和原控制器公钥指纹。在同版新面板的[安装引导](docs/panel-setup.md)中核验，停用旧面板后再导入。[数据库与迁移](docs/databases.md) · [完整卸载范围](docs/install-panel.md)
+**v2.18.1 安装与换机**　新装默认 SQLite。一键 Docker 面板可以自动部署 MySQL 8.4 或 PostgreSQL 17，各用独立数据卷，也能连接自备空库。保留数据重装后可直接复用。换机前在「数据库与备份」导出整站迁移包，另存口令、SHA-256 和原控制器公钥指纹。在同版新面板的[安装引导](docs/panel-setup.md)中核验，停用旧面板后再导入。[数据库与迁移](docs/databases.md) · [完整卸载范围](docs/install-panel.md)
 
 主管理员在日常操作中无需重复输入密码。登录或验证后 10 分钟内，同一浏览器会话执行高风险操作免重复验证。退出或更改安全凭据后失效。
 
-**仅找回旧节点时**　 先升级面板并用主管理员登录，再升级 Node。进入「节点管理 → 认领旧节点 → 查看详情」，逐台确认已同步。启用两步验证时，请在「数据库与备份」另行导出加密灾备包，保存在主机外并与密码分开。认领默认关闭。[节点恢复指南](docs/node-recovery.md) · [发布说明](docs/releases/v2.18.0.md)
+**仅找回旧节点时**　 先升级面板并用主管理员登录，再升级 Node。进入「节点管理 → 认领旧节点 → 查看详情」，逐台确认已同步。启用两步验证时，请在「数据库与备份」另行导出加密灾备包，保存在主机外并与密码分开。认领默认关闭。[节点恢复指南](docs/node-recovery.md) · [发布说明](docs/releases/v2.18.1.md)
 
 首次向导可选七种经典配色和 Windows 显示方式。绑定验证器只需一次动态码，专用 TCP 监听和 Docker 端口发布在「完成设置」时统一应用。
 
-**v2.18.0 默认使用经典主题**。图中是同一组本地测试线路。桌面端展示双入口拓扑，手机端按模板列出五条线路。升级保留已发布主题和个人配色。Windows 桌面端默认适配显示缩放，可在「语言与外观」关闭。
+**v2.18.1 默认使用经典主题**。图中是同一组本地测试线路。桌面端展示双入口拓扑，手机端按模板列出五条线路。升级保留已发布主题和个人配色。Windows 桌面端默认适配显示缩放，可在「语言与外观」关闭。
 
 桌面左下角可快速切换中英文。悬停或点击版本号查看更新，绿色表示最近检查为最新，黄色表示可升级，红色表示重要更新，灰色表示状态待确认。新装向导默认使用 English 和「个人自用」，可切换为「简体中文」或选择「商业运营」。个人自用包含 IX 中转，常用菜单预置入口与出口组、端口池和节点调度额度。展开「自定义应用」可调整推荐应用。
 
@@ -26,7 +26,7 @@ HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**
 标准 Linux 一键面板会统一安装和升级控制器、宿主机命令与监管服务。v2.14.0 用户可勾选同步宿主组件后在更新中心升级。旧版缺少命令或独立监管服务时，在默认安装的宿主机核实发行来源和备份后运行下方命令。首次接入会提示确认重建。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.0/install.sh | sudo sh -s -- --upgrade-panel
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.1/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 

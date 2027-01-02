@@ -1,8 +1,8 @@
 # OpenWrt Node 和 LuCI
 
-HopAxis v2.18.0 提供 OpenWrt 24.10 的独立 Node 和可选的 LuCI 管理页。适用于使用 `opkg`、`procd`、`uci` 的设备，管理面板可以运行在其他 Linux 主机上。采用 `apk` 的固件不能安装本页的 IPK。精简版仅有控制器，请使用标准版 Node。
+HopAxis v2.18.1 提供 OpenWrt 24.10 的独立 Node 和可选的 LuCI 管理页。适用于使用 `opkg`、`procd`、`uci` 的设备，管理面板可以运行在其他 Linux 主机上。采用 `apk` 的固件不能安装本页的 IPK。精简版仅有控制器，请使用标准版 Node。
 
-v2.18.0 的 LuCI 页面使用 React。路由器保存的是静态脚本，运行时随可选的 LuCI 包分发，由管理员的浏览器执行。无需在路由器安装 Node.js 或访问外部前端资源。UCI 继续负责公开配置的校验、保存和应用。敏感操作需要单独复核管理身份与来源。
+v2.18.1 的 LuCI 页面使用 React。路由器保存的是静态脚本，运行时随可选的 LuCI 包分发，由管理员的浏览器执行。无需在路由器安装 Node.js 或访问外部前端资源。UCI 继续负责公开配置的校验、保存和应用。敏感操作需要单独复核管理身份与来源。
 
 ## 确认架构和存储
 
@@ -23,8 +23,8 @@ v2.18.0 的 LuCI 页面使用 React。路由器保存的是静态脚本，运行
 
 ```sh
 cd /tmp
-opkg install './hopaxis-node_2.18.0-1_aarch64_generic.ipk'
-opkg install './luci-app-hopaxis_2.18.0-1_all.ipk'
+opkg install './hopaxis-node_2.18.1-1_aarch64_generic.ipk'
+opkg install './luci-app-hopaxis_2.18.1-1_all.ipk'
 /etc/init.d/rpcd reload
 ```
 
@@ -114,11 +114,11 @@ printf '%s\n' '{"day":"2026-12-30"}' | /usr/bin/hopaxis openwrt read
 
 ## 自行构建和验证
 
-在 v2.18.0 源码根目录执行，需 Go、Python 3 和 Node.js。可以只提供一个 `--arch`。`--bin` 指定 Linux 程序目录，`--out` 指定包目录。相同程序、许可文件、源码、`SOURCE_DATE_EPOCH` 和打包工具版本生成相同内容。
+在 v2.18.1 源码根目录执行，需 Go、Python 3 和 Node.js。可以只提供一个 `--arch`。`--bin` 指定 Linux 程序目录，`--out` 指定包目录。相同程序、许可文件、源码、`SOURCE_DATE_EPOCH` 和打包工具版本生成相同内容。
 
 ```sh
-make -j3 VERSION=v2.18.0 linux
-python3 -B scripts/openwrt.py --version '2.18.0-1' \
+make -j3 VERSION=v2.18.1 linux
+python3 -B scripts/openwrt.py --version '2.18.1-1' \
   --arch amd64=x86_64 --arch arm64=aarch64_generic \
   --arch armv7=arm_cortex-a9_vfpv3-d16
 (cd bin/openwrt && shasum -a 256 -c SHA256SUMS)

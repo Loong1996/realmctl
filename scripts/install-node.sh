@@ -88,7 +88,7 @@ missing_tool() {
     [ "${HOPAXIS_MIRROR_ONLY:-0}" = 0 ] && [ -z "${HOPAXIS_MIRRORS:-}${HOPAXIS_SUMS_FILE:-}" ] ||
         fail '本机指定了镜像、离线清单或禁用回源。请用面板生成对应的镜像或离线接入命令。'
     for tool in curl sha256sum mktemp awk grep uname id cat rm rmdir; do command -v "$tool" >/dev/null || missing_tool "$tool"; done
-    version=${HOPAXIS_VERSION:-v2.18.0}
+    version=${HOPAXIS_VERSION:-v2.18.1}
     pin=${HOPAXIS_SUMS_SHA256:-}
     case "$version" in *[!v0-9.]*) fail '发布版本无效。' ;; esac
     printf '%s\n' "$version" | grep -Eq '^v2\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$' || fail '需要 v2.x.y 正式版。'

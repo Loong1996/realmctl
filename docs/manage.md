@@ -5,7 +5,7 @@
 标准 Linux 一键 Docker 面板从 v2.15.0 起统一安装和升级控制器、宿主机命令与独立监管服务。v2.14.0 的用户在旧版更新中心先勾选同步升级宿主组件。旧版命令不全或监管服务未接入时，在默认目录的面板宿主机核实发行来源和备份后，运行一次统一升级。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.0/install.sh | sudo sh -s -- --upgrade-panel
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.1/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 
@@ -70,7 +70,7 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/install.sh |
 若旧命令已经消失，可用同版安装器独立预检，无需重装。确认已核实目标和备份后，移除下方的 `--check` 进行交互式清理。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.0/install.sh | sudo sh -s -- --cleanup --check
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.1/install.sh | sudo sh -s -- --cleanup --check
 ```
 
 空间估算使用可读取的文件占用，排除共享镜像和不可计量的卷。彻底卸载后会复查已知路径和历史镜像。仍有其他角色时共享程序保留至最后一个角色清空。

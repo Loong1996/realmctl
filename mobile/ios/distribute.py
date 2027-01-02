@@ -82,7 +82,7 @@ def main():
     parser.add_argument("--profile", required=True, type=str.upper, help="已安装的分发描述文件 UUID")
     parser.add_argument("--certificate", required=True, type=str.upper, help="分发证书 SHA-1 指纹，40 位十六进制")
     parser.add_argument("--version", required=True, type=lambda value: value.removeprefix("v"),
-                        help="应用版本号，可直接传入发布标签，如 v2.18.0")
+                        help="应用版本号，可直接传入发布标签，如 v2.18.1")
     parser.add_argument("--build", required=True)
     parser.add_argument("--export-to", type=Path, help="显式执行本地签名并导出到新目录")
     args = parser.parse_args()

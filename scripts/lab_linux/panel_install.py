@@ -24,6 +24,34 @@ SCRIPT = "install-panel-docker.sh"
 IMAGE = "hopaxis-docker-linux-arm64.tar.gz"
 
 
+def finish_setup(page, origin):
+    """Exercise the required wizard before checking protected package settings."""
+    loc = page.locator
+    expect(loc('.ps-language [value="en"]')).to_have_attribute("aria-pressed", "true")
+    assert page.request.get(origin + "/api/v2/node-packages").status == 428
+    loc(".ps-source [type=submit]").click()
+    password = secrets.token_urlsafe(24)
+    for step in range(1, 7):
+        expect(loc(f".ps-guide li:nth-child({step})")).to_have_attribute("aria-current", "step")
+        if step == 2:
+            loc(".ps-body [name=new_password]").fill(password)
+            loc(".ps-body [name=repeat]").fill(password)
+        if step == 5:
+            expect(loc(".ps-use-cases .ps-choice")).to_have_count(2)
+            expect(loc('.ps-choice[aria-pressed="true"] strong')).to_have_text("Personal use")
+            # Keep the full app coverage of this installation test.
+            loc(".ps-apps summary").click()
+            expect(loc(".ps-apps :checked")).to_have_count(1)
+            loc(".ps-apps .actions button").first.click()
+            expect(loc(".ps-apps :checked")).to_have_count(13)
+        loc(".ps-form [type=submit]").click()
+    expect(loc("#login")).to_be_visible()
+    page.reload(wait_until="networkidle")
+    loc("#password").fill(password)
+    loc("#login [type=submit]").click()
+    expect(loc(".console main h1")).to_be_visible()
+
+
 def run(args):
     manifest = (args.packages / "SHA256SUMS").read_bytes()
     assert hashlib.sha256(manifest).hexdigest() == args.sha256
@@ -142,8 +170,10 @@ def run(args):
                     page.locator("#password").fill(passwd)
                     page.locator('#login [type="submit"]').click()
                     expect(page.locator("#login")).not_to_be_visible()
+                    finish_setup(page, origin)
                     state = page.request.get(origin + "/api/v2/state")
                     assert state.ok and state.json()["version"] == args.version
+                    assert state.json()["menu"]["use_case"] == "personal"
                     cache = page.request.get(origin + "/api/v2/node-packages").json()["capabilities"].get("cache", False)
                     assert cache is True
                     apps = page.request.get(origin + "/api/v2/apps").json()
@@ -167,15 +197,15 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", type=Path, required=True)
-    parser.add_argument("--version", default="v2.18.0")
+    parser.add_argument("--version", default="v2.18.1")
     parser.add_argument("--defaults", action="store_true", help="verify the documented default arguments and pinned stable build")
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--out", type=Path, default=lab.ROOT/"evidence/panel-install")
     parser.add_argument("--publish", type=int, default=19837)
     args = parser.parse_args()
     import re
-    if args.defaults and args.version != "v2.18.0":
-        parser.error("the default bootstrap uses v2.18.0")
+    if args.defaults and args.version != "v2.18.1":
+        parser.error("the default bootstrap uses v2.18.1")
     if (not __debug__ or not re.fullmatch("dev|v2[.][0-9]{1,4}[.][0-9]{1,4}",args.version) or
             not re.fullmatch("[0-9a-f]{64}",args.sha256)):
         parser.error("use an exact version and approved release digest")

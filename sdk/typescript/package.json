@@ -1,6 +1,6 @@
 {
   "name": "hopaxis-sdk",
-  "version": "2.18.0",
+  "version": "2.18.1",
   "type": "module",
   "private": true,
   "engines": {"node": ">=24"},

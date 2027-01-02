@@ -34,7 +34,7 @@ def compile_check(root, bundle):
     (app / "portal-summary.js").write_bytes((IOS.parent / "portal-summary.js").read_bytes())
     info = plistlib.loads((IOS / "Info.plist").read_bytes())
     info.update(CFBundleIdentifier=bundle, CFBundleExecutable="Check", CFBundleName="Check",
-                CFBundleVersion="1", CFBundleShortVersionString="2.18.0")
+                CFBundleVersion="1", CFBundleShortVersionString="2.18.1")
     scenes = info["UIApplicationSceneManifest"]["UISceneConfigurations"]
     scenes["UIWindowSceneSessionRoleApplication"][0]["UISceneDelegateClassName"] = "Check.ControllerCheck"
     (app / "Info.plist").write_bytes(plistlib.dumps(info))

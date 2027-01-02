@@ -6,7 +6,7 @@
 
 ## 维护手册
 
-中文与英文入门文档分别在 `zh/` 和 `en/`。两个语言的章节名和顺序由 `scripts/build_handbook.py` 中的 `CHAPTERS` 控制。参考手册从 `docs/` 顶层 Markdown 自动生成，保留原语言。正文不执行嵌入的 HTML，不加载外部图片和第三方字体。截图使用 v2.18.0 默认的经典主题。中英文线路页来自同一组本机测试节点，示例名称与端口均为临时值。控制台已切换 React 构建，手册仍由本地 Python、CSS 和 JavaScript 生成，无需安装面板的前端依赖。
+中文与英文入门文档分别在 `zh/` 和 `en/`。两个语言的章节名和顺序由 `scripts/build_handbook.py` 中的 `CHAPTERS` 控制。参考手册从 `docs/` 顶层 Markdown 自动生成，保留原语言。正文不执行嵌入的 HTML，不加载外部图片和第三方字体。截图使用 v2.18.1 默认的经典主题。中英文线路页来自同一组本机测试节点，示例名称与端口均为临时值。控制台已切换 React 构建，手册仍由本地 Python、CSS 和 JavaScript 生成，无需安装面板的前端依赖。
 
 在项目根目录用 Python 3.10 或以上版本构建。先选新输出目录。构建过程检查内部页面、图片和锚点，生成的 ZIP 包与静态目录逐文件一致。
 
@@ -14,7 +14,7 @@
 work=$(mktemp -d)
 python3 -m venv "$work/env"
 "$work/env/bin/python" -m pip install --only-binary=:all: --require-hashes -r handbook/requirements.txt
-"$work/env/bin/python" scripts/build_handbook.py --version v2.18.0 --out "$work/site" --zip "$work/HopAxis-docs.zip"
+"$work/env/bin/python" scripts/build_handbook.py --version v2.18.1 --out "$work/site" --zip "$work/HopAxis-docs.zip"
 ```
 
 在安装了 Playwright、Chromium 和 WebKit 的环境中运行 `python3 -B scripts/test_handbook.py "$work/site"`。测试只访问临时回环服务和本地文件。

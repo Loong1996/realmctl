@@ -1134,5 +1134,5 @@ if __name__ == "__main__":
         "--watch", action="store_true", help="Sample guest process metadata during the real installation"
     )
     cli.add_argument("--measure", type=int, default=0)
-    cli.add_argument("--version", default="v2.18.0")
+    cli.add_argument("--version", default="v2.18.1")
     run(cli.parse_args())
