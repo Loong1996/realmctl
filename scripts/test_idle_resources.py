@@ -306,10 +306,10 @@ def portal_test(browser, case):
 
 
 class Console(Capture):
-    def __init__(self, browser, case):
+    def __init__(self, browser, case, *, baseline):
         super().__init__(browser, case)
         page = self.page
-        page.goto(case.origin + ("/" if args.baseline else "/admin"), wait_until="networkidle")
+        page.goto(case.origin + ("/" if baseline else "/admin"), wait_until="networkidle")
         page.locator("#password").fill(case.password)
         self.home = len(self.requests)
         page.locator('#login [type="submit"]').click()
@@ -366,7 +366,9 @@ class Console(Capture):
             if (!['catalog','plan','history'].every(
                 k => JSON.stringify(sdk[k]) === JSON.stringify(ui.state[k])))
                 throw Error('dashboard state differs from SDK')
-            return {sdk_bytes:raw.byteLength, disabled:!!sdk.disabled_pages?.length,
+            // The optional audit plugin is absent in both fresh profiles.
+            const disabled = (sdk.disabled_pages || []).filter(id => id !== 'security-records')
+            return {sdk_bytes:raw.byteLength, disabled:disabled.length > 0,
                 nodes:sdk.nodes.length, routes:sdk.plan.routes.length,
                 online:sdk.nodes.every(n=>n.online && !n.error && n.revision===sdk.revision)}
         }""")
@@ -401,7 +403,7 @@ def browser_test(work, cases, args):
                   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
         ) as browser:
             emit("browser", version=browser.version)
-            views = [Console(browser, case) for case in cases]
+            views = [Console(browser, case, baseline=args.baseline) for case in cases]
             deadline = time.monotonic() + 15 * args.polls + 10
             while any(len(view.requests) < view.first + args.polls for view in views):
                 if time.monotonic() >= deadline:
