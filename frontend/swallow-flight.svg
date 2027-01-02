@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" aria-hidden="true" viewBox="0 0 100 100" fill="none">
+ <!-- 飞燕成川. A single continuous contour links the wings, the forked tail and the river. -->
+ <defs>
+  <radialGradient id="ha-sky" cx=".26" cy=".04" r="1.1">
+   <stop stop-color="#56cffe"/>
+   <stop offset=".48" stop-color="#0d64b3"/>
+   <stop offset="1" stop-color="#032955"/>
+  </radialGradient>
+  <linearGradient id="ha-river" x2=".15" y2="1">
+   <stop offset=".36" stop-color="#fff"/>
+   <stop offset="1" stop-color="#57f4ff"/>
+  </linearGradient>
+  <clipPath id="ha-disc"><circle cx="50" cy="50" r="50"/></clipPath>
+  <linearGradient id="ha-wake" x1="0" y1="1" x2=".14" y2="0">
+   <stop stop-color="#97faff" stop-opacity="0"/>
+   <stop offset="1" stop-color="#b9ffff"/>
+  </linearGradient>
+ </defs>
+ <rect x="1" y="1" width="98" height="98" rx="23" fill="url(#ha-sky)" stroke="#287ab9" stroke-width="1.6"/>
+ <rect x="2.4" y="2.4" width="95.2" height="95.2" rx="21.6" stroke="#cdf6ff" stroke-opacity=".25"/>
+ <g transform="translate(10 10) scale(.8)" clip-path="url(#ha-disc)">
+  <circle cx="50" cy="50" r="50" fill="url(#ha-sky)" stroke="#99eaff" stroke-opacity=".58" stroke-width="2"/>
+  <g>
+   <animate dur="3s" repeatCount="indefinite" attributeName="opacity" values="1;.18;.18;1" keyTimes="0;.18;.82;1"
+    calcMode="spline" keySplines=".35 0 .6 1;.3 0 .7 1;.4 0 .65 1"/>
+   <path id="ha-shore" fill="#79f6ff" d="M 65 80 L 70 69 L 73 67 L 78 60 L 101 53 L 101 56 L 80 63 L 75 70 L 72 71 Z"/>
+   <circle cx="69" cy="17" r="6.3" fill="#8af9ff"/>
+  </g>
+  <g id="ha-flight">
+   <animateTransform dur="3s" repeatCount="indefinite" attributeName="transform" type="rotate"
+    values="0 50 50;360 50 50" calcMode="spline" keySplines=".34 .025 .66 .975"/>
+   <g>
+    <animateTransform dur="3s" repeatCount="indefinite" attributeName="transform" type="translate"
+     values="0 0;4.5 -1.8;0 0;0 0;-2 1;0 0" keyTimes="0;.115;.255;.77;.92;1"
+     calcMode="spline" keySplines=".3 0 .7 1;.3 0 .7 1;.3 0 .7 1;.3 0 .7 1;.3 0 .7 1"/>
+    <g stroke="url(#ha-wake)" stroke-linecap="round" opacity="0">
+     <animate dur="3s" repeatCount="indefinite" attributeName="opacity" values="0;0;.7;.7;0;0" keyTimes="0;.12;.27;.73;.88;1"/>
+     <path stroke-width="1.8" d="M78 78 A40 40 0 0 1 10.5 56"/>
+     <path stroke-width="1.4" d="M59 82 A33 33 0 0 1 25 72"/>
+    </g>
+    <path id="ha-swallow" fill="url(#ha-river)" d="M 23 13 C 45 14 63 19 72 34 C 75 34 77 30 83 33 L 90 36 C 80 39 81 48 66 55 C 54 60 40 60 39 67 C 38 73 87 75 60 100 L 60 105 L 26 105 L 26 96 C 45 91 44 83 28 79 C 22 78 21 72 16 72 L 1 72 L 1 69 L 15 69 C 27 61 43 58 54 50 C 43 49 28 50 7 50 C 30 47 56 44 56 38 C 56 29 38 17 23 13 Z">
+     <!-- Pinch the stream to a point beyond the clip at 10.5% and 89.5%.
+          Keep the same path commands at every pose, including the two identical end frames. -->
+     <animate dur="3s" repeatCount="indefinite" attributeName="d" calcMode="spline" keyTimes="0;.105;.22;.35;.50;.65;.78;.895;1"
+      keySplines=".35 0 .7 .50;.28 .47 .66 1;.36 0 .64 1;.36 0 .64 1;.36 0 .64 1;.36 0 .64 1;.34 0 .72 .53;.3 .50 .65 1"
+      values="
+      M 23 13 C 45 14 63 19 72 34 C 75 34 77 30 83 33 L 90 36 C 80 39 81 48 66 55 C 54 60 40 60 39 67 C 38 73 87 75 60 100 L 60 105 L 26 105 L 26 96 C 45 91 44 83 28 79 C 22 78 21 72 16 72 L 1 72 L 1 69 L 15 69 C 27 61 43 58 54 50 C 43 49 28 50 7 50 C 30 47 56 44 56 38 C 56 29 38 17 23 13 Z;
+      M 28 12 C 46 12 60 17 68 28.5 C 71 28.5 72.5 25 77 27.5 L 83 30 C 74.5 32.5 75.5 39.5 63 45 C 53.5 49 41.5 48 38 54 C 34 62 60 76 49 99 L 45 108 L 45 108 L 46 99 C 49 78 28 73 26 64 C 24 61 19 61 14 61 L 0 62 L 0 61 L 13 59 C 26 51 39 48 50.5 40.5 C 42 40 29.5 41 13.5 39.5 C 33 37.5 54.5 35.5 54.5 31 C 54.5 24 40 15 28 12 Z;
+      M 33 11 C 47 11 58 15 64 23 C 67 23 68 20 71 22 L 76 24 C 69 26 70 31 60 35 C 53 38 43 37 37 41 C 29 46 21 53 22 65 L 23 69 L 23 69 L 20 62 C 17 54 21 48 24 44 C 22 44 18 45 15 47 L 8 52 L 8 51 L 14 45 C 23 38 36 37 47 31 C 40 31 31 32 20 29 C 36 28 53 27 53 24 C 53 19 42 13 33 11 Z;
+      M 23 19 C 42 14 58 17 64 23 C 67 23 68 20 71 22 L 76 24 C 69 26 70 31 60 35 C 53 38 43 37 37 41 C 29 46 21 53 22 65 L 23 69 L 23 69 L 20 62 C 17 54 21 48 24 44 C 22 44 18 45 15 47 L 8 52 L 8 51 L 14 45 C 23 38 36 37 47 31 C 40 31 31 32 20 29 C 36 28 53 27 53 24 C 51 21 38 18 23 19 Z;
+      M 33 11 C 47 11 58 15 64 23 C 67 23 68 20 71 22 L 76 24 C 69 26 70 31 60 35 C 53 38 43 37 37 41 C 29 46 21 53 22 65 L 23 69 L 23 69 L 20 62 C 17 54 21 48 24 44 C 22 44 18 45 15 47 L 8 52 L 8 51 L 14 45 C 23 38 36 37 47 31 C 40 31 31 32 20 29 C 36 28 53 27 53 24 C 53 19 42 13 33 11 Z;
+      M 23 19 C 42 14 58 17 64 23 C 67 23 68 20 71 22 L 76 24 C 69 26 70 31 60 35 C 53 38 43 37 37 41 C 29 46 21 53 22 65 L 23 69 L 23 69 L 20 62 C 17 54 21 48 24 44 C 22 44 18 45 15 47 L 8 52 L 8 51 L 14 45 C 23 38 36 37 47 31 C 40 31 31 32 20 29 C 36 28 53 27 53 24 C 51 21 38 18 23 19 Z;
+      M 33 11 C 47 11 58 15 64 23 C 67 23 68 20 71 22 L 76 24 C 69 26 70 31 60 35 C 53 38 43 37 37 41 C 29 46 21 53 22 65 L 23 69 L 23 69 L 20 62 C 17 54 21 48 24 44 C 22 44 18 45 15 47 L 8 52 L 8 51 L 14 45 C 23 38 36 37 47 31 C 40 31 31 32 20 29 C 36 28 53 27 53 24 C 53 19 42 13 33 11 Z;
+      M 28 12 C 46 12 60 17 68 28.5 C 71 28.5 72.5 25 77 27.5 L 83 30 C 74.5 32.5 75.5 39.5 63 45 C 53.5 49 41.5 48 38 54 C 33 63 41 77 31 94 L 24 101 L 24 101 L 29 93 C 34 78 24 71 26 64 C 23 61 19 61 14 61 L 0 62 L 0 61 L 13 59 C 26 51 39 48 50.5 40.5 C 42 40 29.5 41 13.5 39.5 C 33 37.5 54.5 35.5 54.5 31 C 54.5 24 40 15 28 12 Z;
+      M 23 13 C 45 14 63 19 72 34 C 75 34 77 30 83 33 L 90 36 C 80 39 81 48 66 55 C 54 60 40 60 39 67 C 38 73 87 75 60 100 L 60 105 L 26 105 L 26 96 C 45 91 44 83 28 79 C 22 78 21 72 16 72 L 1 72 L 1 69 L 15 69 C 27 61 43 58 54 50 C 43 49 28 50 7 50 C 30 47 56 44 56 38 C 56 29 38 17 23 13 Z"/>
+    </path>
+   </g>
+  </g>
+ </g>
+</svg>

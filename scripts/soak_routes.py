@@ -21,6 +21,8 @@ from time import monotonic, sleep
 import urllib.error
 import urllib.request
 
+from fixture_setup import finish_installation
+
 
 HOST = "127.0.0.1"
 ENTRIES = ("a", "b")
@@ -66,6 +68,7 @@ class Lab:
     def __init__(self, binary, tmp):
         self.binary, self.tmp = binary, tmp
         self.durable = None
+        self.password = None
         self.children = {}
         self.ports = ports()
         self.origin = "https://" + self.address("controller")
@@ -148,13 +151,19 @@ class Lab:
 
         def ready():
             try:
-                self.api("login", {"password": (folder / "admin-password").read_text().strip()})
+                self.api("login", {"password": self.password or (folder / "admin-password").read_text().strip()})
                 return True
             except urllib.error.URLError:
                 return False
 
         self.wait(ready, "控制器登录超时")
-        return self.api("state")["fingerprint"]
+        state = self.api("state")
+        # A fresh managed controller exposes only its identity until setup
+        # completes. Reuse the rotated test password across restart cycles.
+        if "revision" not in state and self.api("setup/status")["defaults"]["required"]:
+            self.password = finish_installation(self.api, (folder / "admin-password").read_text().strip())
+            state = self.api("state")
+        return state["fingerprint"]
 
     def online(self, before):
         nodes = self.api("state")["nodes"]

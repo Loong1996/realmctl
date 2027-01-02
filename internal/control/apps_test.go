@@ -118,3 +118,48 @@ func TestAppLifecycle(t *testing.T) {
 		t.Fatal("app record", err)
 	}
 }
+
+func TestFavoriteMenu(t *testing.T) {
+	s, _ := fixture(t)
+	admin := testConsole(t, s).login(t)
+	rev := s.apps.value.Load().Revision
+	set := func(value string, status int) {
+		t.Helper()
+		admin.call(t, "POST /apps", fmt.Sprintf(`{"action":"favorites","revision":%d,"favorites":%s}`, rev, value), status)
+		if status == 200 {
+			rev++
+		}
+	}
+	for _, bad := range []string{`["apps"]`, `["settings"]`, `["jobs","jobs"]`, `["<id>"]`, `[""]`} {
+		set(bad, 422)
+	}
+	set(`["groups","routes","traffic"]`, 200)
+	admin.call(t, "POST /apps", fmt.Sprintf(`{"action":"menu","revision":%d,"hidden":["traffic"]}`, rev), 200)
+	rev++
+	admin.call(t, "POST /apps", fmt.Sprintf(`{"action":"favorites","revision":%d,"favorites":[]}`, rev-1), 409)
+	check := func(expected string) {
+		t.Helper()
+		var saved appConfig
+		if err := persist.Load(s.db, appKey, &saved); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := admin.call(t, "GET /state", "", 200)
+		var view struct {
+			Menu struct {
+				Favorites json.RawMessage `json:"favorites"`
+			} `json:"menu"`
+		}
+		b, _ := json.Marshal(saved.Menu.Favorites)
+		if json.Unmarshal(data, &view) != nil || string(b) != expected || string(view.Menu.Favorites) != expected ||
+			len(saved.Hidden) != 1 || saved.Hidden[0] != "traffic" {
+			t.Fatalf("menu did not round-trip: %+v %s", saved.Menu, view.Menu.Favorites)
+		}
+	}
+	check(`["groups","routes","traffic"]`)
+	set("[]", 200)
+	check("[]")
+	set("null", 200)
+	if s.apps.value.Load().Menu.Favorites != nil {
+		t.Fatal("failed to restore preset")
+	}
+}

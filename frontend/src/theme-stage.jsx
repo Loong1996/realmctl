@@ -25,14 +25,14 @@ const logo = (layout, brand) => (
 )
 function consoleScreen(layout, brand, phone) {
   const links = [
-    [t('转发管理'), 'routes'],
-    [t('网络资源'), 'stack'],
+    [t('常用'), 'star'],
+    [t('线路与策略'), 'routes'],
     [t('节点运维'), 'node'],
-    [t('运行监控'), 'pulse'],
-    [t('账户与计费'), 'card'],
+    [t('监控与用量'), 'pulse'],
+    [t('客户与计费'), 'card'],
     [t('系统运维'), 'tools'],
   ]
-  const tabs = ['转发线路', '线路模板', '访问控制'].map((key, i) => (
+  const tabs = ['转发线路', '线路模板', '节点管理'].map((key, i) => (
     <button key={key} type="button" aria-current={(i ? 'false' : 'page') ?? ''}>
       <span>{t(key)}</span>
     </button>

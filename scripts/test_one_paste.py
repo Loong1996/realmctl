@@ -14,7 +14,7 @@ from isolated_next import LOOP, port, run
 from playwright.sync_api import expect
 
 ROOT = "https://panel.example.test:9800"
-VERSION = "v2.17.0"
+VERSION = "v2.18.0"
 
 
 def fixture(path):

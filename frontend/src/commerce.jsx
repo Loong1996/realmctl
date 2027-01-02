@@ -28,6 +28,7 @@ import {voucherActions, discountLabel, usesLabel} from './commerce-vouchers.js'
 import {selfProductFields, bindSelfProduct, readSelfProduct, selfProductSummary} from './self-product.js'
 import {nextAccountActions} from './commerce-next.js'
 import {mountDirectory} from './customer-directory.js'
+import {AccountID} from './customer-profile.js'
 import {customerActions} from './customer-operations.js'
 import {mountTickets} from './tickets.js'
 import {$, button, check, details, input, select, status, notice, tabs, title} from './ui.js'
@@ -329,8 +330,8 @@ async function account(id) {
     body: (
       <>
         {' '}
+        <AccountID id="managed-account-id" value={id} />
         {details([
-          ['账户 ID', id],
           ['余额', money(a.cents)],
           ...heldRows(a),
           ['邀请码', a.invite],

@@ -116,7 +116,7 @@ async function mount() {
   $('[name=self-account]', box).onchange = e => {
     selected = e.target.value
     state = null
-    box.textContent = t('正在读取授权…')
+    mountRegion(box, t('正在读取授权…'))
     mount().catch(err => notify(err.message, true))
   }
   if (busy)

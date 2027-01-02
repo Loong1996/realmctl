@@ -1,5 +1,6 @@
 import {attributeProps, textPart} from './react-root.js'
 const icons = {
+  star: 'm12 2.7 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.5l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z',
   bell: 'M6 10a6 6 0 0 1 12 0c0 4 1 5 2 7H4c1-2 2-3 2-7ZM10 20q2 2 4 0M12 4V2',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   card: 'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 10h18M6 15h3m3 0h1',
@@ -65,6 +66,7 @@ export const Icon = ({name}) => (
 export const symbol = (name, tone = '') => <span className={'symbol ' + textPart(tone)}>{icon(name)}</span>
 export const $ = (query, root = document) => root.querySelector(query)
 export const $$ = (query, root = document) => Array.from(root.querySelectorAll(query))
+export const setPageLoading = active => document.getElementById('theme-start')?.loading?.(active)
 
 export function button(action, label, glyph, css = '', id = '') {
   return (

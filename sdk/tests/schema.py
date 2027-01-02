@@ -29,7 +29,7 @@ private = {
     "NativeRoute": {"checks"},
     "StreamLink": {"material"},
     "NodeStatus": {"resources", "gost_wg_grants", "update"},
-    "State": {"entry_visibility", "site_pages", "external_database", "disabled_pages", "hidden_pages", "update_available"},  # Administrator session only.
+    "State": {"entry_visibility", "site_pages", "external_database", "disabled_pages", "hidden_pages", "menu", "update_available"},  # Administrator session only.
 }
 routes = {
     "GET /state": "state",

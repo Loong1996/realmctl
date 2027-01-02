@@ -34,7 +34,7 @@
 
 ### C01–C05 账户控制
 
-管理员在「账户与计费 → 用户与套餐 → 设置」选择是否开放注册，在同页「账户安全策略」配置验证、恢复、设备与临时支持。新功能默认关闭。客户在 `/portal` 注册、登录、找回密码，登录后可验证或更换邮箱。管理端经 `GET/POST /api/v2/commerce/access` 读写带版本策略，更新时提交 `{policy, signout}`。配置修订会使待消费验证码和支持授权过期。可设置验证码有效期 60–1,800 秒、重发间隔 15–600 秒且短于有效期、最多验证 1–10 次。登录连续失败触发阈值可选 1–8 次，0 为关闭。
+管理员在「客户与计费 → 用户与套餐 → 设置」选择是否开放注册，在同页「账户安全策略」配置验证、恢复、设备与临时支持。新功能默认关闭。客户在 `/portal` 注册、登录、找回密码，登录后可验证或更换邮箱。管理端经 `GET/POST /api/v2/commerce/access` 读写带版本策略，更新时提交 `{policy, signout}`。配置修订会使待消费验证码和支持授权过期。可设置验证码有效期 60–1,800 秒、重发间隔 15–600 秒且短于有效期、最多验证 1–10 次。登录连续失败触发阈值可选 1–8 次，0 为关闭。
 
 公开接口为 `GET /api/v2/portal/options`。验证码使用 `POST /api/v2/portal/security/code`，验证用途为 `register`、`recover` 或 `verify`。注册时将 `verification_id` 和 `verification_code` 一起提交到 `/portal/register`，找回与验证邮箱分别调用 `/portal/security/reset`、`/portal/security/verify`。客户不能用邮箱验证代替原两步验证。邮件测试为 `POST /api/v2/commerce/access/mail-test`，每管理会话每分钟至多三次。
 

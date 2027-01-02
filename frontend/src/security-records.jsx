@@ -938,7 +938,7 @@ function AuditView() {
                       {s && (
                         <>
                           <br />
-                          {t('已上报')} {size(s.sent || 0)} · {Math.ceil((s.delay_ms || 0) / 1000)} s
+                          {t('已上传')} {size(s.sent || 0)} · {Math.ceil((s.delay_ms || 0) / 1000)} s
                         </>
                       )}
                       {s?.fault && status(t('写入失败'), 'bad')}

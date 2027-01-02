@@ -1,13 +1,13 @@
 #!/bin/sh
 # Produce the exact same offline inputs locally or in CI. No private host files.
 set -eu
-version=${1:?expected version such as v2.17.0}
+version=${1:?expected version such as v2.18.0}
 export COPYFILE_DISABLE=1
 if [ "$version" = dev ]; then
   out=${HOPAXIS_DEV_DIST:-bin/hopaxis-cn}
   tag=hopaxis:dev
   archive=hopaxis-dev-linux.tar.gz
-  opkg=2.17.0~dev-1
+  opkg=2.18.0~dev-1
 else
   printf '%s\n' "$version" | grep -Eq '^v2\.[0-9]+\.[0-9]+$' || exit 2
   out=dist

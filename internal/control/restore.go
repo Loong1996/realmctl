@@ -101,6 +101,6 @@ func RestoreProtected(from, dir, passphrase string) error {
 	if err = os.Link(tmp.Name(), filepath.Join(dir, "controller.db")); err != nil {
 		return err
 	}
-	fmt.Printf("已恢复版本 %d。请确认原控制器已隔离，先核对节点版本和统计缺口。\n", s.Revision)
+	fmt.Printf("已恢复版本 %d。请确认原控制器已隔离，核对节点版本和统计缺口。开放访问前请复查备份后撤销的 API 密钥和权限。\n", s.Revision)
 	return nil
 }

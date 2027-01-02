@@ -33,7 +33,7 @@ import {subscriptionExtensions, billingExtensions, supportExtensions} from './po
 import {mountTickets, newTicket} from './tickets.js'
 import {loginActions, securityActions, loadSecurity, callback} from './federation.js'
 import {editProfile, showProfile} from './customer-profile.js'
-import {$, icon, button, notice, input, select, details} from './ui.js'
+import {$, icon, button, notice, input, select, details, setPageLoading} from './ui.js'
 import {open, close, notify, copyFrom, back, guarded, restoreAction} from './sheet.js'
 import {ui} from './state.js'
 import {request} from './commerce-request.js'
@@ -1187,6 +1187,9 @@ function submitLogin(e) {
 
 function Portal() {
   const [view, setView] = React.useState({kind: 'loading'})
+  React.useLayoutEffect(() => {
+    if (view.kind !== 'loading') setPageLoading(false)
+  }, [view.kind])
   React.useLayoutEffect(() => {
     setScreen = setView
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('hopaxis-portal') : null

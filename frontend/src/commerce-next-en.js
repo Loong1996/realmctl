@@ -126,10 +126,11 @@ const messages = {
   验证或更换邮箱: 'Verify or change email',
   确认绑定并注销: 'Confirm and sign out',
   '已启用两步验证时必填。': 'Required with two-step verification.',
-  '更换后请使用新邮箱登录。此操作将注销所有客户会话。':
-    'Use the new address for future sign-ins. All customer sessions will end.',
+  '可填写新邮箱。更换后，账户 ID、余额、订单、订阅和线路保持不变。':
+    'You can enter a new email. Your account ID, balance, orders, subscriptions and routes will stay the same.',
+  '验证成功后，你的所有设备都将退出登录。若更换邮箱，请用新邮箱登录，并在「站内通知」中重新保存已订阅的邮件提醒。':
+    'Verification signs you out on all devices. If you change your email, sign in with the new address and save any email reminders again in Notifications.',
   更换邮箱: 'Change email',
-  验证邮箱: 'Verify email',
   设置登录密码: 'Set password',
   临时支持: 'Temporary support',
   只读诊断: 'Read-only diagnostics',

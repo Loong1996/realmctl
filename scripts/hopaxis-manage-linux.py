@@ -30,6 +30,8 @@ LOG = Path("/var/log")
 ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
 JOURNAL = CONFIG / ".node-install"
 HEX = r"[a-f0-9]{64}"
+IMAGE_REPO = "ghcr.io/loong1996/hopaxis"
+UPDATE_REPO = "hopaxis-local-update"
 
 
 def require(ok, message):
@@ -91,8 +93,14 @@ def write(path, value):
 
 
 @contextmanager
-def lock(path):
-    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb+") as fd:
+def lock(path, *, existing_only=False):
+    if existing_only and not exists(path):
+        yield None
+        return
+    flags = os.O_RDWR | os.O_NOFOLLOW
+    if not existing_only:
+        flags |= os.O_CREAT
+    with os.fdopen(os.open(path, flags, 0o600), "rb+") as fd:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield fd
 
@@ -689,7 +697,7 @@ class DockerInstall:
                     raise SystemExit("无法辨认原授权。")
         require(re.fullmatch("sha256:" + HEX, self.image) and re.fullmatch(r"dev|v2\.\d+\.\d+", self.version),
                 "安装镜像或版本无效。")
-        self.tag = "hopaxis:dev" if self.version == "dev" else "ghcr.io/loong1996/hopaxis:" + self.version[1:]
+        self.tag = "hopaxis:dev" if self.version == "dev" else IMAGE_REPO + ":" + self.version[1:]
         self.images = {self.image: self.version}
         if exists(self.removed):
             require(read(self.removed) == self.marker, "卸载记录异常。")
@@ -848,7 +856,7 @@ class DockerInstall:
             self.updated_cid = record.get("Container", "")
             require(re.fullmatch("sha256:" + HEX, self.image) and re.fullmatch(HEX, self.updated_cid)
                     and re.fullmatch(r"v2\.\d+\.\d+", self.version), "无法核实更新后的容器身份。")
-            self.tag = "hopaxis-local-update:" + self.image.split(":")[1]
+            self.tag = UPDATE_REPO + ":" + self.image.split(":")[1]
             expected = {"image": self.tag, "pull_policy": "never"}
             plan = record.get("Ports")
             if plan:
@@ -1024,9 +1032,6 @@ class DockerInstall:
             require(state in ("created", "exited"), "请先停止目标容器。")
         return cid, state, volumes
 
-    def cleanup_images(self):
-        remove_images(self.docker, self.images)
-
     def remove_empty_network(self):
         # Do not use compose down or prune. A new installation of this project
         # must not inherit an old project network.
@@ -1103,8 +1108,12 @@ class DockerInstall:
             return
         print("目标", self.project, self.role, self.folder, cid, state)
         print("已核对实际挂载", *self.volumes.values(), *self.binds.values(), *self.databases)
-        if automatic and action == "purge":
-            print("核对备份。完成后尝试清理未被引用且没有其他标签的正式镜像", *self.images, flush=True)
+        if action == "purge":
+            print("请先停写并验证备份可恢复。保留通用数据库镜像和外部主库。", flush=True)
+            if not automatic:
+                images = preview_images(self.docker, self.images, [*self.volumes.values(), *self.databases], [cid])
+        elif action == "uninstall":
+            print("保留原镜像供离线重装。要删除受管数据及闲置镜像，请先核对备份和彻底卸载范围。", flush=True)
         else:
             print("建议先停写并验证备份可恢复。保留镜像、共享工具和外部主库。", flush=True)
         if action == "status":
@@ -1220,8 +1229,8 @@ class DockerInstall:
             for path in ([self.folder] if self.role == "controller" else [self.secrets, JOURNAL]):
                 if not list(path.iterdir()):
                     path.rmdir()
-            if automatic:
-                self.cleanup_images()
+            if not automatic:
+                remove_images(self.docker, images)
             print("面板专属卷和安装文件已删除。其他项目的镜像、外部数据库和节点均保留。" if self.role == "controller"
                   else "数据卷及安装文件已删除。Node 身份还需在控制器撤销。")
         else:
@@ -1311,61 +1320,110 @@ def image_info(docker, ref):
     return json.loads(docker("image", "inspect", "--format", "{{json .}}", ref))
 
 
-def update_images():
-    # History can be shorter than the set of previous releases on this
-    # host. The supervisor's local tag encodes the full immutable image ID.
-    found = {}
+IMAGE_ERRORS = (OSError, ValueError, TypeError, AttributeError, SystemExit, subprocess.SubprocessError)
+
+
+def release_version(detail, *, update=False):
+    config = detail.get("Config") or {}
+    labels = config.get("Labels") or {}
+    version = labels.get("org.opencontainers.image.version", "")
+    title = labels.get("org.opencontainers.image.title")
+    # The supervisor accepts Linux images with source and version but no
+    # title. Only accept that legacy form with its full ID-derived update tag.
+    if (detail.get("Os") == "linux"
+            and labels.get("org.opencontainers.image.source") == "https://github.com/Loong1996/HopAxis"
+            and (title == "HopAxis" or (update and title is None))
+            and config.get("User") == "65532:65532" and config.get("Entrypoint") == ["/usr/local/bin/hopaxis"]
+            and re.fullmatch(r"v2[.]\d{1,4}[.]\d{1,4}", version)):
+        return version
+
+
+def image_inventory(*, include_releases=False):
+    # The supervisor's tag includes the immutable ID. An official version tag
+    # alone does not prove installation, so only an explicit cleanup may select
+    # old releases with no remaining receipt. Never scan arbitrary dangling IDs.
+    updates, releases = {}, {}
     if not exists(DOCKER_SOCKET):
-        return found
+        return updates, releases
+    filters = ["--filter", "reference=" + UPDATE_REPO + ":*"]
+    if include_releases:
+        filters.extend(["--filter", "reference=" + IMAGE_REPO + ":2.*"])
     try:
-        ids = local_docker("image", "ls", "--no-trunc", "--quiet", "--filter",
-                           "reference=hopaxis-local-update:*").splitlines()
-        for image in set(ids):
-            if not re.fullmatch("sha256:" + HEX, image):
-                continue
+        ids = local_docker("image", "ls", "--no-trunc", "--quiet", *filters).splitlines()
+    except IMAGE_ERRORS:
+        print("无法列出历史镜像，已跳过镜像扫描。", file=sys.stderr)
+        return updates, releases
+    for image in sorted(set(ids)):
+        if not re.fullmatch("sha256:" + HEX, image):
+            continue
+        try:
             detail = image_info(local_docker, image)
-            labels = (detail.get("Config") or {}).get("Labels") or {}
-            version = labels.get("org.opencontainers.image.version", "")
             tags = set(detail.get("RepoTags") or [])
-            if (detail.get("Id") == image and "hopaxis-local-update:" + image[7:] in tags
-                    and labels.get("org.opencontainers.image.source") == "https://github.com/Loong1996/HopAxis"
-                    and re.fullmatch(r"v2[.]\d{1,4}[.]\d{1,4}", version)):
-                found[image] = version
-    except (OSError, ValueError, SystemExit, subprocess.SubprocessError):
-        print("无法完整核对历史镜像，保留未识别项。", file=sys.stderr)
-    return found
+            update = UPDATE_REPO + ":" + image[7:] in tags
+            version = release_version(detail, update=update)
+            if detail.get("Id") != image or not version:
+                continue
+            if update:
+                updates[image] = version
+            elif include_releases and IMAGE_REPO + ":" + version[1:] in tags:
+                releases[image] = version
+        except IMAGE_ERRORS:
+            print("无法核实历史镜像，已保留。", image, file=sys.stderr)
+    return updates, releases
+
+
+def image_references(docker, image, version, volumes=(), containers=()):
+    # During preview subtract only exact volumes and full container IDs in the
+    # confirmed batch. At deletion time both sets must really be empty.
+    require(re.fullmatch(r"v2[.]\d{1,4}[.]\d{1,4}", version) and re.fullmatch("sha256:" + HEX, image),
+            "不是可核实的正式版本")
+    remaining = docker("volume", "ls", "--quiet", "--filter", "label=io.hopaxis.install").splitlines()
+    require(not set(remaining).difference(volumes), "仍有其他受管数据卷")
+    detail = image_info(docker, image)
+    require(detail.get("Id") == image, "镜像 ID 不符")
+    tags = set(detail.get("RepoTags") or [])
+    require(tags <= {IMAGE_REPO + ":" + version[1:], UPDATE_REPO + ":" + image[7:]}, "存在其他标签")
+    digests = detail.get("RepoDigests") or []
+    require(all(ref.partition("@")[0] in (IMAGE_REPO, UPDATE_REPO, "docker.io/library/" + UPDATE_REPO)
+                and re.fullmatch("sha256:" + HEX, ref.partition("@")[2]) for ref in digests),
+            "存在其他仓库引用")
+    # Only the installation or update journal can name an untagged image.
+    require(tags or (not digests and release_version(detail) == version), "无法核实无标签镜像")
+    used = docker("container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "ancestor=" + image)
+    require(not set(used.splitlines()).difference(containers), "仍有其他运行中或已停止的容器引用")
+    return tags
+
+
+def preview_images(docker, images, volumes=(), containers=(), *, optional=False):
+    approved = {}
+    for image, version in sorted(images.items()):
+        try:
+            tags = image_references(docker, image, version, volumes, containers)
+            print("可另行确认清理的镜像" if optional else "复查无引用后清理镜像",
+                  version, image, ", ".join(sorted(tags)) or "无标签")
+            approved[image] = (version, tags)
+        except IMAGE_ERRORS as error:
+            print("保留镜像", version, image, str(error) if isinstance(error, SystemExit) else "无法核实引用")
+    return approved
 
 
 def remove_images(docker, images):
-    for image, version in images.items():
-        if version == "dev" or not re.fullmatch("sha256:" + HEX, image):
-            continue
+    for image, (version, tags) in images.items():
         try:
-            if docker("volume", "ls", "--quiet", "--filter", "label=io.hopaxis.install"):
-                print("仍有受管数据卷，保留镜像", image)
-                return
-            origin = "ghcr.io/loong1996/hopaxis:" + version[1:]
-            local = "hopaxis-local-update:" + image[7:]
-            allowed = {origin, local}
-            detail = image_info(docker, image)
-            tags = set(detail.get("RepoTags") or [])
-            used = docker("container", "ls", "--all", "--quiet", "--filter", "ancestor=" + image)
-            if detail.get("Id") != image or used or not tags or not tags <= allowed:
-                print("还有其他使用者、标签或身份不符，保留镜像", image)
-                continue
-            if tags == allowed:
+            require(image_references(docker, image, version) == tags, "镜像标签在预检后发生变化")
+            if len(tags) == 2:
                 # Docker refuses to remove a multiply tagged image by ID.
                 # Keep the recovery tag until the last reference is removed.
+                origin = IMAGE_REPO + ":" + version[1:]
                 require(image_info(docker, origin).get("Id") == image, "正式标签已更换")
                 docker("image", "rm", "--no-prune", origin)
-                current = image_info(docker, image)
-                require(current.get("Id") == image and current.get("RepoTags") == [local] and
-                        not docker("container", "ls", "--all", "--quiet", "--filter", "ancestor=" + image),
+                require(image_references(docker, image, version) == {UPDATE_REPO + ":" + image[7:]},
                         "镜像引用已改变")
             docker("image", "rm", "--no-prune", image)
-            print("已删除本机未引用的受管镜像", image)
-        except (OSError, ValueError, SystemExit, subprocess.SubprocessError):
-            print("镜像已不存在、受保护或无法核实，未进行强制清理。", image, file=sys.stderr)
+            print("已删除本机未引用的 HopAxis 镜像", image)
+        except IMAGE_ERRORS as error:
+            reason = str(error) if isinstance(error, SystemExit) else "无法核实镜像状态"
+            print("未能清理镜像，未强制删除。", image, reason, file=sys.stderr)
 
 
 def shared_paths():
@@ -1451,9 +1509,7 @@ def remaining_roles(panel):
     return None
 
 
-def show_shared(items, kept, images):
-    for ref, version in sorted(images.items()):
-        print("复查无引用后清理历史镜像", version, ref)
+def show_shared(items, kept):
     if items:
         print("最后一个角色移除后清理以下共享文件", flush=True)
         for path in items:
@@ -1528,22 +1584,31 @@ def cleanup_shared(automatic=False, *, panel=Path("/opt/hopaxis"), check=False, 
             return False
         raise SystemExit(f"仍有角色、进程或数据，请先核对 {other}")
     items, kept = shared_inventory()
-    images = update_images()
+    images, releases = image_inventory(include_releases=approved is None)
     if approved is None:
-        show_shared(items, kept, images)
+        images = preview_images(local_docker, images)
+        releases = preview_images(local_docker, releases, optional=True)
+        if releases:
+            print("上述可选镜像只有正式版本标签，可能由用户手工拉取。默认保留，--yes 也不会删除。")
+        show_shared(items, kept)
         storage_estimate(items)
     if check:
         print("仅预检，未删除。")
         return False
     if approved is not None:
         shared, previous = approved
-        images = {ref: v for ref, v in images.items() if previous.get(ref) == v}
+        images = {ref: previous[ref] for ref, v in images.items() if ref in previous and previous[ref][0] == v}
         require(all(shared.get(p) == info for p, info in items.items()), "共享清单已变化，请重新检查。")
     if not automatic:
         if any(exists(CONFIG / (".installed-" + p.name)) for p in kept):
             raise SystemExit("已登记的文件与校验记录不符，已保留。")
         if items or images:
             confirm("DELETE hopaxis shared-programs BACKUP-VERIFIED")
+        if releases:
+            require(sys.stdin.isatty() and sys.stderr.isatty(), "必须通过交互式 SSH 终端确认。")
+            print("另行删除无安装记录的可选镜像请输入 DELETE hopaxis release-images，直接回车保留。", file=sys.stderr)
+            if input() == "DELETE hopaxis release-images":
+                images.update(releases)
     require(not remaining_roles(panel) and shared_inventory() == (items, kept), "待清理内容发生变化。")
     remove_images(local_docker, images)
     for path, identity in items.items():
@@ -1569,7 +1634,10 @@ def cleanup_shared(automatic=False, *, panel=Path("/opt/hopaxis"), check=False, 
 
 
 def report_remaining(panel, *, custom=False):
-    left = list(update_images())
+    updates, releases = image_inventory(include_releases=True)
+    left = [*updates, *releases]
+    if left:
+        print("全部角色清空后可用 hopaxis cleanup --check 或安装器 --cleanup --check 复查镜像。", file=sys.stderr)
     for path in [*shared_paths(), CONFIG, LIB, STATE, PRIVATE, UPDATE_DIR, BBR_STATE, BBR_BOOT,
                  RUN / "hopaxis-node.lock", RUN / "hopaxis-controller.lock", RUN / "hopaxis-clock.lock",
                  SYSTEM / "hopaxis-bbr.service", SYSTEM / "hopaxis-bbr-docker.service"]:
@@ -1578,7 +1646,7 @@ def report_remaining(panel, *, custom=False):
     if exists(panel) and panel != Path("/") and (panel == Path("/opt/hopaxis") or exists(panel / ".install") or custom):
         left.append(panel)
     if left:
-        print("本机保留项（仍在使用、外部配置或无法核验），请核实以下路径", *left, sep="\n", file=sys.stderr)
+        print("本机保留项（仍在使用、外部配置或无法核验），请核实以下镜像 ID 或路径", *left, sep="\n", file=sys.stderr)
     else:
         print("复查完成，标准路径未发现剩余的 HopAxis 程序、配置或数据目录。")
 
@@ -1586,10 +1654,7 @@ def report_remaining(panel, *, custom=False):
 def cleanup_only(panel, options):
     require(panel.is_absolute() and ".." not in panel.parts and panel != Path("/") and
             set(options) <= {"check", "yes"}, "清理参数无效。")
-    if "check" in options and not exists(RUN / "hopaxis-join.lock"):
-        cleanup_shared(panel=panel, check=True)
-        return
-    with lock(RUN / "hopaxis-join.lock") as held:
+    with lock(RUN / "hopaxis-join.lock", existing_only="check" in options) as held:
         if cleanup_shared("yes" in options, panel=panel, check="check" in options):
             remove_join_lock(held)
             report_remaining(panel)
@@ -1603,7 +1668,7 @@ def remove_join_lock(held):
 
 
 def uninstall_choice():
-    print("HopAxis 卸载管理\n  1. 卸载服务，保留数据\n  2. 彻底卸载，删除受管数据与闲置命令\n  3. 检查并清理历史残留\n  0. 取消", flush=True)
+    print("HopAxis 卸载管理\n  1. 卸载服务，保留数据和重装镜像\n  2. 彻底卸载，删除受管数据、闲置镜像与命令\n  3. 检查并清理历史残留\n  0. 取消", flush=True)
     value = input("请选择 [0] ").strip()
     require(value in ("1", "2", "3"), "已取消，未执行。")
     return value
@@ -1673,7 +1738,8 @@ def lifecycle(role, folder, *options):
         if choice == "3":
             return cleanup_only(root, ())
         action = "purge" if choice == "2" else "uninstall"
-    with lock(RUN / "hopaxis-join.lock") as held, tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:
+    checking = "check" in options
+    with lock(RUN / "hopaxis-join.lock", existing_only=checking) as held, tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:
         work = []
         for which in ("node", "controller"):
             if role not in ("", "all", which):
@@ -1706,7 +1772,7 @@ def lifecycle(role, folder, *options):
         def visit(item, review, expected=None):
             which, base = item
             if base is None:
-                with lock(RUN / ("hopaxis-" + which + ".lock")):
+                with lock(RUN / ("hopaxis-" + which + ".lock"), existing_only=checking):
                     return native(which, action, automatic=True, preview=review, expected=expected)
             safe_dir(base, True)
             project = "hopaxis-panel" if which == "controller" else "hopaxis-node"
@@ -1728,8 +1794,23 @@ def lifecycle(role, folder, *options):
                 binding = req[0], req[4], req[6]
         if action == "purge":
             shared, kept = shared_inventory()
-            images = update_images()
-            show_shared(shared, kept, images)
+            # Controller and Node may have different versions. Reclaim their
+            # recorded images once, after *both* sets of volumes are gone.
+            recorded, volumes, containers = {}, set(), set()
+            for (_, base), plan in zip(work, plans):
+                if base is None:
+                    continue
+                install, (cid, _, _) = plan
+                recorded.update(install["images"])
+                volumes.update(install["volumes"].values())
+                volumes.update(install["databases"])
+                if cid:
+                    containers.add(cid)
+            history, _ = image_inventory()
+            history = {ref: v for ref, v in history.items() if ref not in recorded}
+            images = preview_images(local_docker, recorded, volumes, containers)
+            history = preview_images(local_docker, history, volumes, containers)
+            show_shared(shared, kept)
             storage_estimate(purge_estimate(work, plans) + list(shared))
             print("保留外部数据库、手工文件、其他角色依赖和宿主机调优恢复记录。", flush=True)
         if "check" in options:
@@ -1741,6 +1822,7 @@ def lifecycle(role, folder, *options):
         for item, plan in zip(work, plans):
             visit(item, False, plan)
         if action == "purge":
+            remove_images(local_docker, images)
             cleanup_host_data(binding)
             helper_lock = CONFIG / ".bbr-host.lock"
             if binding and binding[0] == "docker" and exists(helper_lock) and not exists(CONFIG / "bbr-docker.env"):
@@ -1751,7 +1833,7 @@ def lifecycle(role, folder, *options):
                 except (OSError, SystemExit):
                     print("保留占用中或无法核验的宿主机维护锁。", file=sys.stderr)
             try:
-                if cleanup_shared(automatic=True, panel=root, approved=(shared, images)):
+                if cleanup_shared(automatic=True, panel=root, approved=(shared, history)):
                     remove_join_lock(held)
             except SystemExit as reason:
                 print("共享程序未删除。", reason, file=sys.stderr)
@@ -1771,6 +1853,11 @@ def main(args):
         cleanup_only(Path(args[1]) if len(args)>1 else Path("/opt/hopaxis"), args[2:])
         return
     # The installer also saves this verified tool next to its own journal.
+    if len(args) == 2 and args[0] in ("uninstall", "purge") and args[1] == "--check":
+        options = ["docker", "check"]
+        if args[0] == "purge":
+            options.append("purge")
+        return lifecycle("controller", str(Path(__file__).resolve().parent), *options)
     if len(args) == 1 and args[0] in ("uninstall", "reinstall", "purge", "status"):
         args = ["panel", "controller", args[0], str(Path(__file__).resolve().parent), "hopaxis-panel"]
     task, role, action, *params = args

@@ -155,7 +155,7 @@ export function grantFields(g = {}, catalog = {}, prefix = '', product = false, 
             [['', t('请选择规则组')], ...access],
             g.target_access_group || '',
           )}
-          {!access.length && notice(t('请先到转发管理的访问控制中新建规则组。'), 'warn')}
+          {!access.length && notice(t('请先到「线路与策略 → 访问控制」新建规则组。'), 'warn')}
           <small>
             {t('仅允许规则组命中的安全公网地址。客户填写域名时，仍须授权下方域名并核验全部解析地址。')}
           </small>

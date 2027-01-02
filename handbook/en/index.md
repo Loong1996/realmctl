@@ -10,7 +10,7 @@ Use a clean host with Bash 4.4 or later, curl, tar, sha256sum, flock, Docker Eng
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language en-US
 ```
 
-The default HTTPS listener is local to the host on port 9800. For remote nodes, configure the management network before installation with `--bind` and `--advertise`. See [remote access](connect.md). A fresh standard installation enables all 13 built-in apps, including the customer portal. Add `--profile light` for a forwarding-only setup. The online installer enables release checks. Upgrades require administrator approval. A separate volume for Node packages is enabled by default. Append `--no-node-cache` to disable it.
+The default HTTPS listener is local to the host on port 9800. For remote nodes, configure the management network before installation with `--bind` and `--advertise`. See [remote access](connect.md). The standard profile starts with all 13 built-in apps enabled. Add `--profile light` to start with core features only. Completing the wizard applies the apps you selected. The online installer enables release checks. Upgrades require administrator approval. A separate volume for Node packages is enabled by default. Append `--no-node-cache` to disable it.
 
 > For a running controller, see [Upgrades and rollback](maintenance.md). Identify the existing Compose project and persistent volume before reinstalling. Keep only one active controller for each identity.
 
@@ -23,7 +23,7 @@ The default HTTPS listener is local to the host on port 9800. For remote nodes, 
 ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-3. Sign in at `https://127.0.0.1:9800/admin`. The first-run wizard opens in English unless a language was already saved. Use the language switch to select Simplified Chinese. On a new installation, follow the [setup wizard](../../docs/panel-setup.md) to change the initial password, review panel and node settings and select your apps. You can keep SQLite and mTLS.
+3. Sign in at `https://127.0.0.1:9800/admin`. The [setup wizard](../../docs/panel-setup.md) defaults to **English** on a new installation. Select **简体中文** to switch to Simplified Chinese. Change the initial password and review panel and node settings. You can keep SQLite and mTLS. Step 5 defaults to **Personal use**, which includes forwarding, node management, IX relays and monitoring. Entry and exit groups, the port pool and dispatch quotas appear in Favorites. Expand **Customize apps** to adjust the selection.
 
 ### Choose an installation and a database
 
@@ -45,7 +45,7 @@ After a reinstall you can [import a node recovery file](recovery.md) during pane
 
 4. Sign in again at `/admin` and open the node list. Remote Nodes need a reachable management address and matching TLS certificate. The SSH tunnel above only provides access from your computer.
 
-Customers can visit `/` or `/portal`. A published homepage takes precedence at `/`. If the customer app is disabled in light mode, `/portal` returns 404 and the console remains at `/admin`. Enter just the HTTPS origin when connecting a Node.
+For a customer portal, select **Business** at step 5 or enable the customer app in the app center. Customers can visit `/` or `/portal`. A published homepage takes precedence at `/`. If the customer app is disabled, `/portal` returns 404 and the console remains at `/admin`. Enter just the HTTPS origin when connecting a Node.
 
 ## Install offline or from a mirror
 

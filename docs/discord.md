@@ -6,7 +6,7 @@ HopAxis 接受 Discord 签名的 HTTP Interaction，同步返回结果。基础�
 
 ## 启用
 
-1. 在 Discord Developer Portal 的应用常规信息中复制 Application ID 和 Public Key。打开「通知与集成 → 私聊与助手权限 → Discord → 接入凭据」，填写应用 ID、64 位十六进制公钥和可选的管理员账号 ID。勾选「允许接收 Discord 交互」并用主管理员身份复核保存。这里需要公钥，不能填写 Client Secret。
+1. 在 Discord Developer Portal 的应用常规信息中复制 Application ID 和 Public Key。打开「系统运维 → 私聊与助手权限 → Discord → 接入凭据」，填写应用 ID、64 位十六进制公钥和可选的管理员账号 ID。勾选「允许接收 Discord 交互」并用主管理员身份复核保存。这里需要公钥，不能填写 Client Secret。
 2. 将应用的 **Interactions Endpoint URL** 设为 `https://你的域名/api/v2/bots/discord`，使用受信任的 HTTPS 证书。反向代理只需对外开放这个 POST 路径，保持请求体字节及签名头原样，禁用请求体日志和缓存。校准系统时钟。
 3. 用应用运维方的命令注册流程逐项创建以下全局斜杠命令。全局命令创建接口是 `POST /applications/{application.id}/commands`。每个 JSON 对象单独提交，启用支持机器人私聊的安装方式并让使用者能与应用机器人私聊。控制器不会自动注册命令。
 

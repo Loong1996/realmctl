@@ -1,7 +1,32 @@
 import {mountRegion} from './react-root.js'
-import {$, input, notice, select} from './ui.js'
+import {$, button, input, notice, select} from './ui.js'
 import {request, ui} from './state.js'
 import {open, close, notify} from './sheet.js'
+
+// The directory, profile and email-change form use the same opaque key.
+// Only verification submits it, and the server checks it against the session.
+export function AccountID({id, value, name}) {
+  return (
+    <div className="copy-field account-id">
+      <div className="between">
+        <label htmlFor={id} data-i18n="">
+          账户 ID
+        </label>
+        {button('copy', '复制', 'copy', 'plain small', id)}
+      </div>
+      <textarea
+        id={id}
+        name={name}
+        rows={1}
+        value={value}
+        readOnly
+        dir="ltr"
+        translate="no"
+        spellCheck={false}
+      />
+    </div>
+  )
+}
 
 const presets = ['🌱 新芽', '🌙 月牙', '🐳 蓝鲸', '🦊 赤狐', '🌻 向日葵', '🪐 星环', '🦉 林鸮', '🍁 枫叶']
 const path = admin => (admin ? '/commerce/profile' : '/portal/profile')
@@ -89,7 +114,11 @@ export async function editProfile(id, reload) {
       <>
         {' '}
         <div className="inline">
-          {avatar(p, 64)} <span translate="no">{id}</span>
+          {avatar(p, 64)}
+          <div className="grow">
+            <AccountID id="customer-account-id" value={id} />
+            <small data-i18n="">更换登录邮箱后，账户 ID 保持不变。</small>
+          </div>
         </div>
         {input(
           '显示名',

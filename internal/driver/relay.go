@@ -404,10 +404,20 @@ func (c *framedUDP) Write(b []byte) (int, error) {
 	}
 	var head [2]byte
 	binary.BigEndian.PutUint16(head[:], uint16(len(b)))
-	if _, err := c.Conn.Write(head[:]); err != nil {
+	if n, err := c.Conn.Write(head[:]); err != nil {
 		return 0, err
+	} else if n != len(head) {
+		return 0, io.ErrShortWrite
 	}
-	return c.Conn.Write(b)
+	// The length header is the complete frame for an empty datagram.
+	if len(b) == 0 {
+		return 0, nil
+	}
+	n, err := c.Conn.Write(b)
+	if n != len(b) && err == nil {
+		err = io.ErrShortWrite
+	}
+	return n, err
 }
 
 func (w *worker) pipeDatagrams(client, server net.Conn, f flow) {

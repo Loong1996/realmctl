@@ -142,16 +142,17 @@ const qinglan = {
 
 // Keep the local library intact when the controller publishes or withdraws
 // branding. A slow initial request must not undo a subsequent publication.
-export async function refreshBrand() {
+export async function refreshBrand(preloaded) {
   const turn = ++themeFetch
   try {
-    const response = await fetch('/api/v2/public/theme', {
-      mode: 'same-origin',
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-    })
-    if (!response.ok) return
+    const response = await (preloaded ??
+      fetch('/api/v2/public/theme', {
+        mode: 'same-origin',
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+      }))
+    if (!response?.ok) return
     const data = await response.json()
     if (turn !== themeFetch || !data) return
     const next = siteTheme(data)
@@ -229,7 +230,9 @@ function applyPreferences() {
   applyTheme()
   updateLabels?.()
 }
+let languageChosen = false
 function save(values) {
+  if (values.language) languageChosen = true
   Object.assign(personal, values)
   try {
     for (const key of Object.keys(values)) localStorage.setItem(storage[key], personal[key])
@@ -262,8 +265,17 @@ function subscribeLanguage(update) {
 export function useLanguage() {
   return React.useSyncExternalStore(subscribeLanguage, () => document.documentElement.lang)
 }
-export function setupLanguage() {
-  if (!Object.hasOwn(languages, read('language'))) setLanguage('en')
+export function setupLanguage(controller, resuming) {
+  // A replacement controller can share the previous site's origin. Keep
+  // explicit choices for this installation, including on the sign-in page.
+  const key = 'hopaxis-setup-controller'
+  let previous
+  try {
+    previous = localStorage.getItem(key)
+    if (previous !== controller) localStorage.setItem(key, controller)
+  } catch {}
+  const known = previous === controller || (!previous && resuming)
+  if (!languageChosen && (!known || !Object.hasOwn(languages, read('language')))) setLanguage('en')
 }
 export function setLanguage(language) {
   if (Object.hasOwn(languages, language)) save({language})
@@ -370,9 +382,10 @@ export function openLanguage() {
 
 export function installI18n({ui} = {}) {
   if (ui) admin = ui
+  const start = document.getElementById('theme-start')
   if (!updateLabels) {
     updateLabels = bindLabels(t, prefs, themeControl)
-    refreshBrand()
+    refreshBrand(start?.response).finally(start?.release)
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) refreshBrand()
     })
@@ -391,4 +404,5 @@ export function installI18n({ui} = {}) {
     })
   }
   applyPreferences()
+  return start?.ready ?? Promise.resolve()
 }

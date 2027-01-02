@@ -21,6 +21,38 @@
 
 ![一键安装时选择自动部署 MySQL](images/setup-database-zh-CN.png)
 
+## 查看本机数据
+
+主管理员打开「系统运维 → 数据库与备份 → 当前数据库」。先看**运行主库**，再按下面的方法核对。若之前切过库或保留数据重装，旧文件可能仍在磁盘上。以当前主库和页面所示路径为准。
+
+- **SQLite** 显示面板进程实际使用的 `controller.db` 路径。保留数据后另建的面板可能在 `/data/installations/<编号>/controller.db`。原生 systemd 部署通常在 `/var/lib/hopaxis/controller/controller.db`，直接运行程序时默认在工作目录的 `data/controller/controller.db`，可通过 `--data` 或 `HOPAXIS_DATA` 覆盖。Node 有独立的 `node.db`，原生服务默认在 `/var/lib/hopaxis/node/`。
+- **托管 MySQL 或 PostgreSQL** 分别显示主库数据卷、数据库容器目录和面板目录。数据库名为 `hopaxis`。查看卷能确认文件放在哪里，查业务表请使用数据库客户端。保留含密钥和证书的面板卷。
+- **自备数据库** 的表由所连接的服务器保存。可在「管理备用连接」核对网页登记的库名，部署时指定的连接请问维护该库的管理员。面板本地目录保留绑定、密钥等文件。向他人提供支持信息时请使用页面的脱敏复制功能。
+
+### 查 Docker 卷和挂载点
+
+[Docker Desktop 的 Volumes 视图](https://docs.docker.com/desktop/use-desktop/volumes/)可按名称搜索卷，点击卷名，在 **Stored data** 中查看文件和大小。在 [macOS](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/macfaqs/) 上，Docker 引擎返回的 Linux 挂载点位于虚拟机内，Finder 无法用该路径直接打开。
+
+使用一键 Docker 面板时，可展开「如何查看数据位置」复制当前卷的只读查询命令。对于源码 Compose、多套测试环境或自定义项目，先按端口确认具体容器，依次执行以下命令。将两处示例名称改成前一步输出的实际值。
+
+```sh
+docker container ls -a --format '{{.Names}}  {{.Ports}}'
+docker container inspect --format '{{range .Mounts}}{{println .Type .Name .Source "->" .Destination}}{{end}}' 面板容器名
+docker volume inspect --format '{{.Name}} {{.Mountpoint}}' 卷名
+```
+
+在第二条输出中找到指向 `/data` 的挂载。类型为 `volume` 时用第三条查[卷挂载点](https://docs.docker.com/reference/cli/docker/volume/inspect/)。类型为 `bind` 时来源列已经是宿主机路径。托管数据库可用同样的方法核对相应数据库容器。不要直接改写或复制[运行中的卷文件](https://docs.docker.com/engine/storage/)。
+
+### 只读查看表结构
+
+日常查客户、线路和订单优先用面板。排查 SQLite 表结构，可在「系统设置 → 备份与恢复」生成一致的 SQLite 副本，在受信任的本机对副本运行 [SQLite 命令行](https://sqlite.org/cli.html)。明文副本包含密钥，请妥善保管，用完后安全清理。下例只列出表名。
+
+```sh
+sqlite3 -readonly /secure/controller-copy.db '.tables'
+```
+
+自备数据库可在现有的只读连接中查询。MySQL 执行 `SELECT DATABASE(), @@datadir;` 和 `SHOW TABLES;`。PostgreSQL 在 psql 中执行 `SELECT current_database();` 和 `\dt public.*`。有权限时还能用 `SHOW data_directory;` 查看数据库服务器上的目录。具体含义见 [MySQL 数据目录](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_datadir) 和 [PostgreSQL 文件位置](https://www.postgresql.org/docs/17/runtime-config-file-locations.html)。托管库可通过本地套接字使用已授权的数据库客户端。不要为查看数据在公网开放数据库端口，也不要复制连接密码到工单。
+
 ## 整站迁移到新主机
 
 1. 停止新增业务写入，核实源端没有未完成的下发或维护任务。进入「数据库与备份 → 导出整站迁移包」。使用 16 至 1024 字节的独立口令。需要迁移默认目录中的本地审计库时勾选归档。下载后分别保存文件、密文 SHA-256、控制器公钥指纹和口令。
@@ -58,7 +90,7 @@
 ### 导出与恢复
 
 - 「导出加密备份」暂停写入，使用独立的 16 至 1024 字节口令生成 age 快照并回读。快照包含管理私钥与业务凭据。完成后立即在原会话下载，另行保管完整密文 SHA-256、口令和控制器公钥指纹。下载仅限当前导出任务，开始后一小时内有效。请在启动下一项任务前保存。
-- 「恢复备份」只接受当前身份和相同证书配置的主库快照，最大 2 GiB。选择空目标、上传密文并核对可信摘要，输入原备份口令并核对影响后批准。恢复保留当前主管理员密码、两步验证状态与已消耗的恢复码，业务数据回到备份时点。请隔离潜在过期授权，重新核实付款、令牌、撤权及已下发任务。原「系统设置」下的 SQLite 文件备份请继续使用 [原恢复命令](operations.md#备份与恢复)。
+- 「恢复备份」只接受当前身份和相同证书配置的主库快照，最大 2 GiB。选择空目标、上传密文并核对可信摘要，输入原备份口令并核对影响后批准。网页同站恢复保留当前主管理员密码、两步验证状态、已消耗的恢复码和当前 API 密钥清单。备份后撤销的 API 密钥不会重新生效。网页恢复和整站导入后客户必须重新登录，正常在线换库不影响客户会话。整站导入和离线恢复无法取得原站最新的密钥清单，请先隔离恢复环境，开放访问前复查并重新撤销必要的旧密钥。业务数据回到备份时点。请隔离潜在过期授权，重新核实付款、令牌、撤权及已下发任务。原「系统设置」下的 SQLite 文件备份请继续使用 [原恢复命令](operations.md#备份与恢复)。
 - 切换前自动快照在 `database-history/<任务编号>/source.age`，解密使用数据目录下的私有 `update-backup.key`。主动导出使用用户输入的独立口令。目录中可能保留已停用的原 SQLite 文件 `old.db`、中断的暂存文件和校验回执，请按含私钥的数据保护整个目录，确认恢复能力后按保留策略离线清理。不要把密钥和密文放在一起异地保存。
 
 原面板不可用或备份大于网页上传限制时，在**已经隔离所有原写入端和副本**后，使用同版本程序将任一引擎的可信加密主库快照离线恢复到新 SQLite 空目录。替换示例路径和单独保管的摘要及指纹。原面板使用自有 TLS 时，另加 `--tls-cert` 和 `--tls-key` 提供匹配的证书和私钥。

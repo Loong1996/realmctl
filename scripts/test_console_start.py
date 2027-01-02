@@ -26,7 +26,7 @@ EARLY = {"/admin", STATE, THEME, LOGIN} | {"/assets/" + name for name in (
     "app.js", "react.js", "react-root.js", "react-dom.js", "ui.js", "state.js", "sheet.js",
     "qinglan-start.css", "qinglan-mist.svg", "qinglan.svg",
     "console-preferences.js", "console-login-en.js", "i18n-labels.js", "theme-library.js",
-    "theme-runtime.js", "logo.svg", "style.css", "mobile.css", "modules.css", "i18n.css", "themes.css",
+    "theme-start.js", "theme-runtime.js", "logo.svg", "style.css", "mobile.css", "modules.css", "i18n.css", "themes.css",
 )}
 
 

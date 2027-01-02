@@ -83,9 +83,10 @@ function mount() {
   observer.observe(target, {childList: true})
   syncPage()
 }
-function sheet(name, enabled) {
+function sheet(name, enabled, wait) {
   let link = $('link[data-theme-sheet="' + name + '"]')
   if (!enabled) {
+    link?.release?.()
     link?.remove()
     return
   }
@@ -94,6 +95,10 @@ function sheet(name, enabled) {
   link.rel = 'stylesheet'
   link.href = '/assets/' + name + '.css'
   link.dataset.themeSheet = name
+  if (wait) {
+    link.release = document.getElementById('theme-start')?.hold?.()
+    link.onload = link.onerror = link.release
+  }
   document.head.append(link)
 }
 function surface(next) {
@@ -102,10 +107,15 @@ function surface(next) {
   // The default sign-in page needs only the light vector landscape. Delay the
   // console CSS and the full painting until a real authenticated shell mounts.
   const start = next?.implicit && !!(($('#shell') && !$('.console')) || ($('#portal') && !$('.portal-shell')))
-  sheet('qinglan-start', start)
-  sheet('xboard', xb)
-  sheet('theme-surface', !start && !!(xb || d.wallpaper || d.effects || d.styles || d.template))
-  sheet('qinglan', !start && next?.layout === 'qinglan')
+  // Keep the console out of sight while swapping the sign-in sheet. Enrol
+  // replacements before releasing the old sheet, even if it is still loading.
+  const wait =
+    document.documentElement.hasAttribute('data-theme-pending') ||
+    (next?.implicit && !start && $('link[data-theme-sheet="qinglan-start"]'))
+  sheet('xboard', xb, wait)
+  sheet('theme-surface', !start && !!(xb || d.wallpaper || d.effects || d.styles || d.template), wait)
+  sheet('qinglan', !start && next?.layout === 'qinglan', wait)
+  sheet('qinglan-start', start, wait)
 }
 function decorate(next) {
   const root = document.documentElement,
@@ -232,7 +242,7 @@ function applyPage() {
     : publication?.layout === 'qinglan'
       ? '/assets/qinglan.svg'
       : '/assets/logo.svg'
-  for (const el of $$('.brand img,.login > img,.sb-public > header > img')) {
+  for (const el of $$('.brand img,.login > img,.startup > img,.sb-public > header > img')) {
     if (el.getAttribute('src') !== logo) el.src = logo
   }
   const favicon = $('link[rel=icon]')

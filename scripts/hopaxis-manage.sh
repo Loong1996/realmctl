@@ -58,7 +58,7 @@ usage() {
         '查看  status（默认）、logs 或 follow [行数 1–200]、version' \
         '维护  start、stop、restart，必须在交互终端确认具体服务。' \
         'Node 向导  node menu，可选 install、retry、repair、upgrade、uninstall（保留配置与数据）。' \
-        '面板/Node  reinstall、uninstall、purge（永久删除）、controller passwd、node tools|inventory|proxy' \
+        '面板/Node  reinstall、uninstall（保留数据和原镜像）、purge（永久删除并清理闲置的受管镜像）、controller passwd、node tools|inventory|proxy' \
         '默认使用本机 systemd、OpenRC 或 SysV。容器清理仅支持安装器登记的部署。'
 }
 
@@ -96,7 +96,7 @@ linux_helper() (
 )
 choose_action() {
     printf '%s\n' '1 状态  2 版本  3 日志摘要  4 持续日志（Ctrl+C 结束）' \
-        '5 启动  6 停止  7 重启  8 保留数据重装  9 保留数据卸载  10 彻底清理' >&2
+        '5 启动  6 停止  7 重启  8 保留数据重装  9 保留数据和原镜像卸载  10 彻底清理' >&2
     if [ "$role" = controller ]; then printf '%s\n' '11 离线改密（保留两步验证）' >&2; fi
     if [ -z "$directory" ]; then
         printf '%s\n' '12 安装  13 修复  14 从发行包升级' >&2
@@ -115,7 +115,7 @@ main_menu() {
     terminal
     printf '%s\n' 'HopAxis · 本机管理' '1 原生面板  2 原生 Node  3 一键 Docker 面板' \
         '4 Compose Node  5 独立 Docker Node  6 其他 Compose 项目' \
-        '7 自控下载镜像（本次会话禁回源）  8 一键安装 Docker 面板  9 清理共享程序  0 退出' >&2
+        '7 自控下载镜像（本次会话禁回源）  8 一键安装 Docker 面板  9 清理共享程序和历史镜像  0 退出' >&2
     prompt '请选择部署方式'
     case "$answer" in
         1) role=controller ;;

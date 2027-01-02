@@ -25,7 +25,7 @@
 下面以两个镜像和一份本机可信清单为例。先从独立可信渠道取得目标版本的 `SHA256SUMS`，放到 Node 可读、仅管理员可写的位置。替换示例域名、目录和版本号。使用项目的 systemd 单元时，在节点的 `/etc/hopaxis/node.env` 中加入以下配置，保留原有接入参数。
 
 ```ini
-# v2.17.0 正式版默认允许节点程序更新。不要与 Compose 宿主机更新目录重复配置。
+# v2.18.0 正式版默认允许节点程序更新。不要与 Compose 宿主机更新目录重复配置。
 HOPAXIS_MIRRORS=https://east.example.cn/hopaxis,https://south.example.cn/releases
 HOPAXIS_MIRROR_ONLY=1
 HOPAXIS_SUMS_FILE=/srv/hopaxis-trust/v2.3.4/SHA256SUMS

@@ -4,7 +4,7 @@
 
 适用于 Linux amd64、arm64、armv7。原生安装使用 [install.sh](../install.sh)，Docker 使用 [load-image.sh](../deploy/docker/load-image.sh) 和 [compose.yaml](../compose.yaml)。两种安装都只准备文件或导入镜像，之后按 [Linux 部署](linux.md) 或 [Docker 部署](docker.md) 配置服务、登记节点并启动。
 
-从 [v2.17.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.17.0) 或已核验的内网制品库取得同版安装器、清单和制品。v2.0.0 原版脚本没有镜像选项。
+从 [v2.18.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.18.0) 或已核验的内网制品库取得同版安装器、清单和制品。v2.0.0 原版脚本没有镜像选项。
 
 ## 面板优先与严格镜像入口
 
@@ -61,7 +61,7 @@ sh ./fetch-drivers.sh amd64 ./drivers --mirror https://repo.example.cn/releases
 在存放可信新版 `install.sh` 的目录中执行。以下用示例域名，使用前替换为自建站点。将可信的发行版清单放在当前目录的 `SHA256SUMS`，通过 `sudo env` 明确传入配置。
 
 ```sh
-version=v2.17.0
+version=v2.18.0
 mirrors=https://cn-a.example.com/hopaxis,https://cn-b.example.com/hopaxis
 sudo env HOPAXIS_VERSION="$version" HOPAXIS_MIRRORS="$mirrors" \
   HOPAXIS_MIRROR_ONLY=1 HOPAXIS_SUMS_FILE="$PWD/SHA256SUMS" \
@@ -81,7 +81,7 @@ sudo env HOPAXIS_VERSION="$version" HOPAXIS_MIRRORS="$mirrors" sh ./install.sh c
 在已放入可信新版 `load-image.sh`、目标版 `compose.yaml` 和独立可信的发行版 `SHA256SUMS` 的目录运行。Compose 文件也会决定主机挂载和运行权限，应先核验。下例按正式发布清单的文件名匹配，要求恰好一个条目。
 
 ```sh
-version=v2.17.0
+version=v2.18.0
 mirrors=https://cn-a.example.com/hopaxis,https://cn-b.example.com/hopaxis
 export HOPAXIS_IMAGE="ghcr.io/loong1996/hopaxis:${version#v}"
 (
@@ -129,7 +129,7 @@ docker compose -f compose.yaml --profile node up -d --no-deps --pull never node
 
 ```text
 hopaxis/
-  v2.17.0/
+  v2.18.0/
     SHA256SUMS
     hopaxis-linux-amd64
     hopaxis-controller.service
@@ -150,7 +150,7 @@ hopaxis/github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_amd64.
 ```
 
 ```sh
-HOPAXIS_MIRRORS="$mirrors" HOPAXIS_MIRROR_ONLY=1 HOPAXIS_VERSION=v2.17.0 \
+HOPAXIS_MIRRORS="$mirrors" HOPAXIS_MIRROR_ONLY=1 HOPAXIS_VERSION=v2.18.0 \
   sh scripts/fetch-drivers.sh amd64 ./drivers
 # 或将两个上游原始压缩包平放在 /mnt/archives
 sh scripts/fetch-drivers.sh amd64 ./drivers-offline --offline /mnt/archives

@@ -132,3 +132,16 @@
 .ps-source footer button:first-child{padding-inline:0;color:var(--accent);font-size:13px;white-space:normal;text-align:left}
 .ps-source #database-job:empty{display:none}
 @media (max-width:600px){.panel-startup .ps-source{padding:22px 18px;gap:17px}.ps-source .ps-option{padding:13px 12px;gap:10px}.ps-source .ps-badge{font-size:18px}.ps-source .ps-language button{font-size:12px;padding:6px}.ps-source .ps-symbol{width:32px;height:32px}.ps-option strong{font-size:15px}.ps-source footer .primary{width:100%;order:-1}.ps-source footer{justify-content:center;gap:4px}.ps-source .ps-badge img{width:29px;height:29px}.ps-source .ps-engine{gap:4px 10px}}
+
+.panel-startup .ps-use-cases .ps-choice {display:grid;grid-template-columns:1fr auto;align-content:start;gap:11px}
+.panel-startup .ps-use-cases .ps-choice > span:nth-child(2) {grid-column:1/-1;grid-row:2}
+.panel-startup .ps-use-icon {color:var(--accent);display:flex}
+.panel-startup .ps-use-icon .icon {width:22px;height:22px;margin:0}
+.panel-startup .ps-recommendation {display:grid;gap:4px;font-size:14px}
+.panel-startup .ps-recommendation small {line-height:1.5}
+.panel-startup .ps-apps summary {color:var(--accent-ink)}
+.panel-startup .ps-apps .actions {flex-wrap:wrap}
+@media(max-width:520px) {
+  .panel-startup .ps-use-cases .ps-choice {grid-template-columns:auto 1fr auto}
+  .panel-startup .ps-use-cases .ps-choice > span:nth-child(2) {grid-area:1/2}
+}

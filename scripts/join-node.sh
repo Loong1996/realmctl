@@ -328,7 +328,7 @@ else
 fi
 export HOPAXIS_MIRROR_ONLY
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.17.0}
+version=${HOPAXIS_VERSION:-v2.18.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi

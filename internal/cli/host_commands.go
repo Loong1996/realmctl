@@ -48,21 +48,31 @@ func (h *hostCommand) parse(fs *flag.FlagSet, args []string, uninstall bool) err
 	if uninstall {
 		roles += " 或 all"
 	}
-	fs.StringVar(&h.role, "role", h.role, roles+"，单一角色可省略")
 	fs.StringVar(&h.dir, "dir", "/opt/hopaxis", "Docker 面板安装目录")
-	fs.BoolVar(&h.native, "native", false, "只处理原生部署")
-	fs.BoolVar(&h.docker, "docker", false, "只处理 Docker 部署")
 	fs.BoolVar(&h.check, "check", false, "仅检查并预览，不停机或提交任务")
-	fs.BoolVar(&h.yes, "yes", false, "已确认当前范围和中断风险，跳过交互确认")
+	cleanup := fs.Name() == "hopaxis cleanup"
+	if cleanup {
+		fs.BoolVar(&h.yes, "yes", false, "跳过交互确认，仅清理受管残留。无安装记录的正式版镜像须另行交互确认")
+	} else {
+		fs.StringVar(&h.role, "role", h.role, roles+"，单一角色可省略")
+		fs.BoolVar(&h.native, "native", false, "只处理原生部署")
+		fs.BoolVar(&h.docker, "docker", false, "只处理 Docker 部署")
+		fs.BoolVar(&h.yes, "yes", false, "已确认当前范围和中断风险，跳过交互确认")
+	}
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if cleanup && h.role != "" {
+		return errors.New("cleanup 仅支持 --check、--yes 和 --dir，清空角色数据请使用 uninstall")
 	}
 	if h.role == "panel" {
 		h.role = "controller"
 	}
-	if h.native && h.docker || !filepath.IsAbs(h.dir) || filepath.Clean(h.dir) != h.dir || h.dir == "/" ||
-		h.role != "" && h.role != "controller" && h.role != "node" && !(uninstall && h.role == "all") {
-		return errors.New("请指定 " + roles + "，使用规范的绝对安装目录，仅选择一种部署方式")
+	if !filepath.IsAbs(h.dir) || filepath.Clean(h.dir) != h.dir || h.dir == "/" {
+		return errors.New("--dir 需要规范的绝对安装目录，不能使用根目录")
+	}
+	if h.native && h.docker || h.role != "" && h.role != "controller" && h.role != "node" && !(uninstall && h.role == "all") {
+		return errors.New("请指定 " + roles + "，仅选择一种部署方式")
 	}
 	return nil
 }
@@ -88,15 +98,15 @@ func pythonForLifecycle() (string, error) {
 
 func localUninstall(fs *flag.FlagSet, args []string) error {
 	var h hostCommand
-	purge := fs.Bool("purge", false, "永久删除所选角色的受管数据、凭据和安装文件，最后一个角色会尝试清理已登记的共享程序")
+	var purge bool
+	cleanup := fs.Name() == "hopaxis cleanup"
+	if !cleanup {
+		fs.BoolVar(&purge, "purge", false, "永久删除所选角色的受管数据、凭据和安装文件，清理闲置的受管镜像，最后一个角色还会尝试清理共享程序")
+	}
 	if err := h.parse(fs, args, true); err != nil {
 		return err
 	}
-	cleanup := fs.Name() == "hopaxis cleanup"
-	if cleanup && (h.role != "" || *purge || h.native || h.docker) {
-		return errors.New("cleanup 仅支持 --check、--yes 和 --dir，清空角色数据请使用 uninstall")
-	}
-	if *purge && h.yes && h.role == "" {
+	if purge && h.yes && h.role == "" {
 		return errors.New("非交互清空必须指定角色，例如 hopaxis uninstall node --purge --yes")
 	}
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
@@ -112,7 +122,7 @@ func localUninstall(fs *flag.FlagSet, args []string) error {
 	} else {
 		opts = append(opts, "lifecycle", h.role, h.dir)
 	}
-	for key, on := range map[string]bool{"purge": *purge, "yes": h.yes, "check": h.check, "native": h.native, "docker": h.docker} {
+	for key, on := range map[string]bool{"purge": purge, "yes": h.yes, "check": h.check, "native": h.native, "docker": h.docker} {
 		if on {
 			opts = append(opts, key)
 		}

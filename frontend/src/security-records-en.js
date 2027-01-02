@@ -51,7 +51,7 @@ export const securityLabels = {
     'A storage problem or upload backlog needs attention. Expand for details.',
   独立审计服务器: 'Dedicated archive server',
   控制器本机: 'Controller disk',
-  已上报: 'Uploaded',
+  已上传: 'Uploaded',
   写入失败: 'Write failed',
   '该节点离线，恢复连接后才能查询本地记录。':
     'This node is offline. Local history will be available after it reconnects.',

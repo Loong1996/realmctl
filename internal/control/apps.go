@@ -14,6 +14,7 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/nativepack"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
 // Native workers are either linked or pinned at build time. An application
@@ -46,9 +47,10 @@ var appDefinitions = []appDefinition{
 const appKey = "application-center/v1"
 
 type appConfig struct {
-	Revision int64             `json:"revision"`
-	Status   map[string]string `json:"status"`
-	Hidden   []string          `json:"hidden,omitempty"`
+	Revision int64                `json:"revision"`
+	Status   map[string]string    `json:"status"`
+	Hidden   []string             `json:"hidden,omitempty"`
+	Menu     spec.MenuPreferences `json:"menu,omitzero"`
 }
 type appSnapshot struct {
 	appConfig
@@ -284,14 +286,15 @@ func (s *Server) mountApps(core *http.ServeMux) http.Handler {
 }
 
 type appCommand struct {
-	Action   string   `json:"action"`
-	ID       string   `json:"id"`
-	Revision int64    `json:"revision"`
-	Hidden   []string `json:"hidden"`
+	Action    string   `json:"action"`
+	ID        string   `json:"id"`
+	Revision  int64    `json:"revision"`
+	Hidden    []string `json:"hidden"`
+	Favorites []string `json:"favorites"`
 }
 
 func appResponse(c appConfig) map[string]any {
-	return map[string]any{"revision": c.Revision, "status": c.Status, "hidden": c.Hidden, "apps": appDefinitions}
+	return map[string]any{"revision": c.Revision, "status": c.Status, "hidden": c.Hidden, "menu": c.Menu, "apps": appDefinitions}
 }
 func (s *Server) appRoutes(mux *http.ServeMux) {
 	if nativepack.Split {
@@ -350,6 +353,13 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	})
 }
 
+func (c appConfig) next() appConfig {
+	c.Revision++
+	c.Status = maps.Clone(c.Status)
+	// Hidden and Favorites are immutable in snapshots. Replace whole lists on edit.
+	return c
+}
+
 func (s *Server) changeApps(cmd appCommand) (any, error) {
 	s.apps.gate.Lock()
 	defer s.apps.gate.Unlock()
@@ -357,19 +367,28 @@ func (s *Server) changeApps(cmd appCommand) (any, error) {
 	if old.Revision != cmd.Revision {
 		return nil, problem(409, "应用设置已更新，请刷新后重新确认")
 	}
-	cfg := appConfig{old.Revision + 1, maps.Clone(old.Status), slices.Clone(old.Hidden)}
+	cfg := old.next()
 	i := slices.IndexFunc(appDefinitions, func(d appDefinition) bool { return d.ID == cmd.ID })
 	switch cmd.Action {
-	case "menu":
-		if len(cmd.Hidden) > 96 {
-			return nil, problem(400, "过多隐藏项")
+	case "menu", "favorites":
+		pages := cmd.Hidden
+		if cmd.Action == "favorites" {
+			pages = cmd.Favorites
 		}
-		for j, page := range cmd.Hidden {
-			if page == "apps" || page == "routes" || page == "settings" || page == "staff" || len(page) > 40 || page == "" || strings.Trim(page, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || slices.Contains(cmd.Hidden[:j], page) {
-				return nil, problem(422, "该菜单项不可隐藏或已重复")
+		if len(pages) > 96 {
+			return nil, problem(400, "菜单项过多")
+		}
+		for j, page := range pages {
+			fixed := page == "apps" || page == "settings" || (cmd.Action == "menu" && (page == "routes" || page == "staff"))
+			if fixed || len(page) > 40 || page == "" || strings.Trim(page, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || slices.Contains(pages[:j], page) {
+				return nil, problem(422, "菜单项无效或已重复")
 			}
 		}
-		cfg.Hidden = slices.Clone(cmd.Hidden)
+		if cmd.Action == "favorites" {
+			cfg.Menu.Favorites = slices.Clone(pages)
+		} else {
+			cfg.Hidden = slices.Clone(pages)
+		}
 	case "light", "full":
 		cfg.Status = appDefaults(cmd.Action).Status
 	case "install", "enable", "disable", "remove":

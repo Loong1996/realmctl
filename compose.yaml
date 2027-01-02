@@ -1,6 +1,6 @@
 name: hopaxis
 x-runtime: &runtime
-  image: ${HOPAXIS_IMAGE:-ghcr.io/loong1996/hopaxis:2.17.0}
+  image: ${HOPAXIS_IMAGE:-ghcr.io/loong1996/hopaxis:2.18.0}
   restart: unless-stopped
   read_only: true
   cap_drop: [ALL]

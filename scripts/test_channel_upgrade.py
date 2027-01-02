@@ -170,7 +170,7 @@ def exercise(options, engine, pw):
         api("login", {"password": password})
         for name in names:
             procs[name] = launch_node(options.binary, name)
-        wait(lambda: ready("v2.17.0"), "upgraded enrollment")
+        wait(lambda: ready("v2.18.0"), "upgraded enrollment")
         open_page()
         btn = lambda k: loc(f'[data-record-action="link-{k}"]')
         assert all(btn(n).is_enabled() for n in names)
@@ -215,7 +215,7 @@ def exercise(options, engine, pw):
         choose(1, "tcp://" + stream)
         wait(lambda: api()["live"]["saved"]["mode"] == "tcp", "no tcp switch", 35)
         restart("saved")
-        wait(lambda: api()["live"]["saved"]["mode"] == "tcp" and ready("v2.17.0"), "TCP reboot")
+        wait(lambda: api()["live"]["saved"]["mode"] == "tcp" and ready("v2.18.0"), "TCP reboot")
         choose(2, "")
         wait(lambda: api()["live"]["saved"]["version"] == 3, "restore failed", 35)
         assert api()["live"]["saved"]["mode"] == "mtls"

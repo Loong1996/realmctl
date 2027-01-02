@@ -5,7 +5,7 @@
 标准 Linux 一键 Docker 面板从 v2.15.0 起统一安装和升级控制器、宿主机命令与独立监管服务。v2.14.0 的用户在旧版更新中心先勾选同步升级宿主组件。旧版命令不全或监管服务未接入时，在默认目录的面板宿主机核实发行来源和备份后，运行一次统一升级。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.17.0/install.sh | sudo sh -s -- --upgrade-panel
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.0/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 
@@ -61,16 +61,16 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/install.sh |
 
 | 只读预检 | 查看范围 |
 | --- | --- |
-| `sudo hopaxis uninstall controller --purge --check` | 面板容器、专属卷、安装记录以及共享文件候选清单 |
+| `sudo hopaxis uninstall controller --purge --check` | 面板容器、专属卷、安装记录、镜像清理或保留原因及共享文件候选清单 |
 | `sudo hopaxis uninstall all --purge --check` | 本机安装器识别的全部角色 |
-| `sudo hopaxis cleanup --check` | 所有角色清空后遗留的命令、驱动、登记记录及受管历史镜像 |
+| `sudo hopaxis cleanup --check` | 所有角色清空后遗留的命令、驱动、登记记录、受管镜像及可单独确认的旧版镜像 |
 
 `sudo hopaxis cleanup` 仅用于没有服务和保留数据的机器。执行前会显示清单并要求确认。清理范围包括 `/usr/local/bin/hopaxis`、`hopaxis-cli`、`hopaxis-manage` 及可核验的配套文件。缺少登记记录时只认已核对发行清单的官方旧版二进制。检测到正在使用的角色、挂载或程序会停止。手动修改的文件、外部数据库、自定义更新源、系统依赖及网络恢复记录不会强删，按终端列出的路径核对。
 
 若旧命令已经消失，可用同版安装器独立预检，无需重装。确认已核实目标和备份后，移除下方的 `--check` 进行交互式清理。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.17.0/install.sh | sudo sh -s -- --cleanup --check
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.18.0/install.sh | sudo sh -s -- --cleanup --check
 ```
 
 空间估算使用可读取的文件占用，排除共享镜像和不可计量的卷。彻底卸载后会复查已知路径和历史镜像。仍有其他角色时共享程序保留至最后一个角色清空。
@@ -80,7 +80,7 @@ sudo hopaxis uninstall --check
 sudo hopaxis uninstall node
 ```
 
-默认停止并移除对应服务，保留配置和数据供重装。下面的 `--purge` 会**永久删除数据**，包括该机所选角色的数据库、凭据、版本和安装记录，以及 Docker 部署的专属数据卷。先将备份复制到待删目录和卷以外的位置，核实可恢复，再按需要**只选一条**。`all` 仅针对本机安装器识别到的角色，远程节点需在各自宿主机操作。
+默认停止并移除对应服务，保留配置、数据和 Docker 镜像供同版离线重装。下面的 `--purge` 会**永久删除数据**，包括该机所选角色的数据库、凭据、版本和安装记录，以及 Docker 部署的专属数据卷。先将备份复制到待删目录和卷以外的位置，核实可恢复，再按需要**只选一条**。`all` 仅针对本机安装器识别到的角色，远程节点需在各自宿主机操作。
 
 ```sh
 sudo hopaxis uninstall node --purge
@@ -92,7 +92,26 @@ sudo hopaxis uninstall all --purge
 
 清空原生节点会一并删除其专属数据目录内的更新缓存，独立 Docker 节点的缓存随专属数据卷删除。Compose 部署在停止受管更新服务并核对安装归属后，还会清理版本清单、镜像缓存、节点校验记录和更新通信文件。遇到自建 `source.env` 时保留该文件和可能共享的缓存。目录中有其他文件时不会递归删除，重装前请按终端提示核对。
 
-最后一个角色移除后，会尝试清理本机安装器登记的共享程序和驱动。Docker 还会按安装或更新记录中的镜像 ID 尝试移除未被容器引用的正式版镜像。其他受管卷仍在、镜像另有自定义标签或身份不符时跳过。只清理与该机节点身份一致、已经停用且没有挂起任务和恢复记录的宿主网络服务数据。保留外部数据库、手工配置、系统软件包和账号、第三方证书、共享镜像、宿主机网络调优及恢复记录。准备废弃的节点请在管理后台另行撤销身份。自建 Compose 项目和手工部署需按自己的安装清单清理。
+最后一个角色移除后，会尝试清理本机安装器登记的共享程序和驱动。只清理与该机节点身份一致、已经停用且没有挂起任务和恢复记录的宿主网络服务数据。保留外部数据库、手工配置、系统软件包和账号、第三方证书、共享镜像、宿主机网络调优及恢复记录。准备废弃的节点请在管理后台另行撤销身份。自建 Compose 项目和手工部署需按自己的安装清单清理。
+
+### Docker 镜像核查与清理
+
+| 操作 | 镜像处理 |
+| --- | --- |
+| 保留数据卸载 | 保留原镜像和卷。`reinstall` 不联网拉取镜像 |
+| 彻底卸载 | 预检显示镜像 ID、版本、标签或保留原因。等本次所有角色的容器和专属卷移除后，按安装和更新记录复查闲置的正式版镜像。最后一个角色清空后再检查宿主更新服务留下的旧镜像 |
+| 独立清理历史残留 | 所有角色清空后先执行 `sudo hopaxis cleanup --check`。核对清单，再交互执行 `sudo hopaxis cleanup`。无安装记录且仅保留正式版本标签的镜像可能由用户手工拉取，须单独输入 `DELETE hopaxis release-images` 才会清理。直接回车或 `--yes` 都保留这类镜像 |
+
+仍有其他受管数据卷、运行中或已停止的容器引用、其他标签或仓库引用时，镜像会保留。开发版、身份不符或无法核实的镜像也会保留。托管数据库使用通用的 `mysql:8.4` 和 `postgres:17-alpine` 镜像，删除数据库容器及专属卷后仍保留这些镜像。命令不会全局清理或强制删除。
+
+可用以下只读命令核对镜像和引用它的容器。将 `<镜像ID>` 换为上一步列出的完整 ID。
+
+```sh
+sudo docker image ls --no-trunc --filter 'reference=ghcr.io/loong1996/hopaxis:*' --filter 'reference=hopaxis-local-update:*'
+sudo docker container ls --all --filter 'ancestor=<镜像ID>'
+```
+
+旧版命令和随安装保存的维护工具只具备对应版本的清理能力。若宿主命令已随卸载移除，可在**已核验的新版源码目录**用 `sudo python3 -I -B scripts/hopaxis-manage-linux.py cleanup /opt/hopaxis check` 预检，确认范围后去掉最后的 `check` 交互清理。使用自定义面板目录时请替换路径。
 
 ### 缺少依赖时
 
@@ -186,10 +205,10 @@ sudo hopaxis-manage --docker-node node menu
 
 | 命令 | 范围与结果 |
 | --- | --- |
-| `uninstall` | 默认保留数据。移除选中原生服务，或移除安装器登记的已停止容器。保留配置、身份、卷、安装记录和共享工具 |
+| `uninstall` | 默认保留数据。移除选中原生服务，或移除安装器登记的已停止容器。保留配置、身份、卷、原镜像、安装记录和共享工具 |
 | `reinstall` | 原生使用经核验的同版安装包。容器仅使用已记录的本机镜像和原卷，可从已停止或保留卸载状态重建，禁拉取、禁构建。重建后仍需启动和验证 |
-| `purge` | 永久删除单个角色。要求输入含角色和实际目录或项目及卷名的完整确认语。其他输入、空回车、非终端均取消。原生已保留卸载的服务先按原版重装并停机，再选清理 |
-| `hopaxis-manage cleanup` | 所有角色均移除后单独确认删除受管共享程序、外置驱动、安装助手、全局命令及对应校验记录。发现本机角色、受管卷、更新目录、在用程序或文件被改写时停止。不会移除系统包、系统账号、镜像或手工文件 |
+| `purge` | 永久删除单个角色，清理本角色记录中闲置的受管镜像。要求输入含角色和实际目录或项目及卷名的完整确认语。其他输入、空回车、非终端均取消。原生已保留卸载的服务先按原版重装并停机，再选清理 |
+| `hopaxis-manage cleanup` | 所有角色均移除后单独确认清理受管共享程序、外置驱动、安装助手、全局命令、对应校验记录及[历史镜像](#docker-镜像核查与清理)。发现本机角色、受管卷、更新目录、在用程序或文件被改写时停止。保留系统包、系统账号和手工文件 |
 
 例如，一键面板保留数据重装可在交互终端分步执行。每次先核实显示的完整容器 ID 和目标。
 
@@ -202,7 +221,7 @@ sudo bash ./install-panel-docker.sh status --dir /opt/hopaxis
 ```
 
 - **原生清理** 会列出本角色整个私有数据目录、已知配置、安装器写入的覆盖项和接入记录。检查目录来源、数据库独占锁、挂载点、服务状态与文件归属。跨角色链接、额外挂载、自定义覆盖或受管更新记录会阻止永久清理。证书等文件若放在角色数据目录内，也会被删除。
-- **容器清理** 逐一核对安装标记、镜像 ID、角色命令、权限、项目工作目录、Compose 摘要、实际读写挂载与卷使用者。面板使用 `hopaxis-panel-data` 以及启用缓存时的 `hopaxis-panel-packages`，Node 使用 `hopaxis-node-data`。只删除对应的独占本地卷、面板空项目网络和已列出的安装文件。Node 的两处只读凭据绑定必须匹配。任意宿主目录挂载、外部卷驱动、共享卷、旧版缺少摘要的 Compose Node、容器被替换或修改 YAML 时拒绝接管。保留卸载后需保管好原目录、镜像、卷和 `.removed` 记录。Docker 操作分步执行，中途失败请先核对剩余卷和备份，勿盲目初始化空库。
+- **容器清理** 逐一核对安装标记、镜像 ID、角色命令、权限、项目工作目录、Compose 摘要、实际读写挂载与卷使用者。面板使用 `hopaxis-panel-data` 以及启用缓存时的 `hopaxis-panel-packages`，Node 使用 `hopaxis-node-data`。清理对应的独占本地卷、面板空项目网络、已列出的安装文件和核实无引用的受管镜像。Node 的两处只读凭据绑定必须匹配。任意宿主目录挂载、外部卷驱动、共享卷、旧版缺少摘要的 Compose Node、容器被替换或修改 YAML 时拒绝接管。保留卸载后需保管好原目录、镜像、卷和 `.removed` 记录。Docker 操作分步执行，中途失败请先核对剩余卷和备份，勿盲目初始化空库。
 
 ## 离线改密
 

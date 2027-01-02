@@ -56,7 +56,9 @@ def exercise(page, origin, admin, password, errors):
         menu = loc(".ql-quick:not([open]) summary:visible")
         if mobile and menu.count():
             menu.click()
-        loc(tools + f'[data-do="{name}"]').click()
+        # Desktop refresh is the last-sync control in the content footer.
+        scope = ".content > footer " if name == "refresh" and not mobile else tools
+        loc(scope + f'[data-do="{name}"]').click()
 
     def action(name):
         if name in ("refresh", "logout"):

@@ -86,12 +86,18 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 			return
 		}
 		if s.trySend(b) {
-			w.wroteUDP(s, w.flow.up, len(b))
+			w.wroteUDP(s, w.flow.up, len(b), true)
 			return
 		}
 		// Until the worker drains the queue, all later packets must follow
 		// this one, even if the socket becomes writable immediately.
 		s.trySend = nil
+	}
+	// Enqueues are serialized under sessionsMu. A full peer queue should
+	// not allocate, copy a large datagram or reserve node-wide capacity.
+	if s != nil && len(s.send) == cap(s.send) {
+		w.udpStats.failure("queue")
+		return
 	}
 	size := int64(max(len(b), 2048))
 	if w.slots.queued.Add(size) > udpQueuedBytes {
@@ -147,13 +153,20 @@ func (w *worker) udpPeerActive(s *udpSession) bool {
 	return s.ctx.Err() == nil && (policy.AccessGroup == "" || policy.accepts(s.peer.Addr()))
 }
 
-func (w *worker) wroteUDP(s *udpSession, l lane, n int) {
-	s.sample.add(l.down, n)
-	if l.down {
-		w.udpStats.downPackets.Add(1)
-	} else {
-		w.udpStats.upPackets.Add(1)
+func (w *worker) wroteUDP(s *udpSession, l lane, n int, complete bool) {
+	// Count whole datagrams (including successful empty frames) separately
+	// from bytes actually written before a transport error.
+	if complete {
+		if l.down {
+			w.udpStats.downPackets.Add(1)
+		} else {
+			w.udpStats.upPackets.Add(1)
+		}
 	}
+	if n <= 0 {
+		return
+	}
+	s.sample.add(l.down, n)
 	l.permit = s.permit
 	l.add(n)
 	w.recordSource(s.peer.Addr(), l.down, n)
@@ -214,8 +227,9 @@ func (w *worker) runSession(s *udpSession) {
 			}
 			sent, err := w.udp.WriteToUDPAddrPort(buf[:n], s.peer)
 			reservation.finish(sent)
-			w.wroteUDP(s, w.flow.down, sent)
-			if err != nil {
+			complete := err == nil && sent == n
+			w.wroteUDP(s, w.flow.down, sent, complete)
+			if !complete {
 				return
 			}
 		}
@@ -254,9 +268,10 @@ func (w *worker) runSession(s *udpSession) {
 			}
 			n, err := remote.Write(p.b)
 			reservation.finish(n)
-			w.wroteUDP(s, w.flow.up, n)
+			complete := err == nil && n == len(p.b)
+			w.wroteUDP(s, w.flow.up, n, complete)
 			w.release(p)
-			if err != nil {
+			if !complete {
 				return
 			}
 			if attempt != nil && len(s.send) == 0 {

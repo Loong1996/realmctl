@@ -159,6 +159,7 @@ def measure_views(page, engine):
     clicks("group paging", steps)
     clicks("exit groups", ["[data-do=group-kind][data-id=exit_groups]"] * 5)
     expect(page.locator(".group-line").first).to_contain_text("1 个模板 · 20 条线路")
+    menu_item(page, "resources")
     clicks("nodes", [".sidebar [data-do=page][data-id=resources]"] * 5)
     rows, elements = footprint("main", ".inventory-row")
     assert rows == 50 and elements < 1600
@@ -197,10 +198,11 @@ def check_directories(page, click):
     expect(loc(".group-refs")).to_contain_text("反向模板 249")
     click(close)
 
-    click(".sidebar [data-do=page][data-id=resources]")
+    menu_item(page, "resources").click()
+    expect(loc("body.busy")).to_have_count(0)
     expect(loc(".sidebar [data-id=resources] small")).to_have_text("1000")
     picker.select_option("20")
-    click("[data-do=refresh]:visible")
+    click("footer [data-do=refresh]:visible")
     expect(picker).to_have_value("20")
     expect(loc(".inventory-body").last).to_have_attribute("data-id", "exit-249")
     click("[data-do=edit-nodes][data-id=exit-249]")
@@ -218,7 +220,7 @@ def check_directories(page, click):
     expect(loc(".inventory-row")).to_have_count(0)
     expect(loc("[data-catalog-step=next]")).to_be_disabled()
     query.fill("ENTRY-249.example")
-    click("[data-do=refresh]:visible")
+    click("footer [data-do=refresh]:visible")
     expect(query).to_have_value("ENTRY-249.example")
     expect(loc(".inventory-body")).to_have_attribute("data-id", "entry-249")
     click(".inventory-body")
@@ -353,7 +355,7 @@ def exercise(browser, engine):
     click("[data-route-step=next]")
     expect(loc(".service-item").first).to_have_attribute("data-id", "s61")
     click(".service-item[data-id=s91]")
-    click("[data-do=refresh]:visible")
+    click("footer [data-do=refresh]:visible")
     expect(loc("#route-page")).to_have_value("2")
     expect(loc(".service-item[aria-current=true]")).to_have_attribute("data-id", "s91")
     loc("#route-size").select_option("25")
@@ -378,7 +380,7 @@ def exercise(browser, engine):
     expect(loc(".open-line").last).to_have_attribute("data-id", "s10000")
     expect(loc("td[data-column=owner]").last).to_have_text("operator")
     expect(loc("[data-route-step=next]")).to_be_disabled()
-    click("[data-do=refresh]:visible")
+    click("footer [data-do=refresh]:visible")
     expect(loc("#route-page")).to_have_value("200")
     click("[data-do=route-sort][data-id=usage]")
     expect(loc("#route-page")).to_have_value("1")
@@ -413,7 +415,7 @@ def exercise(browser, engine):
     services.insert(1, services.pop())
     services[1]["name"] = "移动后的线路"
     state["nodes"][-4]["exits"][-1]["connected"] = False
-    click("[data-do=refresh]:visible")
+    click("footer [data-do=refresh]:visible")
     expect(loc("#route-page")).to_have_value("1")
     expect(loc(".service-heading h2")).to_have_text("移动后的线路")
     expect(loc(".service-heading .status")).to_have_text("等待回连")
@@ -443,7 +445,7 @@ def exercise(browser, engine):
     state["catalog"]["mappings"] = [
         dict(id=f"m{i}", name=f"映射 {i}", endpoint=f"m{i}.example:443", target="dst.example:443",
              protocol="tcp") for i in range(51)]
-    click("[data-do=refresh]:visible")
+    click(".compact-header [data-do=refresh]:visible")
     expect(loc("#route-page")).to_have_value("2")
     expect(loc(".service-item")).to_have_count(13)
     expect(loc(".route-pages")).to_be_visible()
@@ -457,7 +459,7 @@ def exercise(browser, engine):
     click("[data-catalog-step=next]")
     expect(loc(".inventory-body")).to_have_attribute("data-id", "m50")
     state["catalog"]["mappings"].pop()
-    click("[data-do=refresh]:visible")
+    click(".compact-header [data-do=refresh]:visible")
     expect(loc(".inventory-row")).to_have_count(50)
     expect(loc("#catalog-pages")).to_have_count(0)
     click(".tab-bar [data-id=routes]")
@@ -465,7 +467,7 @@ def exercise(browser, engine):
     # and reset pagination, unlike an ordinary same-account data refresh.
     state = fixture()
     state["staff"] = dict(username="reader", version=1, permissions=["routes.read"])
-    loc("[data-do=refresh]:visible").click()
+    loc(".compact-header [data-do=refresh]:visible").click()
     expect(loc("html")).to_have_class(re.compile(r".*staff-mode.*"))
     expect(loc("#route-page")).to_have_value("1")
     expect(loc(".service-item")).to_have_count(50)
@@ -505,7 +507,7 @@ def exercise(browser, engine):
     page.wait_for_load_state("networkidle")
     assert live_requests
     loc("#catalog-pages select").select_option("20")
-    click("[data-do=refresh]:visible")
+    click("footer [data-do=refresh]:visible")
     expect(loc("[data-host-filter]")).to_have_value("group/倒序")
     expect(loc("#host-list .inventory-body").last).to_have_attribute("data-id", "entry-000")
     assert not errors, errors

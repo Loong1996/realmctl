@@ -66,7 +66,9 @@ def applications(page):
     assert not data["status"], data["status"]
     disabled = {key for app in data["apps"] for key in app.get("pages", [])}
     assert {"commerce", "payments", "observe", "dns"} <= disabled
-    assert set(api(page, "state")["disabled_pages"]) == disabled
+    # Audit is installed separately from the 13 built-in applications.
+    assert set(api(page, "state")["disabled_pages"]) == disabled | {"security-records"}
+    expect(loc(".sidebar [data-id=security-records]")).to_have_count(0)
     sidebar = set(loc(".sidebar [data-id]").evaluate_all("els => els.map(e => e.dataset.id)"))
     assert {"routes", "resources", "traffic", "activity", "apps"} <= sidebar
     assert not sidebar.intersection({"plugins", "market", "themes", "features"})

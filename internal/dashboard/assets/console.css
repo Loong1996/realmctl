@@ -26,8 +26,39 @@ main {outline:none}
 .feature-jump:hover,.feature-jump[aria-current=page] {background:var(--rail-active);color:var(--accent)}
 .feature-jump .icon {width:17px;height:17px}
 .feature-jump kbd {margin-left:auto; font:500 11.5px/1.5 system-ui; white-space:nowrap}
+/* One native scrollport for every category. Reserve the hit area even
+   when its thumb is transparent, so hovering never reflows the labels. */
 .nav-scroll {
-  flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 4px 12px; margin:0 -4px; scrollbar-width:thin;
+  flex:1; min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden;
+  overscroll-behavior:contain; overflow-anchor:none; padding:0 4px 8px; margin:0 -4px;
+  scroll-padding:13px;
+}
+@media (forced-colors:none) {
+  .nav-scroll {
+    --nav-thumb:transparent;
+    scrollbar-width:thin; scrollbar-color:var(--nav-thumb) transparent;
+  }
+
+  .nav-scroll[data-before] {--edge-start:transparent}
+  .nav-scroll[data-after] {--edge-end:transparent}
+  .nav-scroll:is([data-before],[data-after]) {
+    /* The second layer leaves the native scrollbar unmasked. */
+    mask-image:linear-gradient(var(--edge-direction,to bottom),var(--edge-start,#000),#000 var(--edge-depth,13px),#000 calc(100% - var(--edge-depth,13px)),var(--edge-end,#000)),linear-gradient(#000,#000);
+    mask-repeat:no-repeat;mask-size:100% 100%,8px 100%;mask-position:0 0,100% 100%
+  }
+  :root[data-theme-layout=top] .nav-scroll:is([data-before],[data-after]) {
+    --edge-direction:to right;--edge-depth:22px;mask-size:100% 100%,100% 8px;scroll-padding:0 22px
+  }
+  .nav-scroll:hover {--nav-thumb:color-mix(in srgb,var(--hint) 60%,transparent)}
+  @supports selector(::-webkit-scrollbar) {
+    .nav-scroll {scrollbar-width:auto;scrollbar-color:auto}
+    .nav-scroll::-webkit-scrollbar {width:8px;height:8px;background:transparent}
+    .nav-scroll::-webkit-scrollbar-track,.nav-scroll::-webkit-scrollbar-corner {background:transparent}
+    .nav-scroll::-webkit-scrollbar-thumb {
+      background:var(--nav-thumb);background-clip:padding-box;border:2px solid transparent;border-radius:8px;
+    }
+    .nav-scroll::-webkit-scrollbar-thumb:hover,.nav-scroll::-webkit-scrollbar-thumb:active {background-color:var(--accent)}
+  }
 }
 .nav-group {margin-top:20px}
 .nav-group:first-child {margin-top:10px}
@@ -66,6 +97,7 @@ main {outline:none}
 .panel-version i[data-release=important]{color:#e0474f}
 :root[data-theme-layout=top] .side-base .base-tools{container-type:normal;gap:6px}
 :root[data-theme-layout=xboard] :is(.panel-version,.quick-language button:not([aria-pressed=true])){color:#e5edff}
+:root[data-theme-layout=xboard] .quick-language button[aria-pressed=true]{background:var(--xb-current);color:#fff}
 @container(max-width:193px){
  .base-tools>.tools {padding-inline:2px}
  .base-tools>.tools .tool {width:24px}
@@ -383,7 +415,7 @@ footer .status {display:none}
 .feature-groups .module-group h2:has(.menu-toggle) {margin:0}
 .feature-groups .menu-toggle {min-height:44px;font-size:16px}
 .feature-groups .menu-toggle:hover {color:var(--accent)}
-:root[data-theme-layout=top] .sidebar .nav-group h2:has(.menu-toggle) {display:block}
+:root[data-theme-layout=top] .sidebar .nav-group h2:has(.menu-toggle) {display:flex;align-items:center}
 :root[data-theme-layout=top] .sidebar .nav-group .menu-items {display:flex;padding:0}
 :root[data-theme-layout=top] .sidebar .nav-group .menu-items button {padding-inline:10px}
 
@@ -416,4 +448,81 @@ footer .status {display:none}
   .topology[data-access=true] .lane {min-width:139px;flex-basis:139px}
   .acl-slot .acl-port {padding:7px}
   .acl-addr code {font-size:11.5px}
+}
+
+/* The common section and the category list share one accordion. */
+.nav-scroll .nav-group h2:has(.menu-toggle) {display:flex;align-items:center;gap:2px}
+.nav-scroll .nav-group .menu-toggle {flex:1;min-width:0}
+.nav-scroll .menu-toggle .favorite-count {flex:none;white-space:nowrap;font-size:11px;font-weight:550;color:var(--hint);margin-left:0}
+.sidebar .nav-scroll .menu-toggle[aria-expanded=true] {color:var(--accent-ink)}
+.nav-scroll .menu-toggle:not([data-current=""])[aria-expanded=false] {background:var(--hover)}
+.nav-scroll :focus-visible,.feature-favorites :focus-visible {outline-offset:-2px}
+.nav-scroll .nav-group button.favorite-edit,.feature-favorites .favorite-edit {
+  flex:none;display:grid;place-items:center;width:31px;min-height:31px;height:31px;
+  border-radius:10px;padding:0;color:var(--hint);margin:0
+}
+.nav-scroll .nav-group button.favorite-edit .icon,.feature-favorites .favorite-edit .icon {width:15px;height:15px;color:inherit}
+.nav-scroll .nav-group button.favorite-edit:hover,.feature-favorites .favorite-edit:hover {color:var(--accent-ink);background:var(--hover)}
+@media(prefers-reduced-motion:no-preference) {
+  .nav-scroll .menu-toggle>.icon:last-child,.feature-browser .menu-toggle>.icon:last-child {transition:transform .18s ease}
+  .nav-scroll[data-touched] .menu-items:not([hidden]),.feature-browser[data-accordion] .module-group .menu-items:not([hidden]) {animation:nav-open .15s ease-out}
+  @keyframes nav-open {from {opacity:.4;transform:translateY(-3px)}}
+}
+
+.favorites-editor {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.favorites-editor .between {flex-wrap:wrap}
+.favorites-editor .search {width:100%}
+.favorite-row,.favorite-add {display:flex;align-items:center;gap:6px;width:100%;min-height:46px;text-align:start}
+.favorite-row+.favorite-row,.favorite-add+.favorite-add {border-top:var(--line)}
+.favorites-editor :is(.favorite-row,.favorite-add) > .icon {color:var(--accent);width:17px;height:17px}
+.favorites-editor :is(.favorite-row,.favorite-add) > span {flex:1;min-width:0;overflow-wrap:anywhere;margin-inline-start:4px;font-size:14px}
+.favorite-add {padding:8px;border-radius:8px}
+.favorite-add small {display:block;font-size:12px;margin-top:3px}
+.favorite-add:hover {background:var(--hover)}
+.favorite-row .tool {width:33px;height:33px}
+.favorite-row .tool .icon {width:16px;height:16px}
+.feature-browser[data-accordion] .feature-groups {grid-template-columns:minmax(0,1fr);gap:8px}
+.feature-browser .feature-favorites {position:relative;padding:4px 14px;margin:0 0 8px}
+.feature-favorites h2 {margin:0;padding-inline-end:40px}
+.feature-favorites .menu-toggle {min-height:44px}
+.feature-favorites .favorite-edit {position:absolute;top:10px;right:12px}
+.feature-favorites .menu-items {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:4px 0 10px}
+.feature-favorites .menu-items button {
+  background:var(--recess);border-radius:12px;min-height:44px;display:flex;align-items:center;
+  font-size:13.5px;text-align:start;gap:7px;padding:7px 10px;line-height:1.35
+}
+.feature-favorites .menu-items button:hover {background:var(--hover)}
+.feature-favorites .menu-items .icon {width:16px;height:16px;color:var(--accent)}
+@media(min-width:580px) {.feature-favorites .menu-items {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:390px) {.favorite-row {gap:2px}.favorite-row .tool {width:30px}}
+
+/* On short displays leave a category visible below the nine default
+   shortcuts. Keep the header, search and bottom actions out of the list. */
+:root:not([data-theme-layout=top]) .sidebar .nav-group.nav-favorites h2 .menu-toggle {padding-inline:8px;gap:7px}
+:root:lang(en) .sidebar .nav-favorites .menu-toggle .favorite-count {display:none}
+:root:lang(en) .sidebar .nav-group .menu-toggle {font-size:13.5px;gap:7px;letter-spacing:normal;line-height:1.3}
+@media(min-width:1001px) and (max-height:850px) {
+  :root:not([data-theme-layout=top]) .side-panel .brand {padding-block:6px 11px}
+  :root:not([data-theme-layout=top]) .sidebar .nav-group .menu-items button {min-height:33px;padding-block:5px;margin-block:1px}
+  :root:not([data-theme-layout=top]) .sidebar .nav-group h2 .menu-toggle {min-height:36px;padding-block:6px}
+  :root:not([data-theme-layout=top]) .side-panel .preference button {min-height:37px;padding-block:6px}
+  :root:not([data-theme-layout=top]) .side-base {padding-top:6px}
+  :root:not([data-theme-layout=top]) .base-tools {margin-block:4px 1px}
+}
+@media(min-width:1001px) and (max-height:490px) {
+  :root:not([data-theme-layout=top]) .side-panel .brand {display:none}
+  :root:not([data-theme-layout=top]) .side-panel {padding-block:6px}
+}
+
+.feature-row {display:flex;align-items:center;gap:5px}
+.feature-row:has(.module-link[hidden]) {display:none}
+.feature-row+.feature-row {border-top:var(--line)}
+.feature-row .module-link {flex:1;min-width:0}
+.feature-pin {display:grid;place-items:center;color:var(--hint);flex:none;width:34px;height:34px;border-radius:11px}
+.feature-pin:hover,.feature-pin[aria-pressed=true] {color:var(--accent-ink)}
+.feature-pin:hover {background:var(--hover)}
+.feature-pin .icon {width:17px;height:17px}
+.feature-pin[aria-pressed=true] .icon {fill:color-mix(in srgb,currentColor 18%,transparent)}
+@media(hover:hover) and (pointer:fine) {
+  .feature-row:not(:hover,:focus-within) .feature-pin[aria-pressed=false] {opacity:.45}
 }

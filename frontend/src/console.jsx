@@ -3,6 +3,7 @@ export {AdminLogin} from './admin-login.js'
 export {dismissResult} from './feedback.js'
 import {renderRegion} from './react-root.js'
 import {showRouteHealth} from './route-health.js'
+import {revealInRail} from './navigation-rail.js'
 import {toggleMenu} from './menu-fold.js'
 import {PanelSetup, panelWelcome} from './panel-setup.js'
 import {configureJoinAddress} from './join-address.js'
@@ -21,7 +22,7 @@ import {
   report,
   restoreAction,
 } from './sheet.js'
-import {themeTool, setupLanguage} from './console-preferences.js'
+import {themeTool} from './console-preferences.js'
 import './i18n.js'
 import {
   navigation,
@@ -32,6 +33,7 @@ import {
   filterFeatures,
   canOpen,
   currentPage,
+  customizeFavorites,
 } from './navigation.js'
 import {JobFeedback, syncResult, dismissResult, leaveSection} from './feedback.js'
 import {routesPage, watchMaps, filterServices} from './routes.js'
@@ -81,7 +83,6 @@ export function update(data, background = false) {
   if (first) {
     const requested = new URLSearchParams(location.search).get('setup') === '1'
     ui.setup = !data.staff && ui.hasPanelSetup && (requested || ui.requiresSetup)
-    if (ui.setup && ui.requiresSetup) setupLanguage()
   }
   if (ui.setup) return render()
   if (first) showSection(location.hash.slice(1))
@@ -185,7 +186,8 @@ export function render(keep = false, active = document.activeElement, live = fal
   if (!ui.state) return
   if (ui.setup) return renderRegion(shell, <PanelSetup />)
   const openSections = keep && !live ? $$('main details').map(d => d.open) : []
-  const navTop = $('.nav-scroll')?.scrollTop
+  const priorRail = $('.nav-scroll')
+  const previousPosition = priorRail && [priorRail.scrollLeft, priorRail.scrollTop]
   const featureQuery = keep ? $('#feature-search')?.value : ''
   const scroll =
     keep && !live
@@ -209,14 +211,8 @@ export function render(keep = false, active = document.activeElement, live = fal
     if (openSections[i]) d.open = true
   })
   const rail = $('.nav-scroll')
-  if (navTop != null) rail.scrollTop = navTop
-  const selected = $('[aria-current=page]', rail)
-  if (selected && (!keep || navTop == null)) {
-    const row = selected.getBoundingClientRect(),
-      box = rail.getBoundingClientRect()
-    if (row.bottom > box.bottom) rail.scrollTop += row.bottom - box.bottom + 4
-    else if (row.top < box.top) rail.scrollTop -= box.top - row.top + 4
-  }
+  if (previousPosition) rail.scrollTo(...previousPosition)
+  if (!keep || !previousPosition) revealInRail(rail, $('[aria-current=page]', rail))
   if (featureQuery && $('#feature-search')) {
     $('#feature-search').value = featureQuery
     filterFeatures(featureQuery)
@@ -272,6 +268,12 @@ export const actions = {
   batch: openBatch,
   'backup-encrypted': protectedBackup,
   'menu-toggle': toggleMenu,
+  favorites: (_, trigger) =>
+    customizeFavorites(trigger, menu => {
+      if (!ui.state || ui.state.staff) return
+      ui.state.menu = menu
+      render(true, document.activeElement, true)
+    }),
   page: id => changePage(id),
   'back-to-list': () => {
     ui.mobileDetail = false

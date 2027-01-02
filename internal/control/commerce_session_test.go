@@ -65,9 +65,44 @@ func TestPortalRecoveryAndVerifiedEmail(t *testing.T) {
 		return accessJSON(map[string]string{"email": email, "password": "newly-reset-password", "verification_id": p.VerificationID, "verification_code": p.VerificationCode})
 	}
 	fresh := "new@example.test"
+	const credit = 1234
+	settlementCheck(t, h.db.Update(func(tx *sql.Tx) error {
+		return commerceMove(tx, user, "before-email-change", "adjust", "synthetic", credit)
+	}))
+	secondDevice := h.loginCustomer(t, address)
 	verify(fresh)
+	secondDevice.call(t, "GET /portal/state", "", 401)
 	h.guest.call(t, "POST /portal/security/reset", body(address, proof), 403, cookieSetter(cookie))
+	h.guest.call(t, "POST /portal/login", accessJSON(commerceLogin{Email: address, Password: accessPassword}), 401)
 	other = h.loginCustomer(t, fresh)
+	raw, _ := other.call(t, "GET /portal/state", "", 200)
+	state := accessRead[struct {
+		Accounts []directoryCustomer
+		Ledger   []struct {
+			Account string
+			Delta   int64
+		}
+	}](t, raw)
+	if len(state.Accounts) != 1 || state.Accounts[0].ID != user || state.Accounts[0].Email != fresh || state.Accounts[0].Cents != credit {
+		t.Fatal("changing the email must preserve the original account ID and balance")
+	}
+	if len(state.Ledger) != 1 || state.Ledger[0].Account != user || state.Ledger[0].Delta != credit {
+		t.Fatal("the original ledger must stay with the account after an email change")
+	}
+	directory := func(query string) customerPage {
+		t.Helper()
+		body, _ := h.admin.call(t, "POST /commerce/directory", accessJSON(map[string]string{"query": query}), 200)
+		return accessRead[customerPage](t, body)
+	}
+	for _, query := range []string{user, fresh} {
+		found := directory(query)
+		if found.Total != 1 || len(found.Items) != 1 || found.Items[0].ID != user || found.Items[0].Email != fresh {
+			t.Fatal("the account ID and the new email must locate the same customer")
+		}
+	}
+	if directory(address).Total != 0 {
+		t.Fatal("the old address should no longer match this customer")
+	}
 	req.Email = fresh
 	key = securityCodeKey("recover", fresh)
 	// A recovery challenge is revoked even if the account was re-enabled.

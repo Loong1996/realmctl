@@ -1,7 +1,7 @@
 import './renderer.js'
 import {mountRegion} from './react-root.js'
 import {createPortal, flushSync} from './react-dom.js'
-import {$, makeID, input, notice} from './ui.js'
+import {$, makeID, input, notice, setPageLoading} from './ui.js'
 import {request} from './commerce-request.js'
 import {
   yuan,
@@ -434,6 +434,7 @@ function Checkout() {
     }
   }, [session, suspend, run])
   React.useLayoutEffect(() => {
+    if (!view.busy) setPageLoading(false)
     content.inert = !!view.busy
     message.hidden = !view.message
     message.classList.toggle('bad', !!view.bad)

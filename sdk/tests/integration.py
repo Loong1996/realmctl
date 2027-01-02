@@ -304,7 +304,7 @@ def credential_fixture(cert, key):
     body = json.dumps(dict(public, nodes=[private], plan=dict(listeners=listeners), catalog=private_catalog,
                            entry_visibility={"groups": ["private"]}, site_pages=[{"name": "private"}],
                            keys=["hidden"], controller="private", fingerprint="private", staff={},
-                           external_database=True, disabled_pages=[], hidden_pages=[], update_available="test",
+                           external_database=True, disabled_pages=[], hidden_pages=[], menu={"favorites": ["traffic"]}, update_available="test",
                            blocked_relays=["x"])).encode()
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -376,6 +376,10 @@ def controller(tmp, binary):
 def integration(tmp, binary):
     with controller(tmp, binary) as (origin, ca, key, request, read, write):
         reader, writer = [Client(origin, k, ca_file=str(ca)) for k in (read, write)]
+        request("apps", {"revision": request("apps")["revision"], "action": "favorites", "favorites": ["traffic"]})
+        assert request("state")["menu"]["favorites"] == ["traffic"]
+        assert "menu" not in request("state", bearer=read)
+        assert "menu" not in request("state", bearer=write)
         state = reader.state()
         check_schema("State", state)
         assert state["keys"] is None
@@ -439,7 +443,7 @@ def integration(tmp, binary):
             for client in (reader, writer):
                 state = client.state()
                 assert state["keys"] is None and state["fingerprint"] == state["controller"] == ""
-                assert not {"staff", "disabled_pages", "hidden_pages", "external_database", "update_available"}.intersection(state)
+                assert not {"staff", "disabled_pages", "hidden_pages", "menu", "external_database", "update_available"}.intersection(state)
                 assert pins.items() <= state["catalog"]["nodes"][0].items()
                 assert not {"resources", "primary", "gost_wg_grants"}.intersection(state["nodes"][0])
                 drivers = state["nodes"][0]["drivers"]

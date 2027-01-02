@@ -27,4 +27,4 @@ sudo sh ./install.sh controller --lite --offline "$PWD"
 - 直连官方发布页需要本机启动参数 `--allow-official-packages` 或 `HOPAXIS_ALLOW_OFFICIAL_PACKAGES=1`。已有镜像时还须明确设置 `HOPAXIS_MIRROR_ONLY=0` 才允许回源。下载文件名、架构和版本由控制器确定。
 - 安装和每次启动组件前都核对宿主构建时固定的可执行文件 SHA-256。任意上传的脚本、插件清单或市场配置不能注册原生程序。每次调用仅处理一项请求，独立子进程不会继承控制器的环境变量，不开放常驻端口。处理业务必需的目标与单个通道凭据经本机匿名管道传递，不进入参数、审计或公开清单。
 
-完成版本变更后应重新核对新版本的模块。回退使用原版本独立目录。由更新中心切换到标准版时则直接使用其内置实现。源码构建前准备 Go 依赖并校验，通过 `python3 -B scripts/package_lite.py --version v2.17.0 --arch arm64 --out /新的输出目录` 构建。请使用同一批次的主体和模块。
+完成版本变更后应重新核对新版本的模块。回退使用原版本独立目录。由更新中心切换到标准版时则直接使用其内置实现。源码构建前准备 Go 依赖并校验，通过 `python3 -B scripts/package_lite.py --version v2.18.0 --arch arm64 --out /新的输出目录` 构建。请使用同一批次的主体和模块。

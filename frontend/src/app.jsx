@@ -1,16 +1,17 @@
 import {mountRegion, prepareRenderer, emptyRegion} from './react-root.js'
-import {$, $$, button, icon} from './ui.js'
+import {$, $$, button, icon, setPageLoading} from './ui.js'
 import {ui, request, loadState, activeJob} from './state.js'
 import {close, notify, guarded, report} from './sheet.js'
 import {installI18n, setTheme} from './console-preferences.js'
 
 const shell = $('#shell')
-installI18n({ui})
+const appearance = installI18n({ui})
 let epoch = 0
 let pollTimer
 let panel, loading
 
 function login(message = '') {
+  setPageLoading(false)
   panel?.syncStaff(null)
   close()
   document.documentElement.classList.remove('staff-mode')
@@ -69,7 +70,11 @@ function login(message = '') {
       />,
     )
   }
-  $('#password').focus({preventScroll: true})
+  const field = $('#password')
+  // The browser cannot focus a form hidden during the first theme load.
+  appearance.then(() => {
+    if (field.isConnected) field.focus({preventScroll: true})
+  })
 }
 window.addEventListener('session-expired', () => login('会话已过期，请重新登录。'))
 document.addEventListener('submit', event => {
@@ -98,7 +103,12 @@ document.addEventListener('submit', event => {
       } else $('#password').select()
       return
     }
-    await refresh()
+    setPageLoading(true)
+    try {
+      await refresh()
+    } finally {
+      if (!ui.setup) setPageLoading(false)
+    }
   })
 })
 
@@ -120,6 +130,7 @@ function loadConsole() {
   return Promise.all(pending)
 }
 async function loadError() {
+  setPageLoading(false)
   try {
     await prepareRenderer()
   } catch {
@@ -142,7 +153,8 @@ async function loadError() {
       </div>
     </main>,
   )
-  $('[data-do=reload]').focus()
+  const reload = $('[data-do=reload]')
+  appearance.then(() => reload.isConnected && reload.focus())
 }
 
 function schedule() {
@@ -198,6 +210,7 @@ async function refresh(background = false) {
     }
   }
   panel.update(data, background)
+  if (!background && !ui.setup) setPageLoading(false)
   schedule()
 }
 ui.refresh = refresh

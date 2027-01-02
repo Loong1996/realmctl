@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Release tools on relocated trees, fake Docker/systemd/OpenRC and synthetic data only."""
 import contextlib
+import copy
 import hashlib
 import importlib.util
 import io
@@ -21,6 +22,54 @@ SCRIPTS = ROOT / "scripts"
 SHA = "a" * 64
 CID = "c" * 64
 IMAGE = "sha256:" + "b" * 64
+ORIGIN = "ghcr.io/loong1996/hopaxis:"
+LOCAL = "hopaxis-local-update:"
+
+
+class ImageStore:
+    """Only the Docker image and reference queries used during a cleanup."""
+    def __init__(self):
+        self.images, self.users, self.volumes = {}, {}, set()
+        self.removed = []
+
+    def add(self, image, version, *tags):
+        self.images[image] = {
+            "Id": image, "Os": "linux", "RepoTags": list(tags), "Config": {
+                "User": "65532:65532", "Entrypoint": ["/usr/local/bin/hopaxis"],
+                "Labels": {"org.opencontainers.image.title": "HopAxis",
+                           "org.opencontainers.image.source": "https://github.com/Loong1996/HopAxis",
+                           "org.opencontainers.image.version": version},
+            },
+        }
+        return self.images[image]
+
+    def __call__(self, *args):
+        if args == ("volume", "ls", "--quiet", "--filter", "label=io.hopaxis.install"):
+            return "\n".join(self.volumes)
+        if args[:-1] == ("container", "ls", "--all", "--quiet", "--no-trunc", "--filter"):
+            assert args[-1].startswith("ancestor=")
+            return "\n".join(self.users.get(args[-1].split("=")[1], ()))
+        if args[:4] == ("image", "ls", "--no-trunc", "--quiet"):
+            assert args[4:6] == ("--filter", "reference=" + LOCAL + "*")
+            assert args[6:] in ((), ("--filter", "reference=" + ORIGIN + "2.*"))
+            # Do not rely on the engine filter alone for ownership.
+            return "\n".join(self.images)
+        ref = args[-1]
+        image = next((key for key, row in self.images.items() if ref in row["RepoTags"]), ref)
+        if args[:-1] == ("image", "inspect", "--format", "{{json .}}"):
+            if image not in self.images:
+                raise SystemExit("missing")
+            return json.dumps(self.images[image])
+        if args[:-1] == ("image", "rm", "--no-prune"):
+            assert not self.volumes and not self.users.get(image)
+            if ref != image:
+                self.images[image]["RepoTags"].remove(ref)
+            else:
+                assert len(self.images[image]["RepoTags"]) <= 1
+                del self.images[image]
+            self.removed.append(ref)
+            return ""
+        raise AssertionError(args)
 
 
 def helper():
@@ -407,6 +456,30 @@ esac''')
             self.assertIn('HOPAXIS_NODE_PACKAGE_DIR: "/node-packages"', config)
         else:
             self.assertIn('HOPAXIS_NODE_PACKAGE_DIR: ""', config)
+        if cache and not online:
+            h.stub("python3", 'test "$1 $2" = "-I -B"\nshift 3\nprintf "%s\\n" "$@" > "$ROOT/checked"')
+            folder = self.root / "panel"
+            for action in ("uninstall", "purge"):
+                result = subprocess.run(["bash", script, action, "--check", "--dir", folder], env=env,
+                                        capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                expected = ["lifecycle", "controller", str(folder), "docker", "check"]
+                self.assertEqual((self.root / "checked").read_text().splitlines(),
+                                 expected + (["purge"] if action == "purge" else []))
+            # A verified older helper must only receive status, never a purge
+            # action with an option it might not understand.
+            old_helper = b'# task == "panel"\n'
+            old_sums = china.manifest({"hopaxis-manage-linux.py": old_helper})
+            (folder / "hopaxis-panel.py").write_bytes(old_helper)
+            (folder / ".panel-sums").write_bytes(old_sums)
+            journal = folder / ".install"
+            journal.write_text(journal.read_text().replace(china.digest(manifest), china.digest(old_sums)))
+            result = subprocess.run(["bash", script, "purge", "--check", "--dir", folder], env=env,
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("仅显示当前状态", result.stdout)
+            self.assertEqual((self.root / "checked").read_text().splitlines(),
+                             ["panel", "controller", "status", str(folder), "hopaxis-panel"])
 
     def test_explicit_mirror_no_fallback(self):
         self.host.serve(china.MIRROR + "/" + china.VERSION, {**self.files, "SHA256SUMS": china.manifest(self.files)})
@@ -778,8 +851,7 @@ class Lifecycle(unittest.TestCase):
         self.assertTrue(record.exists())
 
     def test_local_command_image_guards(self):
-        self.docker_setup("controller")
-        self.site.images = {IMAGE: "v2.10.0"}
+        h = self.h
         tags = ["ghcr.io/loong1996/hopaxis:2.10.0"]
         for bound, used, extra in ((True,False,False), (False,True,False),
                                    (False,False,True), (False,False,False)):
@@ -794,8 +866,7 @@ class Lifecycle(unittest.TestCase):
                     return json.dumps(dict(Id=IMAGE,RepoTags=tags + (["custom:v1"] if extra else [])))
                 self.assertEqual(args, ("image","rm","--no-prune",IMAGE))
                 return ""
-            self.site.docker = command
-            self.site.cleanup_images()
+            h.remove_images(command, h.preview_images(command, {IMAGE: "v2.10.0"}))
             self.assertEqual(("image","rm","--no-prune",IMAGE) in calls, not (bound or used or extra))
 
     def test_double_tag_cleanup_and_changed_image(self):
@@ -813,8 +884,177 @@ class Lifecycle(unittest.TestCase):
                 self.assertEqual(args[:3], ("image","rm","--no-prune"))
                 removed.append(args[3])
             with contextlib.redirect_stderr(io.StringIO()):
-                h.remove_images(docker, {IMAGE:"v2.14.0"})
+                h.remove_images(docker, h.preview_images(docker, {IMAGE:"v2.14.0"}))
             self.assertEqual(removed, [] if changed else [origin, IMAGE])
+
+    def release_install(self, *, node=False):
+        h, store = self.h, ImageStore()
+        h.DOCKER_SOCKET.touch()
+        instances = [self]
+        self.docker_setup("controller", version="v2.17.0")
+        if node:
+            other = copy.copy(self)
+            other.docker_setup("node", version="v2.13.0", image="sha256:" + SHA, cid="d" * 64)
+            instances.append(other)
+        for instance in instances:
+            site = instance.site
+            store.add(site.image, site.version, site.tag)
+            store.volumes.update(site.volumes.values())
+            store.users[site.image] = {instance.cid}
+
+        def execute(*args, **kw):
+            self.assertEqual(args[0], "docker")
+            self.assertEqual(kw["env"]["DOCKER_HOST"], "unix:///var/run/docker.sock")
+            if args[1] == "image" or args[1:3] == ("volume", "ls") or args[-1].startswith("ancestor="):
+                return store(*args[1:])
+            instance = next((s for s in instances if s.project in args[-1] or args[-1] == s.cid), self)
+            result = instance.docker(*args, **kw)
+            if args[1:3] == ("container", "rm"):
+                store.users[instance.site.image].remove(args[-1])
+            if args[1:3] == ("volume", "rm"):
+                store.volumes.remove(args[-1])
+            return result
+
+        h.run = execute
+        return store
+
+    def test_keep_release_for_reinstall_then_purge(self):
+        h, store = self.h, self.release_install()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            h.lifecycle("controller", str(self.folder), "yes")
+        self.assertIn("离线重装", out.getvalue())
+        self.assertTrue(store.volumes and not self.cid)
+        self.assertFalse(store.removed)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            h.lifecycle("controller", str(self.folder), "purge", "check")
+        self.assertIn(self.site.tag, out.getvalue())
+        self.assertFalse(store.removed)
+        h.lifecycle("controller", str(self.folder), "purge", "yes")
+        self.assertEqual(store.removed, [IMAGE])
+
+    def test_legacy_purge_cleans_recorded_image(self):
+        store = self.release_install()
+        self.target().operate("purge")
+        self.assertEqual(store.removed, [IMAGE])
+
+    def test_saved_panel_tool_can_preview_without_stopping(self):
+        h, store = self.h, self.release_install()
+        self.state = "running"
+        with mock.patch.object(h.os, "geteuid", return_value=0), mock.patch.object(h.os, "umask"), \
+                mock.patch.object(sys, "platform", "linux"), mock.patch.object(h, "__file__", str(self.folder / "hopaxis-panel.py")):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                h.main(["purge", "--check"])
+            self.assertIn(self.site.tag, out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                h.main(["uninstall", "--check"])
+            self.assertIn("离线重装", out.getvalue())
+        self.assertEqual(self.state, "running")
+        self.assertFalse(store.removed or self.deleted)
+        self.assertFalse(list(h.RUN.glob("hopaxis*.lock")))
+
+    def test_batch_reclaims_both_releases_after_last_volume(self):
+        h, store = self.h, self.release_install(node=True)
+        prior = "sha256:" + "e" * 64
+        spare = "sha256:" + "f" * 64
+        store.add(prior, "v2.15.0", LOCAL + prior[7:])
+        store.add(spare, "v2.16.0", ORIGIN + "2.16.0")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            h.lifecycle("all", str(self.folder), "purge", "check")
+        for image in (IMAGE, "sha256:" + SHA, prior):
+            self.assertIn(image, out.getvalue())
+        self.assertNotIn(spare, out.getvalue())
+        self.assertFalse(store.removed)
+        self.assertEqual(len(store.volumes), 3)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            h.lifecycle("all", str(self.folder), "purge", "yes")
+        self.assertCountEqual(store.removed, [IMAGE, "sha256:" + SHA, prior])
+        self.assertIn(spare, err.getvalue())
+        self.assertEqual(list(store.images), [spare])
+
+    def test_unrecorded_releases_need_separate_consent(self):
+        h = self.h
+        store = h.local_docker = ImageStore()
+        h.DOCKER_SOCKET.touch()
+        store.add(IMAGE, "v2.15.0", ORIGIN + "2.15.0")
+        prior = "sha256:" + SHA
+        store.add(prior, "v2.14.0", LOCAL + prior[7:])
+        store.add("sha256:" + CID, "v2.16.0", ORIGIN + "2.16.0")["Config"]["User"] = "root"
+        store.add("sha256:" + "d" * 64, "v2.16.0", "mysql:8.4")
+        store.add("sha256:" + "e" * 64, "v2.16.0", ORIGIN + "2.17.0")
+        store.add("sha256:" + "f" * 64, "v2.16.0", ORIGIN + "2.16.0", "custom:latest")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            h.cleanup_only(self.root, ("check",))
+        self.assertIn("可另行确认清理的镜像", out.getvalue())
+        self.assertIn("存在其他标签", out.getvalue())
+        self.assertFalse(store.removed)
+        with contextlib.redirect_stderr(io.StringIO()):
+            h.cleanup_only(self.root, ("yes",))
+            self.assertEqual(store.removed, [prior])
+            with mock.patch.object(sys.stdin, "isatty", return_value=True), \
+                    mock.patch.object(sys.stderr, "isatty", return_value=True):
+                with mock.patch("builtins.input", return_value=""):
+                    h.cleanup_only(self.root, ())
+                self.assertEqual(store.removed, [prior])
+                with mock.patch("builtins.input", return_value="DELETE hopaxis release-images"):
+                    h.cleanup_only(self.root, ())
+        self.assertEqual(store.removed, [prior, IMAGE])
+
+    def test_legacy_update_source_without_title_requires_exact_local_tag(self):
+        h = self.h
+        store = h.local_docker = ImageStore()
+        h.DOCKER_SOCKET.touch()
+        for suffix in "abcdef":
+            image = "sha256:" + suffix * 64
+            row = store.add(image, "v2.14.0", LOCAL + image[7:])
+            labels = row["Config"]["Labels"]
+            del labels["org.opencontainers.image.title"]
+            if suffix == "a":
+                row["RepoTags"] = [ORIGIN + "2.14.0"]
+            elif suffix == "b":
+                row["RepoDigests"] = ["hopaxis-local-update@" + image]
+            elif suffix == "c":
+                row["RepoTags"] = [LOCAL + SHA]
+            elif suffix == "d":
+                labels["org.opencontainers.image.title"] = "Other"
+            elif suffix == "e":
+                row["Os"] = "windows"
+            elif suffix == "f":
+                del labels["org.opencontainers.image.source"]
+        self.assertEqual(h.image_inventory(include_releases=True), ({IMAGE: "v2.14.0"}, {}))
+        h.cleanup_only(self.root, ("check",))
+        self.assertFalse(store.removed)
+
+    def test_image_rechecks_refs_and_failure_never_forces(self):
+        h = self.h
+        store = ImageStore()
+        detail = store.add(IMAGE, "v2.17.0", ORIGIN + "2.17.0")
+        plan = h.preview_images(store, {IMAGE: "v2.17.0"})
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            store.users[IMAGE] = {CID}
+            h.remove_images(store, plan)
+            store.users.clear()
+            store.volumes.add("other")
+            h.remove_images(store, plan)
+            store.volumes.clear()
+            detail["RepoTags"].append(LOCAL + IMAGE[7:])
+            h.remove_images(store, plan)
+            detail["RepoTags"].pop()
+            detail["RepoDigests"] = ["other/repo@sha256:" + SHA]
+            h.remove_images(store, plan)
+            self.assertFalse(store.removed)
+            detail["RepoDigests"] = []
+            def failing(*args):
+                if args[1] == "rm":
+                    self.assertEqual(args, ("image", "rm", "--no-prune", IMAGE))
+                    raise SystemExit("busy")
+                return store(*args)
+            h.remove_images(failing, plan)
+        for condition in ("已停止的容器", "其他受管数据卷", "标签在预检后", "其他仓库引用", "busy"):
+            self.assertIn(condition, err.getvalue())
+        self.assertFalse(store.removed)
+        detail["RepoTags"] = []
+        h.remove_images(store, h.preview_images(store, {IMAGE: "v2.17.0"}))
+        self.assertEqual(store.removed, [IMAGE])
 
     def test_local_command_docker_running(self):
         self.docker_setup("controller")
@@ -1056,10 +1296,10 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(args, [h.PROGRAM, "bbr-host", "--mode", "native", "--from-config", "--network"])
         self.assertEqual(set(env), {"PATH", "LC_ALL"})
 
-    def docker_setup(self, role, compose=True):
+    def docker_setup(self, role, compose=True, *, version="dev", image=IMAGE, cid=CID):
         h = self.h
         self.project = "hopaxis-panel" if role == "controller" else "hopaxis-node"
-        self.cid = CID
+        self.cid = cid
         self.state = "exited"
         self.changed = ""
         self.deleted = []
@@ -1069,13 +1309,13 @@ class Lifecycle(unittest.TestCase):
             folder.mkdir(mode=0o700)
             config = folder / "compose.yaml"
             config.write_text('    command: ["controller", "--listen", ":9800"]\n')
-            (folder / ".install").write_text(f"{marker} dev light 127.0.0.1 9800 - {SHA} 1 {IMAGE} {h.digest(config)}\n")
+            (folder / ".install").write_text(f"{marker} {version} light 127.0.0.1 9800 - {SHA} 1 {image} {h.digest(config)}\n")
             (folder / ".ready").touch()
             (folder / "admin-password").write_text("synthetic")
         else:
             h.JOURNAL.mkdir(mode=0o700)
-            for key, value in dict(request=f"docker\n{int(compose)}\ndev\namd64\nedge\nhttps://controller\n{SHA}\n\n\n0\n0\n",
-                                   marker=marker, image=IMAGE, ready="", online="", cid=CID, proxy="system").items():
+            for key, value in dict(request=f"docker\n{int(compose)}\n{version}\namd64\nedge\nhttps://controller\n{SHA}\n\n\n0\n0\n",
+                                   marker=marker, image=image, ready="", online="", cid=cid, proxy="system").items():
                 (h.JOURNAL / key).write_text(value)
             secrets = h.CONFIG / ("compose-node" if compose else "docker-node." + marker)
             secrets.mkdir(mode=0o700)
@@ -1122,7 +1362,7 @@ class Lifecycle(unittest.TestCase):
                                    Source=str(d.update_root / "mailbox"), RW=True))
             if self.changed == "mount":
                 mounts[-1]["RW"] = not mounts[-1]["RW"]
-            return json.dumps(dict(Id=self.cid, Image=IMAGE, State={"Status": self.state}, Mounts=mounts,
+            return json.dumps(dict(Id=self.cid, Image=d.image, State={"Status": self.state}, Mounts=mounts,
                                    Config=dict(User="65532:65532", Entrypoint=["/usr/local/bin/hopaxis"], Cmd=d.cmd, Labels=labels,
                                                Env=getattr(self, "bbr_flags", [])),
                                    HostConfig=dict(Privileged=False, ReadonlyRootfs=True, CapDrop=["ALL"],

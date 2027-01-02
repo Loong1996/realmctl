@@ -1,4 +1,4 @@
-import {$, button, icon, notice, details, status, stamp} from './ui.js'
+import {$, button, icon, notice, details, status, stamp, setPageLoading} from './ui.js'
 import {ui, request} from './state.js'
 import {close, guarded} from './sheet.js'
 import {panelHTTPS, approvalFields, approval} from './panel-tls.js'
@@ -6,6 +6,7 @@ import {ListenerFields, listenerPayload, rebuild} from './channel-listeners.js'
 import {t, setLanguage, setTheme} from './i18n.js'
 import {
   previewSetupLayout,
+  setupLanguage,
   useLanguage,
   windowsDesktop,
   windowsFit,
@@ -39,16 +40,15 @@ const titles = [
   '完成设置',
 ]
 const engines = {sqlite: 'SQLite', mysql: 'MySQL', postgres: 'PostgreSQL'}
+const personalApps = ['observe']
 const presets = [
-  ['personal', '个人自用', '线路转发、节点管理和链路监控', ['observe']],
-  ['ix', 'IX 中转管理', '多出口、额度调度、监控和通知', ['observe', 'dns', 'notifications']],
+  ['personal', '个人自用', '管理节点、线路和 IX 中转', personalApps],
   [
     'business',
     '商业运营',
     '用户、套餐、续费、订阅和工单',
     ['commerce', 'accounting', 'tickets', 'bulletins', 'notifications', 'observe'],
   ],
-  ['custom', '自定义', '自行选择内置应用', null],
 ]
 const layouts = [
   ['classic', '经典主题', '/assets/logo.svg'],
@@ -408,15 +408,17 @@ function Site({choice, patch, panel, db}) {
 
 function AppSelection({info, choice, patch}) {
   const {available, apps} = info
-  const allowed = id => available.some(a => a.id === id)
-  const [mode, setMode] = React.useState(
-    () =>
-      presets.find(
-        ([, , , ids]) =>
-          ids && ids.length === choice.enabled.length && ids.every(id => choice.enabled.includes(id)),
-      )?.[0] || 'custom',
-  )
-  const [expanded, setExpanded] = React.useState(false)
+  const recommended = preset => preset[3].filter(id => available.some(a => a.id === id))
+  const selected = presets.find(([id]) => id === choice.use_case)
+  const names = available.filter(a => choice.enabled.includes(a.id)).map(a => t(a.name))
+  // Switching between the two cards should not discard manual changes.
+  const selections = React.useRef({})
+  function choose(preset) {
+    const [id] = preset
+    if (id === choice.use_case) return
+    selections.current[choice.use_case] = choice.enabled
+    patch({use_case: id, enabled: selections.current[id] ?? recommended(preset)})
+  }
   function toggle(id, enabled) {
     const chosen = new Set(choice.enabled)
     if (enabled) {
@@ -430,51 +432,70 @@ function AppSelection({info, choice, patch}) {
   }
   return (
     <>
-      <div className="ps-options">
-        {presets.map(([id, label, hint, ids]) => (
+      <div className="ps-options ps-use-cases">
+        {presets.map(preset => (
           <Choice
-            key={id}
-            label={label}
-            hint={hint}
-            selected={mode === id}
-            disabled={ids?.some(item => !allowed(item))}
-            onSelect={() => {
-              setMode(id)
-              setExpanded(id === 'custom')
-              if (ids) patch({enabled: ids})
-            }}
-          />
+            key={preset[0]}
+            label={preset[1]}
+            hint={preset[2]}
+            selected={selected === preset}
+            disabled={preset[0] === 'business' && !available.some(a => a.id === 'commerce')}
+            onSelect={() => choose(preset)}
+          >
+            <span className="ps-use-icon">{icon(preset[0] === 'personal' ? 'node' : 'people')}</span>
+          </Choice>
         ))}
       </div>
-      {mode === 'custom' ? (
-        <details className="fold" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-          <summary>
-            {t('核对与调整应用')} · {choice.enabled.length} / {available.length}
-          </summary>
-          <div className="ps-checks">
-            {available.map(a => (
-              <label className="check" key={a.id}>
-                <input
-                  type="checkbox"
-                  name="enabled"
-                  value={a.id}
-                  checked={choice.enabled.includes(a.id)}
-                  onChange={e => toggle(a.id, e.target.checked)}
-                />
-                <span>{t(a.name)}</span>
-              </label>
-            ))}
-          </div>
-        </details>
-      ) : (
+      <div className="ps-recommendation">
+        <strong>{t('默认常用入口')}</strong>
         <small>
-          {t('将启用')}　
-          {available
-            .filter(a => choice.enabled.includes(a.id))
-            .map(a => t(a.name))
-            .join(' · ')}
+          {t(
+            choice.use_case === 'personal'
+              ? '线路、节点和监控，另含入口与出口组、端口池和节点调度额度。'
+              : '线路、节点和监控，另含用户与套餐、经营概览和自助转发。',
+          )}
         </small>
-      )}
+        <small>{t('只显示已启用的功能。已编辑的常用入口会保留。')}</small>
+      </div>
+      <details className="fold ps-apps">
+        <summary>
+          {t('自定义应用')} · {choice.enabled.length} / {available.length}
+        </summary>
+        <div className="actions">
+          <button
+            className="btn small"
+            type="button"
+            onClick={() => patch({enabled: available.map(a => a.id)})}
+          >
+            {t('全选可用应用')}
+          </button>
+          <button
+            className="btn small plain"
+            type="button"
+            onClick={() => patch({enabled: recommended(selected)})}
+          >
+            {t('恢复推荐')}
+          </button>
+        </div>
+        <div className="ps-checks">
+          {available.map(a => (
+            <label className="check" key={a.id}>
+              <input
+                type="checkbox"
+                name="enabled"
+                value={a.id}
+                checked={choice.enabled.includes(a.id)}
+                onChange={e => toggle(a.id, e.target.checked)}
+              />
+              <span>{t(a.name)}</span>
+            </label>
+          ))}
+        </div>
+        <small>{t('勾选应用时会自动启用依赖项，取消依赖项会同时取消相关应用。')}</small>
+      </details>
+      <small aria-live="polite">
+        {names.length ? t('将启用') + ' ' + names.join(' · ') : t('仅核心转发')}
+      </small>
       {apps.length !== available.length && notice(t('部分功能缺少本机组件，完成设置后可在应用中心安装。'))}
       <small>{t('未选的应用会停用并保留数据。连接审计需在插件中心单独安装和授权。')}</small>
     </>
@@ -517,6 +538,7 @@ function Summary({info, choice, listeners, otp, secret, setSecret, unchanged, ed
             .filter(Boolean)
             .join(' · '),
         ],
+        [t('使用场景'), t(presets.find(([id]) => id === choice.use_case)[1])],
         [t('启用应用'), names.join(' · ') || t('仅核心转发')],
         [t('两步验证'), otp ? t('已开启') : t('未开启')],
       ])}
@@ -544,12 +566,27 @@ function Summary({info, choice, listeners, otp, secret, setSecret, unchanged, ed
   )
 }
 
+function currentUseCase(catalog) {
+  return catalog.menu?.use_case || (catalog.status.commerce === 'enabled' ? 'business' : 'personal')
+}
 function initialSetup({setup, available, catalog}) {
+  const first = setup.defaults.required
+  if (first && setup.draft.step) {
+    const saved = setup.draft.selection
+    // Older drafts stored only the actual app list, including the former IX preset.
+    return {
+      ...saved,
+      use_case: saved.use_case || (saved.enabled.includes('commerce') ? 'business' : 'personal'),
+    }
+  }
   return {
     name: setup.defaults.name || 'HopAxis',
     zone: setup.defaults.zone || '',
     layout: setup.defaults.layout || 'classic',
-    enabled: available.filter(a => catalog.status[a.id] === 'enabled').map(a => a.id),
+    use_case: first ? 'personal' : currentUseCase(catalog),
+    enabled: available
+      .filter(a => (first ? personalApps.includes(a.id) : catalog.status[a.id] === 'enabled'))
+      .map(a => a.id),
   }
 }
 function Steps({info, source}) {
@@ -559,7 +596,7 @@ function Steps({info, source}) {
   const draft = required && setup.draft.step ? setup.draft : null
   const [step, setStep] = React.useState(draft?.step || 1)
   const [sequence, setSequence] = React.useState(draft?.sequence || 0)
-  const [choice, setChoice] = React.useState(() => draft?.selection || initialSetup(info))
+  const [choice, setChoice] = React.useState(() => initialSetup(info))
   const [secret, setSecret] = React.useState({
     new_password: '',
     repeat: '',
@@ -571,6 +608,7 @@ function Steps({info, source}) {
     choice.name === (setup.defaults.name || 'HopAxis') &&
     choice.zone === (setup.defaults.zone || '') &&
     choice.layout === (setup.defaults.layout || 'classic') &&
+    choice.use_case === currentUseCase(catalog) &&
     info.apps.every(a => (catalog.status[a.id] === 'enabled') === choice.enabled.includes(a.id))
   const [listeners, setListeners] = React.useState(() => {
     const v = draft?.listeners
@@ -581,6 +619,10 @@ function Steps({info, source}) {
     return result
   })
   const edited = listeners.tcp.edited || listeners.http.edited
+  const pendingListeners = () =>
+    required && edited
+      ? {...listenerPayload(listeners), rebuild: rebuild(listeners), interrupt: true}
+      : undefined
   const [otp, setOTP] = React.useState(setup.otp)
   const [pairing, waitForCode] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
@@ -621,10 +663,7 @@ function Steps({info, source}) {
         verifyPassword(secret, required)
         setSecret({...secret, restored: false})
       }
-      const deferred =
-        required && edited
-          ? {...listenerPayload(listeners), rebuild: rebuild(listeners), interrupt: true}
-          : undefined
+      const deferred = pendingListeners()
       if (step === 4 && edited && !required) {
         const saved = await request('/security/listeners', {
           ...listenerPayload(listeners),
@@ -820,7 +859,12 @@ function Steps({info, source}) {
           )}
           <div className="ps-actions">
             {step === 1 && required && (
-              <button type="button" className="btn plain" disabled={busy} onClick={() => source(sequence)}>
+              <button
+                type="button"
+                className="btn plain"
+                disabled={busy}
+                onClick={() => source({step, sequence, selection: choice, listeners: pendingListeners()})}
+              >
                 {sourceLabel('安装方式', 'Installation options')}
               </button>
             )}
@@ -894,7 +938,13 @@ function SetupSource({info, proceed}) {
   const [confirmed, confirm] = React.useState(false)
   const old = choice === 'reuse'
   const restoring = choice === 'import'
-  const storage = db.data_volume || db.data_dir
+  const localStorageLabel = [db.data_volume, db.driver === 'sqlite' ? db.db_path || db.data_dir : db.data_dir]
+    .filter(Boolean)
+    .join(' · ')
+  const storage =
+    db.driver === 'sqlite'
+      ? localStorageLabel
+      : db.db_volume || tr('自备数据库服务器', 'Your database server')
   const options = [
     ...(reuse
       ? [
@@ -946,6 +996,7 @@ function SetupSource({info, proceed}) {
           step: 1,
           sequence: setup.draft.sequence,
           selection: initialSetup(info),
+          listeners: setup.draft.listeners,
         })
         return proceed(draft)
       }
@@ -1054,14 +1105,14 @@ function SetupSource({info, proceed}) {
                     ) +
                     ' · hopaxis-panel-' +
                     driver
-                  : tr('数据位置', 'Storage') + ' · ' + (db.db_volume || storage)}
+                  : tr('数据位置', 'Storage') + ' · ' + (driver === 'sqlite' ? localStorageLabel : storage)}
             </small>
           </div>
         ) : (
           <small className="ps-storage">
             {icon('lock')}
             {old
-              ? engines[db.driver] + ' · ' + (db.db_volume || storage)
+              ? engines[db.driver] + ' · ' + storage
               : tr(
                   '下一步选择目标数据库，并在恢复前核对备份内容。',
                   'Choose a database and inspect the backup before restoring.',
@@ -1105,11 +1156,16 @@ export function PanelSetup() {
   const [selecting, setSelecting] = React.useState(false)
   const [info, setInfo] = React.useState(null)
   const [error, setError] = React.useState('')
+  React.useLayoutEffect(() => {
+    if (info || error) setPageLoading(false)
+  }, [info, error])
   React.useEffect(() => {
     let active = true
     readSetup()
       .then(data => {
         if (active) {
+          if (data.setup.defaults.required)
+            setupLanguage(ui.state.fingerprint, data.setup.draft.step || data.db?.last_switch)
           setInfo(data)
           if (data.setup.trial) guarded(panelHTTPS)
         }
@@ -1138,8 +1194,8 @@ export function PanelSetup() {
     return (
       <Steps
         info={info}
-        source={sequence => {
-          setInfo({...info, setup: {...setup, draft: {...setup.draft, sequence}}})
+        source={draft => {
+          setInfo({...info, setup: {...setup, draft}})
           setSelecting(true)
         }}
       />

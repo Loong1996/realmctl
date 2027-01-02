@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"io"
 	"net"
 	"slices"
 	"testing"
@@ -76,7 +77,7 @@ func TestIXLeaseCancelAndNoReplay(t *testing.T) {
 	x := ixReceiver{tickets: rx.Tickets, result: spec.IXReport{Sources: make([]string, spec.IXSamples), Proofs: make([]string, spec.IXSamples)}}
 	source := ixDestinations(t.Context(), tx)[0]
 	for i, token := range []string{rx.Tickets[0], "", tx.Tickets[0], tx.Tickets[0], tx.Tickets[0] + "0"} {
-		if _, ok := x.accept([]byte(token), source); ok != (i == 2) {
+		if ok, err := x.accept([]byte(token), source, io.Discard.Write); err != nil || ok != (i == 2) {
 			t.Fatal("ticket accepted incorrectly", i)
 		}
 	}
@@ -111,5 +112,19 @@ func TestIXLeaseCancelAndNoReplay(t *testing.T) {
 	tx.Host = "169.254.169.254"
 	if len(ixDestinations(t.Context(), tx)) != 0 {
 		t.Fatal("link-local")
+	}
+}
+
+func TestIXReplyMustCompleteBeforeCountingSample(t *testing.T) {
+	rx, tx := ixTestCommands(t, "tcp4", "127.0.0.1")
+	x := ixReceiver{tickets: rx.Tickets, result: spec.IXReport{Sources: make([]string, spec.IXSamples), Proofs: make([]string, spec.IXSamples)}}
+	source := ixDestinations(t.Context(), tx)[0]
+	for _, reply := range []func([]byte) (int, error){
+		func(b []byte) (int, error) { return len(b) - 1, nil },
+		func(b []byte) (int, error) { return 0, io.ErrClosedPipe },
+	} {
+		if ok, err := x.accept([]byte(tx.Tickets[0]), source, reply); ok || err == nil || x.count != 0 || x.result.Proofs[0] != "" || x.result.Sources[0] != "" {
+			t.Fatal("failed response counted as a completed IX sample")
+		}
 	}
 }

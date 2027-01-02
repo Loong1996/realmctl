@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.hopaxis.mobile" android:versionCode="200170000" android:versionName="2.17.0">
+    package="io.hopaxis.mobile" android:versionCode="200180000" android:versionName="2.18.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>

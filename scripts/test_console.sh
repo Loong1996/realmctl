@@ -9,7 +9,7 @@ for key in $(env | sed -n 's/^\(HOPAXIS_[a-zA-Z0-9_]*\)=.*/\1/p'); do unset "$ke
 export PYTHONDONTWRITEBYTECODE=1
 
 for name in ui modules console_wave group_paths batch batch_tasks ny_import admin_factor staff_ui commerce_extended portal_journey theme_packages \
-    console_start console_settings feature_switches node_settings host_settings theme_preview qinglan navigation bot_signin live_library \
+    console_start console_settings storage_locations feature_switches node_settings host_settings theme_start theme_preview qinglan navigation bot_signin live_library \
     integration_languages v24_i18n v211_i18n step_assistant; do
     python3 "scripts/test_$name.py" --binary "$binary" --browser both
 done

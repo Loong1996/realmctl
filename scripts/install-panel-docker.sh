@@ -54,15 +54,15 @@ help_panel() {
 HopAxis Controller · Linux + Docker Engine + Compose
   bash install-panel-docker.sh install --language zh-CN
   bash install-panel-docker.sh status [--dir /opt/hopaxis] [--language en-US]
-  bash install-panel-docker.sh uninstall   Stop and remove panel, keep settings and volumes
+  bash install-panel-docker.sh uninstall   Remove panel, keep settings, volumes and image for reinstall
   bash install-panel-docker.sh reinstall   Recreate the same version with retained data
-  bash install-panel-docker.sh purge       Delete this panel and its own volumes after confirmation
+  bash install-panel-docker.sh purge       Delete panel, dedicated volumes and unused managed images after confirmation
   --bind IPv4 | [IPv6]   Default 127.0.0.1
   --port PORT            Default 9800
   --advertise https://panel.example.org:9800   Required for remote access
-  --profile light|full   Initial applications, default full
+  --profile light|full   Initial applications before setup, default full. The wizard starts with Personal use.
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
-  --version v2.x.y       Default v2.17.0. Other releases may require --sha256
+  --version v2.x.y       Default v2.18.0. Other releases may require --sha256
   --sha256 HEX           SHA-256 of SHA256SUMS, not of the image
   --mirror https://mirror.example.org/releases     Repeat for fallback
   --offline DIRECTORY    SHA256SUMS and Docker image tar.gz, no downloads
@@ -74,9 +74,9 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --no-node-cache        Disable the writable Node package cache
   --no-auto-check        Skip automatic release checks on a new online install
   --no-updates           Do not enable the host update service for this installation
-  在线新装默认启用全部内置应用和版本检查。标准 Linux root + systemd 自动接入专用更新服务。
-  uninstall 保留配置和卷。reinstall 用原版本重建。purge 会永久删除本面板专属数据，必须核实备份并手动确认。
-  --check                Validate inputs and Docker environment only
+  在线新装默认以全量模式建库并开启版本检查。首次向导默认「个人自用」，完成时应用所选场景。标准 Linux root + systemd 自动接入专用更新服务。
+  uninstall 保留配置、卷和原镜像。reinstall 用原版本重建。purge 会永久删除本面板专属数据并清理闲置的受管镜像，必须核实备份并手动确认。
+  --check                Preflight only. New maintenance tools preview uninstall and purge targets
   安装 --manage 后使用 hopaxis-manage menu 查看状态、持续日志、离线改密、保留重装或卸载。
   仅显式 --time-sync 会启用可用的宿主校时服务。已有策略保持原样。
 支持中文和英文。只安装控制器，不覆盖已有项目，不更改防火墙。旧版升级请查阅迁移说明。
@@ -360,6 +360,16 @@ panel_action() {
         fetch "$helper" 4194304 "$digest"
     fi
     grep -Fq 'task == "panel"' "$stage/$helper" || fail '所选旧版本不支持该维护命令，请使用新版安装脚本。' 'Select a release with panel maintenance support.'
+    if [[ $task == status && $check == 1 && ( $action == uninstall || $action == purge ) ]]; then
+        # Never pass a destructive panel action to an older saved helper.
+        if grep -Fq 'def preview_images(' "$stage/$helper"; then
+            local -a opts=(lifecycle controller "$dir" docker check)
+            if [[ $action == purge ]]; then opts+=(purge); fi
+            env -i PATH="$PATH" python3 -I -B "$stage/$helper" "${opts[@]}"
+            return
+        fi
+        show '旧维护工具仅显示当前状态。请用新版宿主机命令预检卸载范围。' 'Older helper, showing current status only. Use an updated host CLI to preview removal.'
+    fi
     env -i PATH="$PATH" python3 -I -B "$stage/$helper" panel controller "$task" "$dir" "$project"
 }
 prepare_panel_tools() {
@@ -465,7 +475,7 @@ panel_main() {
     project=hopaxis-panel sync_time=0 manage=0
     local updates=1 unit=hopaxis-update-hopaxis-panel-controller.service update_base=/var/lib/hopaxis-updates/hopaxis-panel/controller
     if [[ ${HOPAXIS_ALLOW_UPDATES-1} != 1 ]]; then updates=0; fi
-    version=${HOPAXIS_VERSION:-v2.17.0}
+    version=${HOPAXIS_VERSION:-v2.18.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
     official=https://github.com/Loong1996/HopAxis/releases/download
@@ -555,6 +565,13 @@ panel_main() {
     if [[ -z $pin && $version == v2.15.0 ]]; then pin=4b6aeff0fc3245063977db27a4264f07fc1736758fcb43cb3933986a8ab65293; fi
     if [[ -z $pin && $version == v2.16.0 ]]; then pin=53dc00dd0e7b484d7b7f94664ddadd0b7ab7135a983550223bc52f1e0dfbc4fa; fi
     if [[ -z $pin && $version == v2.17.0 ]]; then pin=350a6510348eb60e0505139980b80b208b840951a7b247f78e4294f1943d2fdc; fi
+    if [[ -z $pin && $version == v2.18.0 && $action == install && $check == 0 &&
+          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
+        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
+            --max-filesize 128 --retry 2 \
+            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
+            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
+    fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
     if [[ $pin || ( $action != status && $check == 0 && ( $action == install || ! -f $dir/hopaxis-panel.py ) ) ]]; then
@@ -580,6 +597,7 @@ panel_main() {
         if [[ $action == uninstall || $action == purge || $action == reinstall ]]; then
             [[ -f $dir/hopaxis-panel.py ]] || fail '预检不下载工具，请先检查本机项目或使用同版维护工具。'
             panel_action status
+            return
         fi
         show "环境检查通过 $arch $tag" "Preflight passed $arch $tag"
         return

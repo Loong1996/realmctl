@@ -118,3 +118,6 @@
 .ticket-filters {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); gap:10px}
 .ticket-note {border-left:3px solid var(--warn); padding:6px 14px}
 .ticket-note p {white-space:pre-wrap; color:var(--ink)}
+.copy-field.account-id {min-width:0}
+.copy-field.account-id textarea {resize:none;white-space:pre;overflow-x:auto;user-select:all}
+.inline:has(.account-id)>.grow {min-width:min(100%,246px)}

@@ -115,3 +115,29 @@ func TestUDPDeadlineCoalescing(t *testing.T) {
 		}
 	})
 }
+
+func TestUDPQueueRejectsBeforeAllocating(t *testing.T) {
+	peer := netip.MustParseAddrPort("127.0.0.1:4555")
+	s := &udpSession{ctx: t.Context(), peer: peer, send: make(chan *datagram, 1)}
+	s.send <- &datagram{b: make([]byte, 2048)}
+	w := &worker{ctx: t.Context(), slots: newSlots(), sessions: map[netip.AddrPort]*udpSession{peer: s}}
+	w.slots.queued.Store(2048)
+	packet := make([]byte, 4096)
+	allocs := testing.AllocsPerRun(100, func() { w.enqueue(peer, packet) })
+	if allocs != 0 || w.slots.queued.Load() != 2048 || len(s.send) != 1 || w.udpStats.dropped.Load() != 101 {
+		t.Fatalf("full queue: %.1f allocations per drop, %d bytes and %d drops", allocs, w.slots.queued.Load(), w.udpStats.dropped.Load())
+	}
+}
+
+func TestUDPPacketCountsExcludeFailedWrites(t *testing.T) {
+	w := &worker{slots: newSlots()}
+	s := &udpSession{sample: w.udpStats.begin()}
+	defer s.sample.finish()
+	w.wroteUDP(s, lane{}, 0, false)
+	w.wroteUDP(s, lane{down: true}, 3, false)
+	w.wroteUDP(s, lane{}, 0, true)
+	w.wroteUDP(s, lane{down: true}, 7, true)
+	if w.udpStats.upPackets.Load() != 1 || w.udpStats.downPackets.Load() != 1 || w.udpStats.down.Load() != 10 {
+		t.Fatal("incomplete datagrams must not inflate packet counters or discard written bytes")
+	}
+}

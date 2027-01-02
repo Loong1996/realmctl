@@ -22,7 +22,7 @@ func TestMandatoryPanelSetupResumesAndGuards(t *testing.T) {
 	admin.call(t, "POST /plans", `{}`, 428)
 	p.guest.call(t, "GET /setup/status", "", 401)
 	p.guest.call(t, "POST /setup/progress", `{}`, 401)
-	progress := setupCheckpoint{Step: 2, Selection: setupSelection{Name: "青岚", Zone: "Asia/Shanghai", Layout: "classic", Enabled: []string{"observe", "accounting"}}}
+	progress := setupCheckpoint{Step: 2, Selection: setupSelection{Name: "青岚", Zone: "Asia/Shanghai", Layout: "classic", UseCase: "personal", Enabled: []string{"observe", "accounting"}}}
 	admin.call(t, "POST /setup/progress", `{"password":"never persist this"}`, 400)
 	admin.call(t, "POST /setup/progress", databaseJSON(progress), 200)
 	admin.call(t, "POST /setup/progress", databaseJSON(progress), 409)
@@ -35,7 +35,7 @@ func TestMandatoryPanelSetupResumesAndGuards(t *testing.T) {
 		Defaults panelStartup
 		Draft    setupCheckpoint
 	}
-	if json.Unmarshal(status, &snapshot) != nil || !snapshot.Defaults.Required || snapshot.Draft.Step != 2 || snapshot.Draft.Sequence != 1 || snapshot.Draft.Selection.Name != "青岚" {
+	if json.Unmarshal(status, &snapshot) != nil || !snapshot.Defaults.Required || snapshot.Draft.Step != 2 || snapshot.Draft.Sequence != 1 || snapshot.Draft.Selection.Name != "青岚" || snapshot.Draft.Selection.UseCase != "personal" {
 		t.Fatal(string(status))
 	}
 	health, _ := admin.call(t, "GET /database/health", "", 200)
@@ -52,6 +52,10 @@ func TestMandatoryPanelSetupResumesAndGuards(t *testing.T) {
 	admin.call(t, "POST /setup/finish", databaseJSON(body), 409)
 	body["sequence"] = snapshot.Draft.Sequence
 	invalid := progress.Selection
+	invalid.UseCase = "ix"
+	body["selection"] = invalid
+	admin.call(t, "POST /setup/finish", databaseJSON(body), 422)
+	invalid = progress.Selection
 	invalid.Enabled = []string{"connection-audit"}
 	body["selection"] = invalid
 	admin.call(t, "POST /setup/finish", databaseJSON(body), 422)
@@ -69,6 +73,9 @@ func TestMandatoryPanelSetupResumesAndGuards(t *testing.T) {
 	_, theme := p.guest.call(t, "GET /public/theme", "", 200)
 	if theme.Header.Get("X-HopAxis-Default-Theme") != "classic" || theme.Header.Get("X-HopAxis-Site-Name") != url.PathEscape("青岚") {
 		t.Fatal(theme.Header)
+	}
+	if p.s.apps.value.Load().Menu.UseCase != "personal" {
+		t.Fatal("enabling a commerce dependency changed the selected use case")
 	}
 	if p.s.appEnabled("connection-audit") || !p.s.appEnabled("accounting") || !p.s.appEnabled("commerce") || !p.s.appEnabled("observe") {
 		t.Fatal("wrong app selection")

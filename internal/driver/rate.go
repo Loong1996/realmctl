@@ -151,7 +151,53 @@ func (w streamWriter) Write(b []byte) (int, error) {
 
 var streamBuffers = sync.Pool{New: func() any { return new([streamChunk]byte) }}
 
+// A metered or encrypted connection may sit idle in both directions.
+// Grow only after a full initial read, keeping small exchanges on the
+// same path through the rate limiter, quota reservation and accounting.
+func copySmallStream(dst io.Writer, src net.Conn, size int) (grow bool, err error) {
+	buf := firstChunks.Get().(*[1024]byte)
+	defer func() {
+		clear(buf[:])
+		firstChunks.Put(buf)
+	}()
+	if size <= len(buf) {
+		_, err = io.CopyBuffer(dst, struct{ io.Reader }{src}, buf[:size:size])
+		return false, err
+	}
+	for empty := 0; ; {
+		n, readErr := src.Read(buf[:])
+		if n > 0 {
+			written, writeErr := dst.Write(buf[:n])
+			if writeErr != nil {
+				return false, writeErr
+			}
+			if written != n {
+				return false, io.ErrShortWrite
+			}
+			empty = 0
+		}
+		if readErr == io.EOF {
+			return false, nil
+		}
+		if readErr != nil {
+			return false, readErr
+		}
+		if n == len(buf) {
+			return true, nil
+		}
+		if n == 0 {
+			empty++
+			if empty >= 100 {
+				return false, io.ErrNoProgress
+			}
+		}
+	}
+}
+
 func copyBufferedStream(dst io.Writer, src net.Conn, size int) error {
+	if grow, err := copySmallStream(dst, src, size); !grow {
+		return err
+	}
 	buf := streamBuffers.Get().(*[streamChunk]byte)
 	defer func() {
 		clear(buf[:]) // A later connection may belong to a different user.

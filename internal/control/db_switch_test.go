@@ -3,6 +3,7 @@ package control
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
 const switchPassword = "testing-credential-2026"
@@ -134,7 +136,10 @@ func TestDatabaseSwitchHTTP(t *testing.T) {
 	admin := web.login(t)
 	admin.call(t, "GET /database/health", "", 200)
 	key, _ := admin.call(t, "POST /keys", `{"name":"db-test","scope":"write"}`, 200)
-	var api struct{ Token string }
+	var api struct {
+		Token string
+		Key   struct{ ID string }
+	}
 	if json.Unmarshal(key, &api) != nil || api.Token == "" {
 		t.Fatal("test key unavailable")
 	}
@@ -169,6 +174,12 @@ func TestDatabaseSwitchHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := databaseExport(t, admin)
+	admin.call(t, "DELETE /keys/"+api.Key.ID, "", 200)
+	newKey, _ := admin.call(t, "POST /keys", `{"name":"current-key","scope":"read"}`, 200)
+	var after struct{ Key struct{ ID string } }
+	if json.Unmarshal(newKey, &after) != nil || after.Key.ID == "" {
+		t.Fatal("no current key")
+	}
 	if err := persist.Save(s.db, "database-canary", "after"); err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +198,11 @@ func TestDatabaseSwitchHTTP(t *testing.T) {
 	}
 	if err := restored.db.QueryRow("SELECT seq FROM sqlite_sequence WHERE name='jobs'").Scan(&seq); err != nil || seq != 45 {
 		t.Fatal("counter", err, seq)
+	}
+	var kept string
+	var count int
+	if err := restored.db.QueryRow("SELECT count(*),min(id) FROM api_keys").Scan(&count, &kept); err != nil || count != 1 || kept != after.Key.ID {
+		t.Fatal("restoration did not retain the current API access list", err)
 	}
 	stale := testConsole(t, restored)
 	stale.cookie = admin.cookie
@@ -265,6 +281,12 @@ func TestDatabaseSwitchDocker(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE sqlite_sequence SET seq=45 WHERE name='jobs'"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.db.Exec("INSERT INTO commerce_sessions(digest,account,expires) VALUES(?,?,?)", "test-session", "a", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	primary := testConsole(t, s).login(t)
+	primary.call(t, "POST /keys", `{"name":"multi-engine","scope":"read"}`, 200)
+	keepSession := true
 	if err := persist.Save(s.db, "canary", "multi-engine"); err != nil {
 		t.Fatal(err)
 	}
@@ -290,6 +312,18 @@ func TestDatabaseSwitchDocker(t *testing.T) {
 		}
 		t.Log("switch", target)
 		s = reopenPrimary(t, s, admin, target, backup)
+		if len(backup) > 0 {
+			keepSession = false
+		}
+		keys, err := list[spec.APIKey](s.db, "SELECT body FROM api_keys ORDER BY rowid DESC")
+		if err != nil || len(keys) != 1 || keys[0].Name != "multi-engine" {
+			t.Fatal("current API key list changed", target, err)
+		}
+		var account string
+		err = s.db.QueryRow("SELECT a.id FROM commerce_sessions s JOIN commerce_accounts a ON a.id=s.account WHERE s.digest=? AND s.expires>? AND a.enabled=1", "test-session", time.Now().Unix()).Scan(&account)
+		if keepSession && (err != nil || account != "a") || !keepSession && err != sql.ErrNoRows {
+			t.Fatal("unexpected portal session state", target, err)
+		}
 		var value string
 		if err := persist.Load(s.db, "canary", &value); err != nil || value != "multi-engine" {
 			t.Fatal("canary", err)

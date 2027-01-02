@@ -104,7 +104,8 @@ Object.assign(english, {
   使用访问规则组: 'Use an access group',
   请选择规则组: 'Choose an access group',
   '仅限授权规则组内的公网 IP': 'Public IPs matching the authorized group only',
-  '请先到转发管理的访问控制中新建规则组。': 'Create an access group in Forwarding → Access control first.',
+  '请先到「线路与策略 → 访问控制」新建规则组。':
+    'Create a group in Routes and policies → Access control first.',
   '仅允许规则组命中的安全公网地址。客户填写域名时，仍须授权下方域名并核验全部解析地址。':
     'Only eligible public addresses matching the group are allowed. Hostnames also require explicit approval below. Every DNS answer is checked.',
   '按当前倍率，剩余额度不足转发一个字节。':

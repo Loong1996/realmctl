@@ -589,7 +589,11 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 			return out, e
 		}
 		out.DisabledPages = s.disabledPages()
-		out.HiddenPages = s.apps.value.Load().Hidden
+		apps := s.apps.value.Load()
+		out.HiddenPages = apps.Hidden
+		if apps.Menu.UseCase != "" || apps.Menu.Favorites != nil {
+			out.Menu = &apps.Menu
+		}
 		out.ExternalDatabase = s.db.External()
 		out.Fingerprint = s.fingerprint
 		out.Controller = controller

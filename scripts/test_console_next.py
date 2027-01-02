@@ -228,7 +228,7 @@ class Console:
             want = (expected - {"plugins", "themes", "market", "features"}) | {"more"} if selector.startswith(".sidebar") else expected
             assert sorted(ids) == sorted(want), (selector, ids, sorted(want))
         if self.mobile:
-            expect(self.loc(".tab-bar button:visible")).to_have_text(["线路", "资源", "流量", "诊断", "更多"])
+            expect(self.loc(".tab-bar button:visible")).to_have_text(["线路", "节点", "流量", "诊断", "更多"])
         else:
             expect(self.loc(".sidebar")).to_be_visible()
         check_layout(self.page)

@@ -25,7 +25,12 @@ const member = (a, checked, disabled) => (
     <input type="checkbox" data-customer={a.id ?? ''} defaultChecked={!!checked} disabled={!!disabled} />
     <span>
       {label(a)}
-      <small translate="no">{a.id}</small>
+      <small>
+        <span data-i18n="">账户 ID</span>{' '}
+        <bdi dir="ltr" translate="no">
+          {a.id}
+        </bdi>
+      </small>
     </span>
   </label>
 )

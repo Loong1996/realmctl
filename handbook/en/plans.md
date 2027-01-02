@@ -5,7 +5,7 @@ Create a self-service entitlement plan if customers should enter a destination I
 ## Configure a public plan
 
 1. Enable the customer and plans app. Prepare an entry template and a shared pool of free ports. Enable entry metering for data allowances.
-2. Open plans under account and billing management. Create a plan with the self-service wizard. Pick templates and customer-facing labels.
+2. Open plans under **Customers and billing**. Create a plan with the self-service wizard. Pick templates and customer-facing labels.
 3. For example, offer ports `20000–20999` with random allocation, allow five rules and restrict destinations to approved application addresses on ports `443,8443`. Review the destination policy separately before allowing domains.
 4. Set price, period, stock and bandwidth. Enable public sale, storefront visibility and new purchases. Check the preview and publish.
 

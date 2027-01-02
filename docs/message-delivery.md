@@ -44,7 +44,7 @@ go run -mod=readonly ./internal/bulletinsign sign developer.seed < message.json 
 
 先在「私聊与助手权限 → Telegram → 接入凭据」配置[个人机器人](telegram.md)的独立回调密钥和 Bot Token，明确允许接收及使用令牌。门户地址填可信 HTTPS 根地址，不能含凭据、查询或业务路径。原有管理查询机器人使用另一组凭据和回调，接收切换仅作用于个人机器人。网页保存立即生效，不调用平台。请另行确认接收方式。既有 `HOPAXIS_TELEGRAM_USER_WEBHOOK_SECRET_FILE`、`HOPAXIS_TELEGRAM_BOT_TOKEN_FILE` 及 `HOPAXIS_PORTAL_URL` 配置仍可继续使用。
 
-在「通知与集成 → 私聊与助手权限 → Telegram 个人机器人接收」选择以下操作。提交须验证管理密码、已启用的动态码及范围确认。
+在「系统运维 → 私聊与助手权限 → Telegram 个人机器人接收」选择以下操作。提交须验证管理密码、已启用的动态码及范围确认。
 
 | 操作 | 影响 |
 | --- | --- |

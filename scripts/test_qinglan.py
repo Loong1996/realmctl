@@ -28,7 +28,8 @@ def check(lab):
 
     def layout(tab):
         expect(tab.locator("html")).to_have_attribute("data-theme-layout", "qinglan")
-        tab.wait_for_function("getComputedStyle(document.body,'::before').backgroundImage.includes('qinglan.png')")
+        eventually(lambda: "qinglan.png" in tab.locator("body").evaluate(
+            "el=>getComputedStyle(el,'::before').backgroundImage"), "Qinglan background")
         assert tab.locator('link[data-theme-sheet=xboard]').count() == 0
 
     # A fresh installation uses Classic until Qinglan is published.
@@ -120,6 +121,10 @@ def check(lab):
     loc(".inspector [data-do=route-view][data-id=overview]").click()
     expect(loc(".ql-lines")).to_be_visible()
     page.set_viewport_size({"width": 1440, "height": 920})
+    expect(loc("#rail-star-items")).to_be_visible()
+    loc("#rail-routes").click()
+    expect(loc("#rail-star-items")).to_be_hidden()
+    expect(loc("#rail-routes-items")).to_be_visible()
     loc("#rail-routes").click()
     expect(loc("#rail-routes-items")).to_be_hidden()
     loc("#rail-routes").click()

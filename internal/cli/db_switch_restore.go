@@ -46,6 +46,6 @@ func restorePrimary(ctx context.Context, fs *flag.FlagSet, args []string) error 
 	if err != nil {
 		return err
 	}
-	fmt.Printf("主库已恢复至隔离的 SQLite 目录，目录版本 %d。启动前请确认唯一写入端、原 TLS 配置并核对撤权与账务记录。\n", revision)
+	fmt.Printf("主库已恢复至隔离的 SQLite 目录，目录版本 %d。启动前请确认唯一写入端和原 TLS 配置。开放访问前请复查备份后撤销的 API 密钥、权限与账务记录。\n", revision)
 	return nil
 }

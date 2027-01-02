@@ -46,6 +46,9 @@ await bundle(
     ],
   },
 )
+// Inline only the bundled artwork. The first frame must not have to wait
+// for another request while the browser is fetching the rest of the app.
+const flight = (await readFile(resolve(root, 'swallow-flight.svg'), 'utf8')).trim().replace(/\s+/g, ' ')
 for (const name of sources) {
   const file = name.replace(/\.jsx$/, '.js')
   if (assets.has(file)) throw new Error('Conflicting output ' + file)
@@ -57,6 +60,7 @@ for (const name of sources) {
   const transformed = await transform((jsx ? "import React from './react.js'\n" : '') + source, {
     target,
     sourcefile: name,
+    define: name === 'theme-start.js' ? {HOPAXIS_FLIGHT_SVG: JSON.stringify(flight)} : undefined,
     loader: jsx ? 'jsx' : 'js',
     charset: 'utf8',
     format: 'esm',
@@ -86,6 +90,7 @@ const baseNames = [
   'renderer',
   'console-preferences',
   'console-login-en',
+  'theme-start',
   'theme-runtime',
   'theme-library',
   'i18n-labels',

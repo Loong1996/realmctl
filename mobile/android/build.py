@@ -120,7 +120,7 @@ def dashboard():
         digest.update(f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode("ascii"))
     # The admin sign-in template renders before the authenticated app
     # loads React DOM. Neither phase may borrow missing modules online.
-    required = {"app.js", "admin-login.js", "console.js", "modules.js", "apps.js", "state.js",
+    required = {"theme-start.js", "app.js", "admin-login.js", "console.js", "modules.js", "apps.js", "state.js",
                 "react.js", "react-root.js", "react-dom.js", "renderer.js"}
     missing = sorted(name for name in required if "assets/" + name not in files)
     if missing:

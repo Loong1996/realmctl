@@ -157,6 +157,19 @@ def visit(page, key, mobile):
     menu_item(page, key, ".feature-groups" if mobile else ".sidebar").click()
     expect(loc("body.busy")).to_have_count(0)
     loaded()
+    if key == "observe":
+        # First live data used to shift the footer below the pointer between
+        # pointerdown and pointerup. Isolate that transition from network timing.
+        assert loc("[data-live-at]").evaluate("""line=>{
+          const footer=document.querySelector('footer .sync-time')
+          const original=line.textContent
+          line.textContent=''
+          const top=footer.getBoundingClientRect().top
+          line.textContent='— · ↓ 0 B/s ↑ 0 B/s'
+          const delta=footer.getBoundingClientRect().top-top
+          line.textContent=original
+          return Math.abs(delta)<1
+        }""")
     if page.locator(".ql-quick:not([open]) summary:visible").count():
         page.locator(".ql-quick summary").click()
     with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v2/state") as refresh:

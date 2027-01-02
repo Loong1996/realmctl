@@ -8,9 +8,9 @@ export function menuFold(
   label,
   glyph,
   items,
-  {current = '', expanded = false, badge = '', portal = false, reset = false, mark} = {},
+  {current = '', expanded = false, badge = '', portal = false} = {},
 ) {
-  const previous = reset ? null : document.getElementById(id)
+  const previous = document.getElementById(id)
   const retained = previous?.dataset.previous ?? previous?.getAttribute('aria-expanded')
   const open = previous
     ? retained === 'true' || (!!current && previous.dataset.current !== current)
@@ -25,7 +25,7 @@ export function menuFold(
       aria-controls={textPart(id) + '-items'}
       aria-expanded={String(open) ?? ''}
     >
-      {mark || icon(glyph)}
+      {icon(glyph)}
       <span data-i18n="">{label}</span>
       {badge && <small className="fold-badge">{badge}</small>}
       {icon('next')}
@@ -38,7 +38,7 @@ export function menuFold(
       <div
         className={'menu-items ' + textPart(portal ? 'tabs' : '')}
         id={textPart(id) + '-items'}
-        hidden={!!!open}
+        hidden={!open}
       >
         {items}
       </div>
@@ -52,7 +52,7 @@ export function expandMenu(trigger, open = true) {
 }
 export function toggleMenu(_, trigger) {
   const open = trigger.getAttribute('aria-expanded') !== 'true'
-  const rail = trigger.closest('[data-accordion]')
+  const rail = trigger.dataset.previous == null && trigger.closest('[data-accordion]')
   if (open && rail) {
     for (const other of rail.querySelectorAll('.menu-toggle[aria-expanded=true]')) expandMenu(other, false)
   }

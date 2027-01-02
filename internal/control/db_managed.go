@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
@@ -58,16 +57,21 @@ func (s *Server) canManageDatabase() bool {
 }
 func (s *Server) storageInfo(result map[string]any, p persist.PrimaryProfile) {
 	dir := s.options.DataDir
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	managed := s.canManageDatabase()
 	result["managed_available"] = managed
 	result["data_dir"] = dir
 	if managed {
 		result["data_volume"] = "hopaxis-panel-data"
 	}
-	if strings.HasPrefix(p.Name, "web:hopaxis_managed.") {
+	if path := updatecenter.ManagedDatabaseDir(p.Driver); path != "" && p.Name == "web:hopaxis_managed."+p.Driver {
 		result["db_volume"] = "hopaxis-panel-" + p.Driver
+		result["db_path"] = path
 	}
 	if p.Driver == "sqlite" {
+		result["db_path"] = filepath.Join(dir, "controller.db")
 		var n int64
 		for _, suffix := range []string{"", "-wal", "-shm"} {
 			if fi, e := os.Stat(filepath.Join(dir, "controller.db"+suffix)); e == nil {

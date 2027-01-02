@@ -64,8 +64,8 @@ func Run(ctx context.Context, version string, args []string) error {
 		fmt.Println(`HopAxis · 多入口与多跳转发管理
   hopaxis mirror       校验、签名并分发国内镜像
   hopaxis update       更新本机 controller 或 node，自动识别单一角色，--check 仅检查
-  hopaxis uninstall    卸载本机 controller、node 或 all，--purge 同时清除受管数据
-  hopaxis cleanup      检查并清理本机无角色依赖的历史程序，--check 只读预检
+  hopaxis uninstall    卸载本机 controller、node 或 all，默认保留数据和重装镜像，--purge 清空受管数据并清理闲置镜像
+  hopaxis cleanup      检查并清理本机无角色依赖的历史程序和镜像，--check 只读预检
   hopaxis update-host  仅在宿主机监管一个明确授权的 Compose 服务
   hopaxis controller   启动 HTTPS 管理面板和控制器
   hopaxis ha-status    查看本机控制器主备状态

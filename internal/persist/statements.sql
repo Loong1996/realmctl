@@ -1,6 +1,10 @@
 -- Registered SQLite statements. Indented lines override only the preceding statement.
 -- All parameters are positional. PostgreSQL numbering is applied at startup.
 
+-- db_switch_job.go (same-site snapshot restore)
+SELECT id,digest,body FROM api_keys ORDER BY rowid
+DELETE FROM api_keys
+
 -- meter_credit.go
 SELECT k,v FROM kv WHERE k LIKE 'meter-credit/v1/holds/%'
 

@@ -29,6 +29,7 @@ type setupSelection struct {
 	Name    string   `json:"name"`
 	Zone    string   `json:"zone"`
 	Layout  string   `json:"layout"`
+	UseCase string   `json:"use_case,omitempty"`
 	Enabled []string `json:"enabled"`
 }
 type setupCheckpoint struct {
@@ -87,6 +88,10 @@ func (v setupSelection) validate() error {
 	if !slices.Contains(setupZones, v.Zone) ||
 		(v.Layout != "qinglan" && v.Layout != "classic") {
 		return problem(422, "请核对站点名称、时区和默认主题")
+	}
+	// Empty is reserved for checkpoints and clients from before the two presets.
+	if v.UseCase != "" && v.UseCase != "personal" && v.UseCase != "business" {
+		return problem(422, "使用场景无效")
 	}
 	if v.Enabled == nil || len(v.Enabled) > len(appDefinitions) {
 		return problem(422, "应用数量无效")
@@ -166,7 +171,10 @@ func (s *Server) applyStartup(tx *sql.Tx, q *setupSelection, sequence int64) err
 		}
 		cfg.Name, cfg.Zone, cfg.Layout = q.Name, q.Zone, q.Layout
 		old := s.apps.value.Load().appConfig
-		next := appConfig{Revision: old.Revision + 1, Status: maps.Clone(old.Status), Hidden: old.Hidden}
+		next := old.next()
+		if q.UseCase != "" {
+			next.Menu.UseCase = q.UseCase
+		}
 		for _, a := range appDefinitions {
 			if a.ID != "connection-audit" && next.Status[a.ID] == "enabled" {
 				next.Status[a.ID] = "disabled"
@@ -180,7 +188,7 @@ func (s *Server) applyStartup(tx *sql.Tx, q *setupSelection, sequence int64) err
 		if next.Status["connection-audit"] != old.Status["connection-audit"] {
 			return problem(422, "连接审计须单独安装并授权")
 		}
-		if !maps.Equal(next.Status, old.Status) {
+		if !maps.Equal(next.Status, old.Status) || next.Menu.UseCase != old.Menu.UseCase {
 			if err := saveAppConfig(tx, old, next, false); err != nil {
 				return err
 			}

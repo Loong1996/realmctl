@@ -6,8 +6,8 @@
 
 | 用途 | 本次开发版 | 正式版示例 |
 | --- | --- | --- |
-| 安装脚本变量 / 程序版本 | `HOPAXIS_VERSION=dev` / `dev` | 默认 `v2.17.0` |
-| Compose 项目 / 镜像 | `hopaxis-dev` / `hopaxis:dev` | `hopaxis` / `ghcr.io/loong1996/hopaxis:2.17.0` |
+| 安装脚本变量 / 程序版本 | `HOPAXIS_VERSION=dev` / `dev` | 默认 `v2.18.0` |
+| Compose 项目 / 镜像 | `hopaxis-dev` / `hopaxis:dev` | `hopaxis` / `ghcr.io/loong1996/hopaxis:2.18.0` |
 | 原生整包 | `hopaxis-dev-linux.tar.gz` | `hopaxis-offline-linux.tar.gz` |
 
 开发版应使用交付目录中的 `compose.yaml`。源码根目录的同名文件默认指向正式版。标准版新建控制器默认 `full`，下文显式设置 `HOPAXIS_PROFILE=full` 演练完整组件，手动运行时等价于 `controller --profile full`。恢复或重启后沿用数据库中保存的应用设置，到「应用中心」查看、启停应用。Compose 的 `--profile node` 只控制 Node 服务是否参与启动。
@@ -18,7 +18,7 @@
 
 - **顶层**有 `TRY.md`、`SHA256SUMS`、`install.sh`、`load-image.sh`、`fetch-drivers.sh`、`hopaxis-manage.sh`、`join-node.sh`、`setup-updates.sh`、`install-panel-docker.sh`、内核版本清单与三个分架构内核包、两个 `.service`、`compose.yaml`、Linux 散件和整包、Docker 镜像、`hopaxis-sdk.zip`、三种 Node IPK 和配套 LuCI IPK。最终交付另有 `hopaxis-dev-source.tar.gz`、`VALIDATION.md`。移动端文件按实际交付核对，不参与服务器启动。
 - **原生整包**解压为 `hopaxis/`，内含另一份 `SHA256SUMS`、三种 Linux 程序、服务、安装脚本、`drivers/<架构>/{realm,gost,LICENSE.realm,LICENSE.gost}`、文档、SDK、插件示例和许可。Docker 镜像和 `load-image.sh` 在外层。
-- **选架构**时原生看 `uname -m`，Docker 看守护进程的 `docker info --format '{{.Architecture}}'`。`x86_64` 对应 `amd64`，`aarch64` 对应 `arm64`，`armv7l` 对应 `armv7`。OpenWrt 另核对 [opkg 架构和依赖](openwrt.md)，IPK 的 `2.17.0~dev-1` 是包版本。
+- **选架构**时原生看 `uname -m`，Docker 看守护进程的 `docker info --format '{{.Architecture}}'`。`x86_64` 对应 `amd64`，`aarch64` 对应 `arm64`，`armv7l` 对应 `armv7`。OpenWrt 另核对 [opkg 架构和依赖](openwrt.md)，IPK 的 `2.18.0~dev-1` 是包版本。
 
 在可信源码树根目录用 Python 3.10+ 做验收。默认仅只读检查，无需 Docker。`--simulate` 复用同版源码里的 `test_china_install.py`，在临时目录模拟三个架构的 systemd 安装与 Docker 导入，拒绝下载请求，不执行包内程序。仅有首包时省略 `--complete`。未提供独立摘要时只能判断内部一致性。
 

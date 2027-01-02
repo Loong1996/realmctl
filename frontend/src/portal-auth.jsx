@@ -4,6 +4,7 @@ import {$, button, input, select, notice} from './ui.js'
 import {open, close, notify} from './sheet.js'
 import {ui} from './state.js'
 import {request} from './commerce-request.js'
+import {AccountID} from './customer-profile.js'
 import {externalStart, googleEnabled} from './federation.js'
 import './commerce-next-en.js'
 
@@ -217,8 +218,14 @@ function verifyEmail(account, done) {
     body: (
       <>
         {' '}
-        <input type="hidden" name="account" defaultValue={account.id ?? ''} />
-        {input('邮箱', 'email', account.email, {type: 'email', autoComplete: 'email', required: true})}
+        <AccountID id="verify-account-id" name="account" value={account.id} />
+        {input(
+          '邮箱',
+          'email',
+          account.email,
+          {type: 'email', autoComplete: 'email', required: true},
+          '可填写新邮箱。更换后，账户 ID、余额、订单、订阅和线路保持不变。',
+        )}
         {input('当前登录密码', 'password', '', pw)}
         {codeFields('verify')}
         {input(
@@ -228,7 +235,12 @@ function verifyEmail(account, done) {
           {autoComplete: 'one-time-code', maxLength: '80'},
           '已启用两步验证时必填。',
         )}
-        {notice(<span data-i18n="">更换后请使用新邮箱登录。此操作将注销所有客户会话。</span>, 'warn')}
+        {notice(
+          <span data-i18n="">
+            验证成功后，你的所有设备都将退出登录。若更换邮箱，请用新邮箱登录，并在「站内通知」中重新保存已订阅的邮件提醒。
+          </span>,
+          'warn',
+        )}
       </>
     ),
     confirm: async d => {
@@ -241,7 +253,7 @@ function verifyEmail(account, done) {
 export function emailAction(account) {
   return (
     (policy.verify_email || policy.recover_email) &&
-    button('access-email', account.email_verified ? '更换邮箱' : '验证邮箱', 'link', 'small plain')
+    button('access-email', account.email_verified ? '更换邮箱' : '验证或更换邮箱', 'link', 'small plain')
   )
 }
 export async function accessOptions() {

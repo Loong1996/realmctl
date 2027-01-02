@@ -141,9 +141,9 @@ func validIXCommand(c spec.IXCommand) bool {
 // The IX sees only hashes of single-use tickets. The sender receives the
 // originals over its management connection. Both report the same fresh
 // return value over independent authenticated sessions. Never echo traffic.
-func (c *ixReceiver) accept(raw []byte, addr netip.Addr) (string, bool) {
+func (c *ixReceiver) accept(raw []byte, addr netip.Addr, reply func([]byte) (int, error)) (bool, error) {
 	if len(raw) != 64 || !addr.IsValid() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.Zone() != "" {
-		return "", false
+		return false, nil
 	}
 	h := identity.Hash(string(raw))
 	for i, ticket := range c.tickets {
@@ -151,14 +151,21 @@ func (c *ixReceiver) accept(raw []byte, addr netip.Addr) (string, bool) {
 			continue
 		}
 		if c.result.Proofs[i] != "" {
-			return "", false
+			return false, nil
 		}
 		proof := identity.Hash(identity.Random())
+		// A lease may only be retained after every proof was actually sent.
+		// A short write must not turn an interrupted probe into a successful sample.
+		if n, err := reply([]byte(proof)); err != nil {
+			return false, err
+		} else if n != len(proof) {
+			return false, io.ErrShortWrite
+		}
 		c.result.Proofs[i], c.result.Sources[i] = proof, addr.Unmap().String()
 		c.count++
-		return proof, true
+		return true, nil
 	}
-	return "", false
+	return false, nil
 }
 
 type ixReceiver struct {
@@ -187,10 +194,10 @@ func receiveIX(ctx context.Context, c spec.IXCommand, ready func()) spec.IXRepor
 			if err != nil {
 				return empty
 			}
-			if proof, ok := v.accept(buf[:n], a.(*net.UDPAddr).AddrPort().Addr()); ok {
-				if _, err = sock.WriteTo([]byte(proof), a); err != nil {
-					return empty
-				}
+			if _, err := v.accept(buf[:n], a.(*net.UDPAddr).AddrPort().Addr(), func(proof []byte) (int, error) {
+				return sock.WriteTo(proof, a)
+			}); err != nil {
+				return empty
 			}
 		}
 	} else {
@@ -215,13 +222,15 @@ func receiveIX(ctx context.Context, c spec.IXCommand, ready func()) spec.IXRepor
 			if _, err = io.WriteString(conn, identity.Hash("ix-ready/"+c.Tickets[0])); err == nil {
 				_, err = io.ReadFull(conn, buf[:64])
 			}
+			var replyErr error
 			if err == nil {
-				if proof, ok := v.accept(buf[:64], conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()); ok {
-					_, err = conn.Write([]byte(proof))
-				}
+				_, replyErr = v.accept(buf[:64], conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr(), conn.Write)
 			}
 			stop()
 			conn.Close()
+			if replyErr != nil {
+				return empty
+			}
 		}
 	}
 	if v.count != spec.IXSamples {

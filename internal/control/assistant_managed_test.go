@@ -212,7 +212,7 @@ func TestAssistantManagedBrowser(t *testing.T) {
     options={"headless":True}
     if engine=="chromium" and not Path(driver.executable_path).exists(): options["channel"]="chrome"
     browser=driver.launch(**options)`, 1)
-			start = strings.Replace(start, "origin,admin,user=json.load(sys.stdin)", "origin,admin,user,url,password,output=json.load(sys.stdin)", 1)
+			start = strings.Replace(start, "origin,admin,user=json.load(sys.stdin)", "origin,admin,user,url,output=json.load(sys.stdin)", 1)
 			cmd := exec.CommandContext(ctx, "python3", "-B", "-c", start+`
     page.set_viewport_size(dict(width=320 if engine=='webkit' else 1140,height=820))
     page.goto(origin+'/admin#assistant',wait_until='networkidle')
@@ -223,7 +223,7 @@ func TestAssistantManagedBrowser(t *testing.T) {
     def proceed():
         loc('#sheet button[type="submit"]').click()
     def approve():
-        field('password').fill(password)
+        expect(field('password')).to_have_count(0)
         field('confirm').check()
         proceed()
     def shot(stage):
@@ -270,7 +270,7 @@ func TestAssistantManagedBrowser(t *testing.T) {
 			if out != "" {
 				out = filepath.Join(out, engine)
 			}
-			raw, _ := json.Marshal([]string{strings.TrimSuffix(admin.base, "/api/v2"), admin.cookie.Value, "unused", mock.URL, adminTestPass, out})
+			raw, _ := json.Marshal([]string{strings.TrimSuffix(admin.base, "/api/v2"), admin.cookie.Value, "unused", mock.URL, out})
 			cmd.Stdin = strings.NewReader(string(raw))
 			if b, e := cmd.CombinedOutput(); e != nil {
 				t.Fatalf("%v: %s", e, b)

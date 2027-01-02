@@ -23,7 +23,7 @@ CHOOSE = ("末 8 位", "a"*8)
 SECRET = ("隐藏输入）", TOKEN)
 CONFIRM = ("容器已运行", "")
 COMPOSE = ["docker", "--compose", *PUBLIC]
-VERSION = "v2.17.0"
+VERSION = "v2.18.0"
 
 NODE = r'''
 printf 'hopaxis %s\n' "$*" >> "$ROOT/trace"
@@ -426,8 +426,8 @@ cp "$src" "$2"
         (journal / "online").unlink()
         (self.root / "found").touch()
         self.assertIn("容器冲突", inspect())
-        request.write_text("docker\n1\nv2.17.0\n" + secret + "\n")
-        self.assertIn("compose v2.17.0", inspect())
+        request.write_text("docker\n1\nv2.18.0\n" + secret + "\n")
+        self.assertIn("compose v2.18.0", inspect())
         request.write_text("docker\n1\n" + secret + "\n")
         self.assertIn("unknown unknown", inspect())
         request.unlink()
@@ -870,7 +870,7 @@ cp "$src" "$2"
         config = json.loads(file.read_text())
         self.assertEqual(list(config["services"]), ["node"])
         service = config["services"]["node"]
-        self.assertEqual(service["image"], "ghcr.io/loong1996/hopaxis:2.17.0")
+        self.assertEqual(service["image"], "ghcr.io/loong1996/hopaxis:2.18.0")
         self.assertEqual(service["pull_policy"], "never")
         self.assertEqual(service["network_mode"], "host")
         self.assertEqual(service["restart"], "unless-stopped")

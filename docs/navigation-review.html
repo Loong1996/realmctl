@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HopAxis 菜单调研 · 五种应用组合与 60 个入口</title>
+<style>
+:root {
+  --ink:var(--foreground, #162b42);
+  --dim:color-mix(in srgb,var(--foreground,#162b42) 74%,var(--background,#fff));
+  --line:var(--border, #dbe3e9);
+  --tone:var(--chart-1, #176bb5);
+  --tint:color-mix(in srgb,var(--tone) 9%,transparent);
+  --quiet:color-mix(in srgb,var(--ink) 24%,transparent);
+  --corner:var(--radius, 9px);
+}
+* {box-sizing:border-box}
+body {margin:0; color:var(--ink); font:14px/1.55 var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);font-variant-numeric:tabular-nums}
+main {max-width:900px;margin-inline:auto}
+strong,h2,button {font-weight:600}
+button,input {font:inherit;color:inherit;outline-offset:-2px}
+button {cursor:pointer;text-align:left;border:0;background:transparent;padding:0}
+button:focus-visible,input:focus-visible {outline:2px solid var(--ring,var(--tone))}
+h2 {font-size:15px;margin:0;letter-spacing:.01em}
+p {color:var(--dim);font-size:12px;margin:5px 0}
+.header {display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:2px 0 10px}
+.header span,output {color:var(--dim);font-size:12px}
+.grid {width:100%;display:grid;grid-template-columns:81px minmax(36px,1fr) 50px 63px 96px;gap:10px;align-items:center;text-align:right;padding:0 10px}
+.grid>:first-child {text-align:left}
+.grid .name {font-weight:550}
+.hd {color:var(--dim);font-size:12px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.hd>span:nth-child(2) {text-align:left}
+.bar {height:10px;background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:2px;overflow:hidden}
+.bar i {display:block;background:var(--quiet);height:100%;border-radius:2px}
+.entry {min-height:38px;border-radius:calc(var(--corner)*.7)}
+.entry:hover {background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.entry[aria-pressed=true] {background:var(--tint)}
+.entry[aria-pressed=true] i {background:var(--tone)}
+.entry[aria-pressed=true] .name,.entry[aria-pressed=true] b {color:color-mix(in srgb,var(--tone) 73%,var(--ink))}
+#summary {padding:12px 0 14px;margin-top:12px;border-block:1px solid var(--line)}
+#summary p {margin:3px 0 0;font-size:13px;color:var(--ink);text-wrap:balance}
+#summary strong {font-size:14px}
+.search {margin-top:15px}
+.search input {width:100%;min-height:39px;background:transparent;border:1px solid var(--line);border-radius:var(--corner);padding:7px 11px;font-size:14px;outline-offset:1px}
+.search input::placeholder {color:var(--dim)}
+.examples {display:flex;gap:4px 12px;flex-wrap:wrap;margin:5px 0 9px;color:var(--dim);align-items:center;font-size:12px}
+.examples button {padding-block:4px;text-decoration:underline;text-decoration-color:var(--quiet);text-underline-offset:4px}
+.examples button:hover {color:var(--ink)}
+.results {max-height:216px;overflow-y:auto;overscroll-behavior:contain;scrollbar-color:var(--quiet) transparent;scrollbar-width:thin}
+.row {display:grid;min-height:54px;grid-template-columns:43% 1fr;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.row>span {display:block;min-width:0}
+.row strong {font-size:13.5px}
+.row small {font-size:11px;line-height:1.25;color:var(--dim);display:block}
+.row>span+span {font-size:13px}
+.key {min-height:0;padding:2px 0 6px;font-size:12px;color:var(--dim);border:0}
+.note {margin-top:10px}
+@media(max-width:505px){
+ .grid {grid-template-columns:65px minmax(26px,1fr) 31px 38px 64px;gap:5px;padding-inline:4px}
+ .hd {font-size:11px;padding-bottom:6px}
+ .entry {font-size:13px}
+ .header {margin-bottom:8px}
+ .header span {font-size:11px}
+ .row {grid-template-columns:40% 1fr;gap:9px}
+ .row small {font-size:10.5px}
+ .row>span+span {font-size:12px}
+ .search input{font-size:16px}
+ .hd>span:nth-child(2) {font-size:0}
+ .examples {gap:0 12px}
+ .xs {display:none}
+}
+@media (forced-colors:active){.entry[aria-pressed=true]{outline:2px solid Highlight}.bar i {background:CanvasText}}
+</style>
+</head>
+<body>
+<main>
+  <section aria-labelledby="compare">
+    <div class="header"><h2 id="compare">改版前的菜单规模</h2><span>点击任一行切换场景</span></div>
+    <div class="grid hd" aria-hidden="true"><span>应用组合</span><span>侧栏分组内的入口数</span><span><span class="xs">组内</span>入口</span><span>全部<span class="xs">功能</span></span><span>不可用项</span></div>
+    <div id="bars" role="group" aria-label="选择应用组合"></div>
+    <p>组内入口为各组展开后的总数，另有 2 个固定入口。菜单偏好共 53 项，其中不可用项即使勾选也不会显示。</p>
+    <div id="summary" aria-live="polite"></div>
+  </section>
+  <section class="search" aria-labelledby="lookup">
+    <div class="header"><h2 id="lookup">查看入口的建议位置</h2><output id="count"></output></div>
+    <input id="q" type="search" aria-label="按页面名称、任务或路由查找" placeholder="输入功能名、任务或页面 ID" autocomplete="off">
+    <div class="examples"><span>试搜</span><button>接入节点</button><button>外置服务</button><button>备份</button><button>升级</button><button>账户 ID</button><button id="clear">全部</button></div>
+    <div class="row key"><span>原入口与分组</span><span>建议位置 · 可滚动查看</span></div>
+    <div class="results" role="region" aria-label="入口对照表" tabindex="0" id="items"></div>
+    <p class="note">上表保留原有五种应用组合的实测数据。新版向导将 IX 常用入口并入个人自用，全量从自定义应用进入。本页不改动面板。</p>
+  </section>
+</main>
+<script>
+const profiles = {"personal": {"label": "个人自用", "rail": 41, "pages": 46, "inactive": 14}, "ix": {"label": "IX 中转", "rail": 43, "pages": 48, "inactive": 12}, "business": {"label": "商业运营", "rail": 49, "pages": 54, "inactive": 6}, "full": {"label": "全量", "rail": 54, "pages": 60, "inactive": 1}, "light": {"label": "轻量", "rail": 38, "pages": 43, "inactive": 17}}
+// Each row lists the route ID, current name and group, proposed location, search aliases,
+// and the indices of the profiles in which it was present in the measured feature index.
+const rows = [
+["routes", "转发线路", "转发管理", "线路 › 转发线路", "建线 新建线路 转发规则", "01234"],
+["templates", "线路模板", "转发管理", "线路 › 线路模板", "IX 多跳 中转 模板", "01234"],
+["map", "线路地图", "转发管理", "线路 › 地图", "地理分布", "01234"],
+["forward-groups", "转发链与主备组", "转发管理", "线路 › 线路主备", "转发链 容灾 切换", "01234"],
+["access", "访问控制", "转发管理", "线路 › 访问策略 › 来源规则", "白名单 限制来源", "01234"],
+["target-policy", "禁止转发目标", "转发管理", "线路 › 访问策略 › 禁止目标", "黑名单 禁止目标", "01234"],
+["destinations", "落地资源", "网络资源", "线路 › 落地资源", "目标 目的地", "01234"],
+["mappings", "商家映射", "网络资源", "线路 › 商家映射", "供应商 NAT", "01234"],
+["groups", "入口与出口组", "网络资源", "线路 › 入口与出口组", "资源组 复用", "01234"],
+["member-rollout", "入口组扩容", "网络资源", "线路 › 入口组详情 › 扩容", "批量扩容 扩节点", "01234"],
+["ports", "端口池", "网络资源", "线路 › 端口池", "占用 端口", "01234"],
+["dns", "动态 DNS", "网络资源", "线路 › 动态 DNS", "DDNS 域名", "13"],
+["resources", "节点管理", "网络资源", "节点 › 节点管理", "接入节点 添加节点 节点配置 认领旧节点 服务器", "01234"],
+["ssh-installs", "SSH 自动接入", "节点运维", "节点 › 接入 › SSH", "批量部署 自动接入", "01234"],
+["node-packages", "节点安装包", "节点运维", "节点 › 接入 › 离线安装包", "下载节点 离线部署", "01234"],
+["maintenance", "节点维护", "节点运维", "节点 › 维护 › 升级 Node", "升级节点 版本回退", "01234"],
+["kernels", "转发内核管理", "节点运维", "节点 › 维护 › 转发内核", "升级内核 驱动 GOST Realm", "01234"],
+["dispatch-quota", "节点调度额度", "节点运维", "节点 › 调度额度", "候选 DDNS 阈值", "01234"],
+["host-protection", "主机保护", "节点运维", "节点 › 主机保护", "关机保护 换址", "01234"],
+["secure-channels", "节点管理通道", "节点运维", "节点 › 管理连接 › 通道", "mTLS 通信 配置监听", "01234"],
+["management-relays", "管理中继", "节点运维", "节点 › 管理连接 › 管理中继", "回连 失联", "01234"],
+["management-traffic", "管理通信", "节点运维", "节点 › 管理连接 › 用量与失联", "心跳 管理流量", "01234"],
+["managed-wg", "WireGuard 专网", "网络资源", "节点 › 转发能力 › WireGuard", "WG", "01234"],
+["stream-profiles", "Nginx Stream", "网络资源", "节点 › 转发能力 › Nginx Stream", "证书", "01234"],
+["external-services", "外置服务", "网络资源", "节点 › 转发能力 › 本机固定转发服务", "外部服务 回环 固定出口 本机服务", "01234"],
+["host-overview", "运维总览", "运行监控", "监控 › 运维总览", "统计", "01234"],
+["traffic", "流量统计", "运行监控", "监控 › 用量 › 网卡、入口与中转", "网卡流量 实测", "01234"],
+["logical-usage", "线路用量", "运行监控", "监控 › 用量 › 逻辑线路", "线路流量 历史", "01234"],
+["sources", "来源分析", "运行监控", "监控 › 来源分析", "地域", "3"],
+["notifications", "通知与日报", "通知与集成", "监控 › 告警与日报", "通知 邮箱 邮件 SMTP", "123"],
+["statusboard", "状态看板", "运行监控", "监控 › 公开状态看板", "故障记录", "3"],
+["activity", "节点诊断", "运行监控", "监控 › 节点诊断", "离线 排障", "01234"],
+["observe", "监控与测速", "运行监控", "监控 › 诊断与测速", "链路 延迟", "0123"],
+["carrier-tests", "隧道与承载测速", "运行监控", "监控 › 诊断与测速 › 隧道承载", "吞吐", "0123"],
+["health-probes", "服务检测", "运行监控", "监控 › 服务检测", "定时探测 可用性", "0123"],
+["support-pack", "诊断包", "运行监控", "监控 › 导出诊断包", "日志 排障", "01234"],
+["commerce", "用户与套餐", "账户与计费", "客户 › 用户与套餐", "账户 ID 用户 ID 登录邮箱 换邮箱 更换邮箱 客户目录 工单 订单 订阅", "23"],
+["selfservice", "自助转发", "账户与计费", "客户 › 自助转发", "授权", "23"],
+["account-limits", "账户共享额度", "账户与计费", "客户 › 共享额度", "账户限速", "23"],
+["renewals", "续费与加量", "账户与计费", "客户 › 续费与加量", "自动续费", "23"],
+["metered", "按流量计费", "账户与计费", "客户 › 按流量计费", "按量 账单", "23"],
+["accounting", "经营概览", "账户与计费", "客户 › 经营概览", "营收 对账", "23"],
+["payments", "支付渠道", "账户与计费", "客户 › 支付渠道", "充值", "3"],
+["bulletins", "客户公告", "通知与集成", "客户 › 公告与消息", "通知", "23"],
+["jobs", "变更作业", "系统运维", "系统 › 变更 › 作业", "回执 下发", "01234"],
+["history", "配置历史", "系统运维", "系统 › 变更 › 配置历史", "版本 回滚", "01234"],
+["updates", "更新中心", "系统运维", "系统 › 更新中心", "升级面板 回退面板", "01234"],
+["database", "数据库与备份", "系统运维", "系统 › 备份与迁移 › 数据库", "整站迁移 数据位置 SQLite MySQL PostgreSQL 换机", "01234"],
+["handoff", "控制器交接", "系统运维", "系统 › 备份与迁移 › 控制器交接", "交接", "01234"],
+["merge-panel", "增量合并", "系统运维", "系统 › 备份与迁移 › 增量合并", "导入", "01234"],
+["settings", "系统设置", "系统运维", "系统 › 面板设置", "密码 API 密钥 外观", "01234"],
+["staff", "管理员与权限", "系统运维", "系统 › 管理员与权限", "角色", "01234"],
+["website", "首页与导航", "通知与集成", "系统 › 站点 › 首页与导航", "网站", "01234"],
+["bot-hub", "私聊与助手权限", "通知与集成", "系统 › 集成 › 机器人权限", "私聊 Telegram", "01234"],
+["apps", "应用中心", "应用与外观", "应用 › 内置应用", "菜单偏好 隐藏 精简", "01234"],
+["features", "功能开关", "应用与外观", "应用 › 功能开关与权限索引", "节点权限", "01234"],
+["market", "扩展目录", "应用与外观", "应用 › 扩展目录", "应用市场", "01234"],
+["plugins", "功能插件", "应用与外观", "应用 › 功能插件", "插件中心", "01234"],
+["themes", "主题外观", "应用与外观", "应用 › 主题与站点外观", "主题市场", "3"],
+["assistant", "AI 运维助手", "通知与集成", "应用 › 运维助手", "AI MCP", "3"]
+]
+const $ = key => document.getElementById(key)
+const el = (tag, text, cls) => {
+  const value = document.createElement(tag)
+  if (text) value.textContent = text
+  if (cls) value.className = cls
+  return value
+}
+const keys = Object.keys(profiles)
+let active = 'personal'
+const usual = ['routes','templates','resources','traffic','activity','jobs']
+const recommended = {
+  personal:usual.concat('groups','ports','dispatch-quota'),
+  ix:usual.concat('groups','ports','dispatch-quota'),
+  business:usual.concat('commerce','accounting','selfservice')
+}
+const normalize = word => word.normalize('NFKC').toLowerCase().replace(/\s+/g,'')
+function search() {
+  const query = normalize($('q').value)
+  const visible = rows.filter(row => row[5].includes(String(keys.indexOf(active))))
+  const matches = row => row.slice(0,5).some(v => normalize(v).includes(query))
+  const found = visible.filter(matches)
+  const list = $('items')
+  list.replaceChildren()
+  $('count').textContent = profiles[active].label + ' · ' + found.length + ' / ' + visible.length + ' 项'
+  if (query === '备份') found.sort((a,b) => Number(b[0]==='database') - Number(a[0]==='database'))
+  for(const [key,name,group,route] of found) {
+    const line = el('div', '', 'row')
+    const left = el('span')
+    left.append(el('strong',name), el('small',group + ' · #' + key))
+    line.append(left, el('span',route))
+    list.append(line)
+  }
+  if (!found.length) {
+    const exists = rows.some(matches)
+    list.append(el('p',exists ? '当前组合未启用此功能。切换到全量可查看其建议位置。' : '没有匹配的页面。可试试「节点」或「备份」。'))
+  }
+  list.scrollTop = 0
+}
+function select(name) {
+  active = name
+  for (const b of $('bars').children) b.setAttribute('aria-pressed',String(b.dataset.key===active))
+  const links = recommended[name]
+  const heading = links ? '建议固定 '+links.length+' 个常用入口' : '建议沿用已有菜单偏好'
+  const body = links ? links.map(key=>rows.find(r=>r[0]===key)[1]).join('、') : '原有隐藏项保持不变，按需从可用页面选择常用项。'
+  $('summary').replaceChildren(el('strong',heading),el('p',body))
+  search()
+}
+for(const [key,profile] of Object.entries(profiles)) {
+  const button = el('button','','grid entry')
+  button.dataset.key = key
+  button.setAttribute('aria-label',profile.label+'，组内入口 '+profile.rail+'，全部功能 '+profile.pages+'，不可用偏好项 '+profile.inactive)
+  const bar = el('span','','bar'), fill = el('i')
+  fill.style.width = profile.rail / Math.max(...Object.values(profiles).map(p=>p.rail)) * 100 + '%'
+  bar.append(fill)
+  button.append(el('span',profile.label,'name'),bar,el('b',profile.rail),el('span',profile.pages),el('span',profile.inactive))
+  button.addEventListener('click',()=>select(key))
+  $('bars').append(button)
+}
+$('q').addEventListener('input',search)
+for(const choice of document.querySelectorAll('.examples button')) {
+  choice.addEventListener('click',()=>{ $('q').value=choice.id==='clear'?'':choice.textContent; search() })
+}
+select('personal')
+</script>
+</body>
+</html>

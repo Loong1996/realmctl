@@ -20,6 +20,7 @@ func TestPanelConnectionBrowser(t *testing.T) {
 		t.Run(engine, func(t *testing.T) {
 			h, _ := panelFixture(t)
 			h.base.Profile = "full"
+			h.base.UnattendedSetup = true // Test an initialized panel, past the required first-run wizard.
 			t.Setenv("HOPAXIS_PANEL_PORTS", "")
 			t.Setenv("HOPAXIS_MANAGEMENT_ORIGINS", "")
 			t.Setenv("HOPAXIS_AUTO_CHECK", "0")
@@ -31,7 +32,7 @@ func TestPanelConnectionBrowser(t *testing.T) {
     options={"headless":True}
     if engine=="chromium" and not Path(driver.executable_path).exists(): options["channel"]="chrome"
     browser=driver.launch(**options)`, 1)
-			start = strings.Replace(start, "origin,admin,user=json.load(sys.stdin)", "origin,admin,user,engine,password,output=json.load(sys.stdin)", 1)
+			start = strings.Replace(start, "origin,admin,user=json.load(sys.stdin)", "origin,admin,user,engine,output=json.load(sys.stdin)", 1)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "python3", "-B", "-c", start+`
@@ -48,7 +49,7 @@ func TestPanelConnectionBrowser(t *testing.T) {
         loc('#sheet [data-do=settings-edit][data-id="'+key+'"]').click()
         expect(loc('#sheet [data-config="'+key+'"]')).to_be_visible()
     def save():
-        field('password').fill(password)
+        expect(field('password')).to_have_count(0)
         field('confirm').check()
         loc('#sheet button[type=submit]').click()
         expect(loc('[data-config-row]')).to_have_count(0)
@@ -107,7 +108,7 @@ func TestPanelConnectionBrowser(t *testing.T) {
 			if out != "" {
 				out = filepath.Join(out, engine)
 			}
-			input, _ := json.Marshal([]string{strings.TrimSuffix(admin.base, "/api/v2"), admin.cookie.Value, "unused", engine, adminTestPass, out})
+			input, _ := json.Marshal([]string{strings.TrimSuffix(admin.base, "/api/v2"), admin.cookie.Value, "unused", engine, out})
 			cmd.Stdin = strings.NewReader(string(input))
 			if b, e := cmd.CombinedOutput(); e != nil {
 				t.Fatalf("%v: %s", e, b)

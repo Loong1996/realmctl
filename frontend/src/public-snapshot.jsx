@@ -2,6 +2,7 @@
 // including one made before the document entered the back/forward cache,
 // cannot restore a withdrawn status report.
 import {flushSync} from './react-dom.js'
+import {setPageLoading} from './ui.js'
 
 export function usePublicSnapshot(endpoint, timeout, refreshButton = null) {
   const [view, setView] = React.useState({phase: 'loading', data: null})
@@ -72,6 +73,7 @@ export function usePublicSnapshot(endpoint, timeout, refreshButton = null) {
     }
   }, [endpoint, timeout, attempt, refreshButton])
   React.useLayoutEffect(() => {
+    if (view.phase !== 'loading') setPageLoading(false)
     if (refreshButton) refreshButton.disabled = view.phase === 'loading'
   }, [view.phase, refreshButton])
   return {...view, retry}

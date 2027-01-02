@@ -221,6 +221,16 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 			if err = persist.Save(db, adminFactorKey, factor); err != nil {
 				return err
 			}
+			if err = retainAPIKeys(s.db, db); err != nil {
+				return err
+			}
+		}
+		if tk.action == "restore" || tk.action == "import" {
+			// Session cookies can have been invalidated after the backup. Only
+			// a live copy to another database should carry over active logins.
+			if _, err := db.Exec("DELETE FROM commerce_sessions"); err != nil {
+				return err
+			}
 		}
 		return audit(db, "admin", "database_activated", j.ID+" / "+j.Driver)
 	}, func(i, total int, rows int64) {
@@ -263,6 +273,31 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 		}
 	}
 	return restart, err
+}
+
+// During a same-site restore the fenced, current primary is authoritative
+// for API access. The target is still staged and cannot be activated if
+// any row fails to copy. A fresh site import has no such source of truth.
+func retainAPIKeys(current, target persist.DB) error {
+	rows, err := current.Query("SELECT id,digest,body FROM api_keys ORDER BY rowid")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if _, err := target.Exec("DELETE FROM api_keys"); err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id, digest string
+		var body []byte
+		if err := rows.Scan(&id, &digest, &body); err != nil {
+			return err
+		}
+		if _, err := target.Exec("INSERT INTO api_keys VALUES(?,?,?)", id, digest, body); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func archiveChecksum(f *os.File) (string, error) {

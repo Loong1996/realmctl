@@ -113,8 +113,8 @@ export const v24English = {
     'Automatic restart is unavailable. You can only check a target or export a backup.',
   '批准后会暂停控制器写入，生成本机加密快照，复制并核对各表。成功后原库停用，面板按原地址重开，请重新登录。':
     'Approval pauses writes, creates a local encrypted snapshot, then copies and verifies each table. After success, the old database is deactivated. Sign in again at the same address.',
-  '恢复将回到备份时的业务状态。较新的付款、撤权与流量记录不会自动合并。主管理员密码和两步验证沿用当前设置，请先停止外部写入。':
-    'Restoring returns service data to the backup date. Later payments, revocations and traffic records require manual reconciliation. The current primary administrator password and two-factor settings are retained. Stop external writes first.',
+  '恢复将回到备份时的业务状态。请先停止外部写入，另行核对后续付款、授权与流量。保留当前主管理员密码、两步验证和 API 密钥清单，客户需重新登录。':
+    'Stop external writes first. Reconcile payments, access changes and usage since the backup. The current primary admin password, two-step verification and API key list are kept. Customers must sign in again.',
   '已核对密文 SHA-256': 'Verified ciphertext SHA-256',
   原备份口令: 'Original backup passphrase',
   新动态码或未用恢复码: 'Fresh one-time code or unused recovery code',
@@ -178,6 +178,7 @@ export const v24English = {
   '证书 SHA-256': 'Certificate SHA-256',
   // Customer profiles and access
   客户资料与头像额度: 'Customer profile and avatar quota',
+  '更换登录邮箱后，账户 ID 保持不变。': 'Your account ID stays the same when you change your email.',
   '🌱 新芽': '🌱 Sprout',
   显示名: 'Display name',
   '显示名和展示备注对本人及管理员可见，不影响登录邮箱。':

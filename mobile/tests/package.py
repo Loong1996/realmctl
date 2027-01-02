@@ -27,7 +27,7 @@ if which != "ios":
         names = sorted(n for n in apk.namelist() if n.startswith(assets))
         shell = apk.read(assets + "index.html")
         assert b'<template id="admin-sign-in"' in shell and b'data-login-host' in shell
-        for entry in ("admin-login", "app", "react", "react-dom", "react-root", "renderer", "console"):
+        for entry in ("theme-start", "admin-login", "app", "react", "react-dom", "react-root", "renderer", "console"):
             assert assets + "assets/" + entry + ".js" in names
         digest = hashlib.sha256()
         for name in names:

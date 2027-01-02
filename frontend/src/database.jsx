@@ -12,6 +12,23 @@ Object.assign(english, {
   当前数据库: 'Current database',
   备份与迁移: 'Backup and migration',
   数据位置: 'Storage',
+  主库文件: 'Primary file',
+  主库数据卷: 'Database volume',
+  数据库容器目录: 'Path in database container',
+  面板数据目录: 'Panel data directory',
+  自备数据库服务器: 'Your database server',
+  如何查看数据位置: 'How to locate your data',
+  '在 Docker 宿主机运行以下只读命令，按卷名查看挂载点。':
+    'Run this read-only command on the Docker host to find each volume’s mount point.',
+  'SQLite 文件位于面板运行环境中。使用 Docker 时，请核对挂载到该目录的卷或宿主机目录。':
+    'The SQLite path is relative to the panel’s environment. In Docker, check which volume or host directory is mounted there.',
+  '主库由数据库服务器管理。连接配置确定了目标库，面板目录只保存本机文件。':
+    'The connection profile selects a database on your server. The panel directory holds local files separately.',
+  '主库与面板密钥分开存放。请保留面板数据目录，迁移时导出整站迁移包。':
+    'Database storage is separate from the panel keys. Keep the panel directory and export a site package before moving.',
+  '请用面板导出备份，避免直接复制或修改运行中的数据库文件。':
+    'Export a backup from the panel. Avoid copying or editing live database files.',
+  查询卷挂载点: 'Inspect volume mount points',
   主库占用: 'Primary size',
   面板数据卷: 'Panel volume',
   最近备份: 'Last backup',
@@ -260,6 +277,57 @@ async function watch(job) {
   }
 }
 
+function storageRows(info) {
+  const rows = []
+  const path = value => <code data-i18n-skip="">{value}</code>
+  if (info.driver === 'sqlite') {
+    if (info.db_path) rows.push(['主库文件', path(info.db_path)])
+    else rows.push(['面板数据目录', path(info.data_dir)])
+  } else {
+    if (info.db_volume) {
+      rows.push(['主库数据卷', path(info.db_volume)])
+      if (info.db_path) rows.push(['数据库容器目录', path(info.db_path)])
+    } else if (['mysql', 'postgres'].includes(info.driver)) {
+      rows.push(['数据位置', <span data-i18n="">自备数据库服务器</span>])
+      rows.push(['连接配置', info.profile ? path(info.profile) : '部署环境'])
+    }
+    if (info.data_dir) rows.push(['面板数据目录', path(info.data_dir)])
+  }
+  if (info.data_volume) rows.push(['面板数据卷', path(info.data_volume)])
+  return rows
+}
+
+function StorageHelp({info}) {
+  if (!Object.hasOwn(engines, info.driver)) return null
+  // Never interpolate a profile, filesystem path or user-supplied text into a command.
+  const volumes = [info.db_volume, info.data_volume].filter(name =>
+    ['hopaxis-panel-data', 'hopaxis-panel-mysql', 'hopaxis-panel-postgres'].includes(name),
+  )
+  return (
+    <details className="fold" id="database-storage">
+      <summary>如何查看数据位置</summary>
+      <p>
+        {info.driver === 'sqlite'
+          ? 'SQLite 文件位于面板运行环境中。使用 Docker 时，请核对挂载到该目录的卷或宿主机目录。'
+          : info.db_volume
+            ? '主库与面板密钥分开存放。请保留面板数据目录，迁移时导出整站迁移包。'
+            : '主库由数据库服务器管理。连接配置确定了目标库，面板目录只保存本机文件。'}
+      </p>
+      {volumes.length > 0 && (
+        <>
+          <p>在 Docker 宿主机运行以下只读命令，按卷名查看挂载点。</p>
+          {copyField(
+            'database-mounts',
+            '查询卷挂载点',
+            "docker volume inspect --format '{{.Name}} {{.Mountpoint}}' " + volumes.join(' '),
+          )}
+        </>
+      )}
+      <p>请用面板导出备份，避免直接复制或修改运行中的数据库文件。</p>
+    </details>
+  )
+}
+
 async function mount() {
   const box = $('#database-health')
   const current = await request('/database/job')
@@ -280,9 +348,7 @@ async function mount() {
       {' '}
       {details([
         ['运行主库', engines[info.driver] || '绑定待检查'],
-        [t('数据位置'), info.db_volume || info.data_volume || info.data_dir],
-        ...(info.db_volume ? [[t('面板数据卷'), info.data_volume || info.data_dir]] : []),
-        ...(info.profile !== 'sqlite' && !info.db_volume ? [['连接配置', info.profile || '部署环境']] : []),
+        ...storageRows(info),
         ...(info.database_bytes != null ? [[t('主库占用'), size(info.database_bytes)]] : []),
         [t('最近备份'), info.last_backup ? stamp(info.last_backup) : '—'],
         [
@@ -296,6 +362,7 @@ async function mount() {
         ['程序版本', info.version],
         ['目录版本', info.revision],
       ])}
+      <StorageHelp info={info} />
       {highAvailability(info.ha)}
       {info.health.code !== 'ok' && notice(info.health.advice, 'warn')}
       {info.profiles_issue && notice(info.profiles_issue.advice, 'warn')}
@@ -412,8 +479,8 @@ function importReview(preview, record, passphrase) {
         ])}
         {notice(
           tr(
-            '登录将恢复为旧面板账号及两步验证。请确认已备份并停用旧面板，避免两个控制器同时写入。',
-            'You will sign in with the original credentials and two-step verification. Stop the original panel to prevent concurrent writers.',
+            '登录将恢复为旧面板账号及两步验证，客户需重新登录。请先停用旧面板，并在开放访问前复查备份后撤销的 API 密钥和权限。',
+            'Sign in with the original credentials and two-step verification. Customers must sign in again. Stop the original panel and review API keys and permissions revoked since the backup before reopening access.',
           ),
           'warn',
         )}
@@ -563,7 +630,7 @@ function review(preview, setup = false) {
             {' '}
             {copyField('database-import', '已核对密文 SHA-256', preview.sha256)}
             {notice(
-              '恢复将回到备份时的业务状态。较新的付款、撤权与流量记录不会自动合并。主管理员密码和两步验证沿用当前设置，请先停止外部写入。',
+              '恢复将回到备份时的业务状态。请先停止外部写入，另行核对后续付款、授权与流量。保留当前主管理员密码、两步验证和 API 密钥清单，客户需重新登录。',
               'warn',
             )}
           </>

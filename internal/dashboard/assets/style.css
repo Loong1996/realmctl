@@ -85,6 +85,16 @@
   --lift:0 2px 7px #0002;
 }
 * {box-sizing:border-box}
+/* Keep the loader separate. WebKit can retain inherited visibility:hidden
+   on nodes mounted in a second React root during the first layout. */
+:root:is([data-theme-pending],[data-page-loading]) body > :not(#page-loader),
+:root:is([data-theme-pending],[data-page-loading]) body::before {display:none!important}
+#page-loader {
+  position:fixed;inset:0;z-index:32;visibility:visible;display:grid;place-content:center;justify-items:center;
+  gap:17px;color:var(--ink);background:var(--base);font-size:17px;font-weight:550;line-height:1.5;
+}
+#page-loader>svg {display:block;width:80px;height:80px}
+#page-loader>button {position:absolute;top:calc(50% + 77px);justify-self:center}
 [hidden] {display:none!important}
 body,h1,h2,h3,p,dl,dd,ul {margin:0}
 body {position:relative; min-height:100vh; min-height:var(--ha-viewport-height,100dvh); overflow-wrap:anywhere; font-variant-numeric:tabular-nums}

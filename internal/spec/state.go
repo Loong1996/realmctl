@@ -13,12 +13,20 @@ const (
 	RestartFeature  = "restart-v1"
 )
 
+// MenuPreferences only affects navigation in the administrator console.
+// A nil list uses the chosen preset. An empty list means all shortcuts were removed.
+type MenuPreferences struct {
+	UseCase   string   `json:"use_case,omitempty"`
+	Favorites []string `json:"favorites"`
+}
+
 type State struct {
 	EntryVisibility  *EntryVisibility `json:"entry_visibility,omitempty"`
 	SitePages        []SiteLink       `json:"site_pages,omitempty"`
 	UpdateAvailable  string           `json:"update_available,omitempty"`
 	DisabledPages    []string         `json:"disabled_pages,omitempty"`
 	HiddenPages      []string         `json:"hidden_pages,omitempty"`
+	Menu             *MenuPreferences `json:"menu,omitempty"`
 	ExternalDatabase bool             `json:"external_database,omitempty"`
 	Version          string           `json:"version"`
 	Revision         int64            `json:"revision"`

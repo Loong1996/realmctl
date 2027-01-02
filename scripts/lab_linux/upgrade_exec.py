@@ -67,7 +67,7 @@ def state():
  wait(node)
  return api('maintenance/preflight/n')
 def task():
- api('maintenance',dict(action='upgrade',version='v2.17.0',nodes=['n']))
+ api('maintenance',dict(action='upgrade',version='v2.18.0',nodes=['n']))
  def complete():
   j=api('maintenance')[0]
   return j if j['status']!='pending' else None
@@ -101,14 +101,14 @@ Path('/etc/systemd/system/hopaxis-node.service.d/90-hopaxis-node-exec.conf').unl
 sp.run(['install','-m755','base','/usr/local/bin/hopaxis'],check=True)
 start(orig)
 wait(lambda:state()['state']=='ok' and node()['version']=='v2.10.0')
-folder=Path('/opt/versions/v2.17.0')
+folder=Path('/opt/versions/v2.18.0')
 folder.mkdir(parents=True)
 os.chmod('/opt/versions',0o755)
 os.chmod(folder,0o755)
 sp.run(['install','-m644','next',folder/'hopaxis-linux-arm64'],check=True)
 (folder/'SHA256SUMS').write_text(hashlib.sha256(Path('next').read_bytes()).hexdigest()+'  hopaxis-linux-arm64\n')
 os.chmod(folder/'SHA256SUMS',0o644)
-cache=Path('/var/lib/private/hopaxis/node/update-cache/v2.17.0')
+cache=Path('/var/lib/private/hopaxis/node/update-cache/v2.18.0')
 if os.environ.get('QA_CACHE'):
  # Seed an authenticated cache from inside the service's private mount as
  # the actual service user, without altering ownership on the host.
@@ -117,7 +117,7 @@ if os.environ.get('QA_CACHE'):
  pin=hashlib.sha256((folder/'SHA256SUMS').read_bytes()).hexdigest()
  env.write_text(env.read_text().replace('HOPAXIS_PACKAGE_DIR=/opt/versions','HOPAXIS_SUMS_SHA256='+pin))
  prep=Path('/etc/systemd/system/hopaxis-node.service.d/qa-fixture.conf')
- prep.write_text('[Service]\nExecStartPre=/usr/bin/install -d -m700 /var/lib/hopaxis/node/update-cache/v2.17.0\nExecStartPre=/usr/bin/install -m600 /opt/versions/v2.17.0/SHA256SUMS /opt/versions/v2.17.0/hopaxis-linux-arm64 /var/lib/hopaxis/node/update-cache/v2.17.0/\n')
+ prep.write_text('[Service]\nExecStartPre=/usr/bin/install -d -m700 /var/lib/hopaxis/node/update-cache/v2.18.0\nExecStartPre=/usr/bin/install -m600 /opt/versions/v2.18.0/SHA256SUMS /opt/versions/v2.18.0/hopaxis-linux-arm64 /var/lib/hopaxis/node/update-cache/v2.18.0/\n')
  start(orig)
  wait(lambda:state()['state']=='ok' and node()['version']=='v2.10.0')
  assert (cache/'hopaxis-linux-arm64').is_file()
@@ -125,11 +125,11 @@ if os.environ.get('QA_CACHE'):
  sp.run(['systemctl','daemon-reload'],check=True)
 result=task()
 assert result['status']=='succeeded',result['result']
-assert node()['version']=='v2.17.0'
+assert node()['version']=='v2.18.0'
 if os.environ.get('QA_CACHE'):
  wait(lambda:not cache.exists())
  assert (folder/'hopaxis-linux-arm64').is_file()
- assert Path('/var/lib/private/hopaxis/node/hopaxis-v2.17.0').is_file()
+ assert Path('/var/lib/private/hopaxis/node/hopaxis-v2.18.0').is_file()
  assert Path('/usr/local/bin/hopaxis').is_file()
  assert node()['update']['previous']=='v2.10.0'
  assert not list(cache.parent.parent.glob('.download-*'))
@@ -146,7 +146,7 @@ def main():
     name = "exec-" + secrets.token_hex(5)
     vm = lab.VMS / name
     with tempfile.TemporaryDirectory() as tmp:
-        for target, version in (("base", "v2.10.0"), ("next", "v2.17.0")):
+        for target, version in (("base", "v2.10.0"), ("next", "v2.18.0")):
             sp.run(["go","build","-p","2","-trimpath","-ldflags=-X main.version="+version,
                     "-o",str(Path(tmp)/target),"./cmd/hopaxis"],cwd=ROOT,check=True,
                    env=dict(os.environ,GOOS="linux",GOARCH="arm64",CGO_ENABLED="0"))

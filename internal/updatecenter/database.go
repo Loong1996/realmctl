@@ -31,7 +31,19 @@ type DatabaseResult struct {
 
 var regexpContainerID = regexp.MustCompile("^[0-9a-f]{64}$")
 
-func databaseDriver(v string) bool { return v == "mysql" || v == "postgres" }
+// ManagedDatabaseDir is the mount destination inside the database container.
+// The host mountpoint is determined by the Docker daemon.
+func ManagedDatabaseDir(driver string) string {
+	switch driver {
+	case "mysql":
+		return "/var/lib/mysql"
+	case "postgres":
+		return "/var/lib/postgresql/data"
+	}
+	return ""
+}
+
+func databaseDriver(v string) bool { return ManagedDatabaseDir(v) != "" }
 
 func CanProvision(dir string) (Status, bool) {
 	st, e := Read(dir, Controller)
@@ -98,10 +110,7 @@ func (d *composePlatform) databaseArgs(driver string) ([]string, error) {
 		return nil, ErrUnavailable
 	}
 	name := d.Project + "-" + driver
-	data := "/var/lib/mysql"
-	if driver == "postgres" {
-		data = "/var/lib/postgresql/data"
-	}
+	data := ManagedDatabaseDir(driver)
 	args := []string{"container", "create", "--name", name, "--network", "none", "--restart", "unless-stopped", "--security-opt", "no-new-privileges:true", "--label", "io.hopaxis.install=" + d.base.marker, "--label", "io.hopaxis.database=" + driver,
 		"--mount", "type=volume,src=" + name + ",dst=" + data,
 		"--mount", "type=volume,src=" + d.Project + "-data,volume-subpath=managed/" + driver + ",dst=/run/hopaxis,volume-nocopy",

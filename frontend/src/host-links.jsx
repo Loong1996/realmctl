@@ -7,8 +7,8 @@ Object.assign(english, {
   部署配置: 'Deployment settings',
   节点配置: 'Node settings',
   配置换址服务商: 'Configure recovery provider',
-  '请先在节点配置中添加外置服务，等待节点确认。':
-    'Add a service in Node settings, then wait for confirmation.',
+  '使用内置转发时可跳过。已有固定转发服务时，请在「节点配置」登记回环端口、协议和目标，等待节点确认。':
+    'Skip this for built-in forwarding. For an existing forwarder, register its loopback port, protocol and destination in Node settings, then wait for the node to confirm.',
   '仅支持直连。请在节点配置中核对外置服务的固定目标和协议。':
     'Direct routes only. Verify the fixed target and protocol in Node settings.',
   '可在节点配置中限定托管专网的对端地址或网段。':

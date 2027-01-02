@@ -79,7 +79,7 @@ export const hostSections = [
     grant('ALLOW_OFFICIAL_PACKAGES', '允许面板从官方获取节点程序', 'Allow official node packages'),
     field('NODE_PACKAGE_DIR', '节点安装包缓存目录', 'Node package cache directory', 'dir'),
     field('RELEASE_DIR', '已核验的公开分发目录', 'Verified public distribution directory', 'dir'),
-    field('SUMS_VERSION', '固定清单对应版本', 'Version for the pinned manifest', 'version', 'v2.17.0'),
+    field('SUMS_VERSION', '固定清单对应版本', 'Version for the pinned manifest', 'version', 'v2.18.0'),
   ]),
   section('ha', '主库与高可用', 'Primary database and HA', panel, [
     field('DB_DRIVER', '外部数据库类型', 'External engine', ['mysql', 'postgres']),

@@ -33,7 +33,7 @@ function view() {
       {' '}
       {title(
         '外置服务',
-        '管理本机授权的固定出口。这里的操作仅变更 HopAxis 入口监听。',
+        '把入口流量交给节点上已有的本地服务，由它转发到固定目标。这里只控制 HopAxis 入口，不会启停外部进程。',
         <div className="inline">
           {button('view-audit', '管理审计', 'history')}
           {button('refresh', '刷新', 'refresh')}
@@ -89,7 +89,7 @@ function render(box, data) {
       empty(
         'node',
         '暂无外置服务',
-        '请先在节点配置中添加外置服务，等待节点确认。',
+        '使用内置转发时可跳过。已有固定转发服务时，请在「节点配置」登记回环端口、协议和目标，等待节点确认。',
         <div className="inline">
           <HostLinks node="" group="source" />
           {button('view-nodes', '查看节点', 'node')}

@@ -7,8 +7,8 @@ Object.assign(english, {
   导入节点认领灾备包: 'Import node recovery file',
   '请完成扫码或选择稍后绑定。': 'Enter a code or select Set up later.',
   欢迎使用: 'Welcome',
+  上一步: 'Back',
   启用应用: 'Enabled apps',
-  核对与调整应用: 'Review or adjust apps',
   '站点名称限 24 个字符，可含文字、数字、空格、下划线、中点、& 和短横线，首尾不留空白':
     'Use up to 24 letters, digits, spaces, underscores, middle dots, ampersands or hyphens, with no surrounding spaces.',
   '本次设置没有未保存的更改。': 'All settings have been saved.',
@@ -27,12 +27,23 @@ Object.assign(english, {
   选择使用场景: 'How will you use HopAxis?',
   检查并完成初始化: 'Review and finish setup',
   个人自用: 'Personal use',
-  '线路转发、节点管理和链路监控': 'Forwarding, node management and monitoring',
-  'IX 中转管理': 'IX management',
-  '多出口、额度调度、监控和通知': 'Multiple exits, quotas, monitoring and alerts',
+  '管理节点、线路和 IX 中转': 'Manage nodes, routes and IX relays',
+  使用场景: 'Use case',
+  使用场景无效: 'Invalid use case.',
+  默认常用入口: 'Default favorites',
+  '线路、节点和监控，另含入口与出口组、端口池和节点调度额度。':
+    'Routes, nodes and monitoring, plus entry and exit groups, port pools and dispatch quotas.',
+  '线路、节点和监控，另含用户与套餐、经营概览和自助转发。':
+    'Routes, nodes and monitoring, plus customers and plans, business insights and self-service forwarding.',
+  '只显示已启用的功能。已编辑的常用入口会保留。':
+    'Only enabled features appear. Your custom favorites are preserved.',
+  自定义应用: 'Customize apps',
+  全选可用应用: 'Select all available apps',
+  恢复推荐: 'Restore defaults',
+  '勾选应用时会自动启用依赖项，取消依赖项会同时取消相关应用。':
+    'Selecting an app adds its dependencies. Deselecting a dependency also removes apps that need it.',
   商业运营: 'Business',
   '用户、套餐、续费、订阅和工单': 'Customers, plans, renewals, subscriptions and support',
-  自行选择内置应用: 'Choose individual built-in apps',
   标准版: 'Standard',
   默认主题: 'Default theme',
   跟随浏览器时区: 'Browser time zone',

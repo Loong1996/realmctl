@@ -133,6 +133,6 @@ func restoreHandoff(ctx context.Context, fs *flag.FlagSet, args []string, dir *s
 	if err != nil {
 		return fmt.Errorf("恢复未确认完成，请先检查目标绑定及隔离状态，重试需另一新空库: %w", err)
 	}
-	fmt.Printf("已恢复外部主库，目录版本 %d。请核对控制器公钥指纹 %s 及节点、账单与用量。\n", rec.Revision, rec.Fingerprint)
+	fmt.Printf("已恢复外部主库，目录版本 %d。请核对控制器公钥指纹 %s 及节点、账单与用量。开放访问前请复查备份后撤销的 API 密钥和权限。\n", rec.Revision, rec.Fingerprint)
 	return nil
 }

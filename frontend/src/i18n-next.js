@@ -289,8 +289,8 @@ export const nextEnglish = {
   监听端口冲突: 'Listen port conflict',
   接入或恢复: 'Connect or restore',
   重载监听: 'Reload listeners',
-  '管理本机授权的固定出口。这里的操作仅变更 HopAxis 入口监听。':
-    'Manage locally authorized fixed exits. Actions here only change HopAxis entry listeners.',
+  '把入口流量交给节点上已有的本地服务，由它转发到固定目标。这里只控制 HopAxis 入口，不会启停外部进程。':
+    'Hand off traffic to an existing service on the node that forwards to a fixed destination. These controls only affect HopAxis listeners. The service runs independently.',
   管理审计: 'Admin audit',
   '正在读取本机授权状态…': 'Checking local authorization…',
   授权不匹配: 'Authorization mismatch',
@@ -910,7 +910,7 @@ export const nextEnglish = {
     'Managed routes include subscriptions, self-service and metered routes. Subscription time continues and billing authorization remains in effect. Review the actions in the next step.',
   '名单立即生效。下发将中断停用线路的全部入口，恢复会重新开放入口。跳过或回退的线路维持原状，仍可能转发。':
     'The list takes effect immediately. Deployment disconnects all entries on disabled routes. Restoring routes reopens entries. Skipped or rolled-back routes remain unchanged and may still forward traffic.',
-  '将取消自动恢复资格。移出名单后该线路仍会保持停用，需在转发管理中手动启用。':
+  '将取消自动恢复资格。移出名单后该线路仍会保持停用，需在转发线路中手动启用。':
     'This cancels automatic recovery. Removing the restriction leaves the route disabled until you enable it manually.',
 }
 
