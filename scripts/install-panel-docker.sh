@@ -565,13 +565,7 @@ panel_main() {
     if [[ -z $pin && $version == v2.15.0 ]]; then pin=4b6aeff0fc3245063977db27a4264f07fc1736758fcb43cb3933986a8ab65293; fi
     if [[ -z $pin && $version == v2.16.0 ]]; then pin=53dc00dd0e7b484d7b7f94664ddadd0b7ab7135a983550223bc52f1e0dfbc4fa; fi
     if [[ -z $pin && $version == v2.17.0 ]]; then pin=350a6510348eb60e0505139980b80b208b840951a7b247f78e4294f1943d2fdc; fi
-    if [[ -z $pin && $version == v2.18.1 && $action == install && $check == 0 &&
-          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
-        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
-            --max-filesize 128 --retry 2 \
-            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
-            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
-    fi
+    if [[ -z $pin && $version == v2.18.1 ]]; then pin=5bc8123532d4ec4f8d5004ed796198c10e22ab112982803f3e5a10d9409632a3; fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
     if [[ $pin || ( $action != status && $check == 0 && ( $action == install || ! -f $dir/hopaxis-panel.py ) ) ]]; then
